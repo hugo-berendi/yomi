@@ -495,16 +495,15 @@
         "nixpkgs": "nixpkgs_2"
       },
       "locked": {
-        "lastModified": 1795898894,
-        "narHash": "sha256-YqulHZBE9gaG8ZZk25/662d95HClhxUnHjlwUGxhvzg=",
-        "ref": "tauri",
-        "rev": "13958575b42e499dd2cab6ed6023537ca172f260",
-        "revCount": 12,
+        "lastModified": 1795903489,
+        "narHash": "sha256-El95THkPtckRRFciQH4JFkZ0HGxHuZUtkKC7PCADoxQ=",
+        "ref": "refs/heads/main",
+        "rev": "ab86e20224f6bfc8db4b75cea0ec832780df373f",
+        "revCount": 20,
         "type": "git",
         "url": "https://git.hugo-berendi.de/hugo-berendi/hermes-android.git"
       },
       "original": {
-        "ref": "tauri",
         "type": "git",
         "url": "https://git.hugo-berendi.de/hugo-berendi/hermes-android.git"
       }
