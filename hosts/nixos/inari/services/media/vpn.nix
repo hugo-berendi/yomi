@@ -27,8 +27,9 @@
   ];
 
   # {{{ Egress check
-  # The WireGuard key belongs to someone else's Mullvad account. If it lapses
-  # or is revoked the namespace fails closed: nothing leaks, but downloads
+  # The WireGuard key is the device "sleek moose" on the pilot's Mullvad
+  # account (de-fra-wg-001). If the account lapses or the device is removed
+  # the namespace fails closed: nothing leaks, but downloads and SearXNG
   # quietly stop. Mullvad's own check tells a dead tunnel from a live one, and
   # a failed run shows up as a failed unit in the daily health digest.
   systemd.services.vpn-egress-check = {
