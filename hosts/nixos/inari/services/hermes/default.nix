@@ -1,0 +1,144 @@
+# Ciel: Hermes Agent for the pilot, used through the hermes CLI and the
+# dashboard. Ciel thinks on the pilot's ChatGPT subscription and hands real
+# work to T3 Code threads, so Claude only ever runs inside Claude Code there.
+{
+  config,
+  lib,
+  pkgs,
+  inputs,
+  ...
+}: let
+  pilot = config.yomi.pilot.name;
+  port = config.yomi.ports.hermes;
+  cfg = config.services.hermes-agent;
+  caldav-mcp = pkgs.callPackage ./caldav-mcp.nix {};
+
+  # Upstream patches `patchelf` with NixOS/patchelf#672, written for 0.19.2,
+  # but its pinned nixpkgs ships 0.15.2 there, where the patch fails to apply
+  # (hermes-agent c13419ca, nix/pm-packages.nix). patchelfUnstable already
+  # contains #672, so it goes in with the extra patch skipped. Drop this once
+  # upstream builds again.
+  hermesPkgs = inputs.hermes-agent.inputs.nixpkgs.legacyPackages.${pkgs.stdenv.hostPlatform.system};
+  patchelfWithFix = hermesPkgs.patchelfUnstable // {overrideAttrs = _: hermesPkgs.patchelfUnstable;};
+  pmPackages = lib.filterAttrs (_: lib.isDerivation) (
+    hermesPkgs.callPackage "${inputs.hermes-agent}/nix/pm-packages.nix" {patchelf = patchelfWithFix;}
+  );
+in {
+  imports = [inputs.hermes-agent.nixosModules.default];
+
+  # {{{ Ports and reachability
+  yomi.ports.hermes = 8404;
+  yomi.web.at.hermes = {
+    transport = "nginx";
+    # The dashboard injects its session token into the page and serves a
+    # terminal at /api/pty, so Pocket ID is the only thing in front of it.
+    authentication = "proxy";
+    homepage = {
+      group = "Tooling";
+      name = "Ciel";
+      icon = "mdi-robot-happy-outline";
+      description = "Hermes assistant";
+    };
+  };
+  # The dashboard stays on loopback, where Hermes needs no login of its own,
+  # and refuses a Host or Origin that is not the address it bound
+  # (hermes_cli/web_server_boundary.py, a DNS-rebinding guard). nginx presents
+  # the loopback address for both; any other Origin passes through and is
+  # refused.
+  services.nginx.appendHttpConfig = ''
+    map $http_origin $hermes_origin {
+      default $http_origin;
+      "${config.yomi.web.at.hermes.url}" "http://127.0.0.1:${toString port}";
+    }
+  '';
+  services.nginx.virtualHosts.${config.yomi.web.at.hermes.host}.locations."/" = {
+    recommendedProxySettings = false;
+    extraConfig = ''
+      proxy_set_header Host 127.0.0.1:${toString port};
+      proxy_set_header Origin $hermes_origin;
+    '';
+  };
+  # }}}
+
+  # {{{ Secrets
+  # Ciel signs in to Radicale as the calendars' owner: caldav-mcp finds
+  # calendars through the signed-in principal, so another account would see
+  # only its own empty home.
+  sops.templates."hermes.env" = {
+    owner = cfg.user;
+    content = ''
+      CALDAV_PASSWORD=${config.sops.placeholder.vdirsyncer_radicale_password}
+    '';
+  };
+  # }}}
+
+  # {{{ Service
+  services.hermes-agent = {
+    enable = true;
+    package = inputs.hermes-agent.packages.${pkgs.stdenv.hostPlatform.system}.default.override {inherit pmPackages;};
+    # The CLI on PATH shares the service's state; the pilot joins the group.
+    addToSystemPackages = true;
+    environmentFiles = [config.sops.templates."hermes.env".path];
+    hermesHomeFiles."SOUL.md" = ./SOUL.md;
+    backend = {
+      mode = "dashboard";
+      inherit port;
+    };
+    settings = {
+      # No model is pinned: `hermes model` picks one after the ChatGPT login
+      # and keeps it in config.yaml, which this merges into.
+      model.provider = "openai-codex";
+      # Everything that would act on inari directly. Real work goes to T3.
+      agent.disabled_toolsets = ["terminal" "file" "code_execution" "browser" "computer_use"];
+    };
+    mcpServers = {
+      t3 = {
+        url = "${config.yomi.web.at.t3code.url}/mcp";
+        auth = "oauth";
+      };
+      calendar = {
+        command = lib.getExe caldav-mcp;
+        env = {
+          CALDAV_URL = "http://127.0.0.1:${toString config.yomi.ports.radicale}/";
+          # radicaleUser in radicale/default.nix.
+          CALDAV_USERNAME = pilot;
+          CALDAV_PASSWORD = "\${CALDAV_PASSWORD}";
+          CALDAV_TIMEZONE = config.time.timeZone;
+        };
+      };
+    };
+  };
+  users.users.${pilot}.extraGroups = [cfg.group];
+  # }}}
+
+  # {{{ Hardening
+  # Upstream sets NoNewPrivileges, ProtectSystem=strict and PrivateTmp, and
+  # leaves /run/user reachable for the cron scopes (systemd-run --user).
+  systemd.services = lib.genAttrs ["hermes-agent" "hermes-backend"] (_: {
+    serviceConfig = {
+      PrivateDevices = true;
+      ProtectClock = true;
+      ProtectControlGroups = true;
+      ProtectKernelLogs = true;
+      ProtectKernelModules = true;
+      ProtectKernelTunables = true;
+      RestrictSUIDSGID = true;
+      LockPersonality = true;
+      SystemCallArchitectures = "native";
+    };
+  });
+  # }}}
+
+  # {{{ State
+  # Sessions, memory, the ChatGPT login and MCP tokens.
+  # Mode as the module's tmpfiles rule sets it: setgid, so the pilot's CLI
+  # writes files the service can read.
+  yomi.persistence.at.state.apps.hermes.directories = [
+    {
+      directory = cfg.stateDir;
+      inherit (cfg) user group;
+      mode = "2770";
+    }
+  ];
+  # }}}
+}
