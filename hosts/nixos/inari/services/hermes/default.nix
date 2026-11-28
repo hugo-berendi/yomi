@@ -142,6 +142,10 @@ in {
   # Upstream sets NoNewPrivileges, ProtectSystem=strict and PrivateTmp, and
   # leaves /run/user reachable for the cron scopes (systemd-run --user).
   systemd.services = lib.genAttrs ["hermes-agent" "hermes-backend"] (_: {
+    # Both read config.yaml only at start, and activation rewrites that file
+    # without touching the units, so a settings change alone restarted
+    # nothing (the model pin stayed unseen until a manual restart).
+    restartTriggers = [(builtins.toJSON cfg.settings)];
     serviceConfig = {
       PrivateDevices = true;
       ProtectClock = true;
