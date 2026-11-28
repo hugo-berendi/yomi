@@ -2,19 +2,13 @@
   config,
   lib,
   pkgs,
+  inputs,
   ...
 }: let
   app = config.yomi.web.at.hermes-app;
   upstream = "http://127.0.0.1:${toString config.yomi.ports.hermes-api}";
-  # Replace this root with the web app's flake package when it is available.
-  files = pkgs.writeTextDir "index.html" ''
-    <!doctype html>
-    <html lang="en">
-      <meta charset="utf-8">
-      <title>Hermes</title>
-      <p>The Hermes web app is not installed yet.</p>
-    </html>
-  '';
+  # The static build of the Hermes client (hugo-berendi/hermes-android).
+  files = inputs.hermes-app.packages.${pkgs.stdenv.hostPlatform.system}.web;
   authFile = "hermes-app-authorization.conf";
   # Hermes-generated IDs fit in one unescaped path segment.
   id = "[A-Za-z0-9._~-]+";
