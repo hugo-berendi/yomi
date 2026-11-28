@@ -81,7 +81,8 @@ in {
     # The CLI on PATH shares the service's state; the pilot joins the group.
     addToSystemPackages = true;
     environmentFiles = [config.sops.templates."hermes.env".path];
-    hermesHomeFiles."SOUL.md" = ./SOUL.md;
+    # SOUL.md is Ciel's to edit, so it is seeded below rather than declared
+    # in hermesHomeFiles, which reinstalls it on every activation.
     backend = {
       mode = "dashboard";
       inherit port;
@@ -90,8 +91,14 @@ in {
       # No model is pinned: `hermes model` picks one after the ChatGPT login
       # and keeps it in config.yaml, which this merges into.
       model.provider = "openai-codex";
-      # Everything that would act on inari directly. Real work goes to T3.
-      agent.disabled_toolsets = ["terminal" "file" "code_execution" "browser" "computer_use"];
+      # Everything that runs code on inari. Real work goes to T3. The file
+      # tools stay: systemd confines writes to /var/lib/hermes, and Hermes
+      # itself refuses writes to config.yaml and reads of .env, auth.json and
+      # mcp-tokens/ (tools/file_tools_write_guards.py, agent/file_safety.py),
+      # so Ciel can edit her own files but not lift these settings.
+      agent.disabled_toolsets = ["terminal" "code_execution" "browser" "computer_use"];
+      # Without this, every write to SOUL.md waits for Hugo's approval.
+      security.protected_instruction_files = false;
     };
     mcpServers = {
       t3 = {
@@ -117,6 +124,12 @@ in {
     };
   };
   users.users.${pilot}.extraGroups = [cfg.group];
+  # The first version of Ciel's SOUL.md; after that the file is hers.
+  system.activationScripts.hermes-soul-seed = lib.stringAfter ["hermes-agent-setup"] ''
+    if [ ! -e ${cfg.stateDir}/.hermes/SOUL.md ]; then
+      install -o ${cfg.user} -g ${cfg.group} -m 0660 ${./SOUL.md} ${cfg.stateDir}/.hermes/SOUL.md
+    fi
+  '';
   # }}}
 
   # {{{ Hardening
