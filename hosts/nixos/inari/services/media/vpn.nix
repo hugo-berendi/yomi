@@ -4,7 +4,13 @@
   pkgs,
   ...
 }: {
-  sops.secrets.wireguard_conf.sopsFile = ../../secrets.yaml;
+  sops.secrets.wireguard_conf = {
+    sopsFile = ../../secrets.yaml;
+    # wg-up reads the file only when the namespace starts, so a new key
+    # needs this restart; the confined services require wg.service and
+    # restart with it.
+    restartUnits = ["wg.service"];
+  };
   nixarr.vpn = {
     enable = true;
     wgConf = config.sops.secrets.wireguard_conf.path;
