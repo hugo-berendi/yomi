@@ -64,10 +64,12 @@ in {
   # Ciel signs in to Radicale as the calendars' owner: caldav-mcp finds
   # calendars through the signed-in principal, so another account would see
   # only its own empty home.
+  sops.secrets.hermes_n8n_mcp_token.sopsFile = ../../secrets.yaml;
   sops.templates."hermes.env" = {
     owner = cfg.user;
     content = ''
       CALDAV_PASSWORD=${config.sops.placeholder.vdirsyncer_radicale_password}
+      N8N_MCP_TOKEN=${config.sops.placeholder.hermes_n8n_mcp_token}
     '';
   };
   # }}}
@@ -105,6 +107,12 @@ in {
           CALDAV_PASSWORD = "\${CALDAV_PASSWORD}";
           CALDAV_TIMEZONE = config.time.timeZone;
         };
+      };
+      # n8n's instance-level MCP server (Settings → Instance-level MCP). It
+      # shows only the workflows enabled for MCP there.
+      n8n = {
+        url = "http://127.0.0.1:${toString config.yomi.web.at.n8n.port}/mcp-server/http";
+        headers.Authorization = "Bearer \${N8N_MCP_TOKEN}";
       };
     };
   };
