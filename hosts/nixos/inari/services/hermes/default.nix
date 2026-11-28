@@ -88,9 +88,15 @@ in {
       inherit port;
     };
     settings = {
-      # No model is pinned: `hermes model` picks one after the ChatGPT login
-      # and keeps it in config.yaml, which this merges into.
-      model.provider = "openai-codex";
+      # The CLI refuses to save its model choice on a NixOS-managed install
+      # ("Cannot save configuration"), so the default lives here: the one
+      # `hermes model` offered for the ChatGPT subscription. `/model`
+      # still switches per session.
+      model = {
+        provider = "openai-codex";
+        default = "gpt-6.2-sol";
+      };
+      agent.reasoning_effort = "medium";
       # Everything that runs code on inari. Real work goes to T3. The file
       # tools stay: systemd confines writes to /var/lib/hermes, and Hermes
       # itself refuses writes to config.yaml and reads of .env, auth.json and
