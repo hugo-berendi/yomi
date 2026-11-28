@@ -355,10 +355,28 @@ export-keys:
 dns-diff:
   nix run .#octodns-sync --accept-flake-config --
 
-[doc("Syncs DNS records using octodns")]
+[doc("Syncs DNS records using octodns, then flushes the LAN resolver caches")]
 [group("dns")]
-dns-push:
+dns-push: && dns-flush
   nix run .#octodns-sync --accept-flake-config -- --doit
+
+[doc("Empties the DNS caches of inari's LAN resolvers (AdGuard Home, then dnsmasq)")]
+[group("dns")]
+dns-flush:
+  #!/usr/bin/env bash
+  set -euo pipefail
+  # Both cache negative answers for the zone's SOA minimum (30 min), so a
+  # record looked up before it existed stays missing on the LAN and NetBird
+  # that long. AdGuard goes first, or dnsmasq would refill from its stale
+  # cache. 8401 is yomi.ports.adguard; its admin API answers on loopback
+  # without a login. dnsmasq empties its cache on SIGHUP.
+  flush='curl -fsS -X POST http://127.0.0.1:8401/control/cache_clear >/dev/null && sudo systemctl kill -s HUP dnsmasq.service'
+  if [ "{{hostname}}" = inari ]; then
+    bash -c "$flush"
+  else
+    ssh -t inari "$flush"
+  fi
+  echo "🧹 DNS caches on inari flushed"
 
 [doc("Clears every DNS record")]
 [group("dns")]
