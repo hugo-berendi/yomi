@@ -495,11 +495,11 @@
         "nixpkgs": "nixpkgs_2"
       },
       "locked": {
-        "lastModified": 1795903489,
-        "narHash": "sha256-El95THkPtckRRFciQH4JFkZ0HGxHuZUtkKC7PCADoxQ=",
+        "lastModified": 1795942125,
+        "narHash": "sha256-8y+6pKj1+GMiVEoBPgDgqr+MmDi5mHkLKLQagaADb3c=",
         "ref": "refs/heads/main",
-        "rev": "ab86e20224f6bfc8db4b75cea0ec832780df373f",
-        "revCount": 20,
+        "rev": "0bdb68460adffa3734d1da3525e870f5170b2969",
+        "revCount": 25,
         "type": "git",
         "url": "https://git.hugo-berendi.de/hugo-berendi/hermes-android.git"
       },

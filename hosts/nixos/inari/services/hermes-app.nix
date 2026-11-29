@@ -37,10 +37,10 @@ in {
       map "$request_method:$request_uri" $hermes_app_allowed {
         default 0;
         ~^GET:/(v1/(models|skills)|api/(sessions|jobs|model/options))([?]|$) 1;
-        ~^GET:/api/sessions/${id}/messages([?]|$) 1;
+        ~^GET:/api/sessions/${id}(/messages)?([?]|$) 1;
         ~^(DELETE|PATCH):/api/sessions/${id}([?]|$) 1;
-        ~^POST:/(api/sessions|v1/responses)([?]|$) 1;
-        ~^POST:/api/sessions/${id}/chat/stream([?]|$) 1;
+        ~^POST:/(api/sessions|v1/responses|v1/runs)([?]|$) 1;
+        ~^GET:/v1/runs/${id}(/events)?([?]|$) 1;
         ~^POST:/v1/runs/${id}/(stop|approval)([?]|$) 1;
       }
     '';
