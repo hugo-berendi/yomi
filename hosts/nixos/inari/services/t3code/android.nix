@@ -39,7 +39,8 @@
 in {
   services.t3code = {
     environment = env;
-    extraPackages = [android.androidsdk];
+    # The Device panel streams the emulator as H.264, which needs libx264.
+    extraPackages = [android.androidsdk pkgs.ffmpeg-headless];
   };
 
   systemd.services.t3code-android-avd = {
