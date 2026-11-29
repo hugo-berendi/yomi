@@ -19,6 +19,8 @@ in {
     # Keep DNS, TLS and Pocket ID in yomi.web.at, which requires a port.
     # The vhost below replaces its generated catch-all proxy with static files.
     port = config.yomi.ports.hermes-api;
+    # Photos go inline in POST /v1/runs; the gateway itself accepts 10 MB.
+    clientMaxBodySize = "10m";
   };
 
   sops.templates.${authFile} = {
