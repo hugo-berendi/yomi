@@ -16,7 +16,7 @@ in {
     t3code = 8501;
   };
   # }}}
-  imports = [inputs.t3code-nix.nixosModules.default ./vm ./repair.nix];
+  imports = [inputs.t3code-nix.nixosModules.default ./android.nix ./vm ./repair.nix];
   services.t3code = {
     enable = true;
     user = pilot;
