@@ -39,21 +39,6 @@ in {
       description = "Hermes assistant";
     };
   };
-  # The gateway's OpenAI-compatible API server, for API clients such as the
-  # Hermes Android app (hugo-berendi/hermes-android). Hermes checks
-  # API_SERVER_KEY on every request, and a native app cannot pass the Pocket ID
-  # sign-in, so nothing sits in front of it; as an nginx endpoint it is only
-  # reachable from the LAN and NetBird.
-  yomi.ports.hermes-api = 8407;
-  yomi.web.at.hermes-api = {
-    transport = "nginx";
-    authentication = "none";
-  };
-  # Replies stream as server-sent events, and a turn can run for minutes.
-  services.nginx.virtualHosts.${config.yomi.web.at.hermes-api.host}.locations."/".extraConfig = ''
-    proxy_buffering off;
-    proxy_read_timeout 1h;
-  '';
   # }}}
 
   # {{{ Secrets
@@ -61,17 +46,11 @@ in {
   # calendars through the signed-in principal, so another account would see
   # only its own empty home.
   sops.secrets.hermes_n8n_mcp_token.sopsFile = ../../secrets.yaml;
-  # Created on inari from the public recipients, hence its own file.
-  sops.secrets.hermes_api_server_key.sopsFile = ./secrets.yaml;
   sops.templates."hermes.env" = {
     owner = cfg.user;
     content = ''
       CALDAV_PASSWORD=${config.sops.placeholder.vdirsyncer_radicale_password}
       N8N_MCP_TOKEN=${config.sops.placeholder.hermes_n8n_mcp_token}
-      API_SERVER_ENABLED=true
-      API_SERVER_HOST=127.0.0.1
-      API_SERVER_PORT=${toString config.yomi.ports.hermes-api}
-      API_SERVER_KEY=${config.sops.placeholder.hermes_api_server_key}
     '';
   };
   # }}}

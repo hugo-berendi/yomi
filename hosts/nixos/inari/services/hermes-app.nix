@@ -1,96 +1,23 @@
-{
-  config,
-  lib,
-  pkgs,
-  inputs,
-  ...
-}: let
-  app = config.yomi.web.at.hermes-app;
-  upstream = "http://127.0.0.1:${toString config.yomi.ports.hermes-api}";
-  # The static build of the Hermes client (hugo-berendi/hermes-android).
-  files = inputs.hermes-app.packages.${pkgs.stdenv.hostPlatform.system}.web;
-  authFile = "hermes-app-authorization.conf";
-  # Hermes-generated IDs fit in one unescaped path segment.
-  id = "[A-Za-z0-9._~-]+";
-in {
+{config, ...}: {
+  yomi.ports.hermes-app = 8407;
   yomi.web.at.hermes-app = {
     transport = "nginx";
-    authentication = "proxy";
-    # Keep DNS, TLS and Pocket ID in yomi.web.at, which requires a port.
-    # The vhost below replaces its generated catch-all proxy with static files.
-    port = config.yomi.ports.hermes-api;
-    # Photos go inline in POST /v1/runs; the gateway itself accepts 10 MB.
-    clientMaxBodySize = "10m";
+    authentication = "application";
+    # The Webapp accepts 16 MiB files plus multipart metadata.
+    clientMaxBodySize = "20m";
   };
 
-  sops.templates.${authFile} = {
-    owner = config.services.nginx.user;
-    mode = "0400";
-    reloadUnits = ["nginx.service"];
-    content = ''
-      set $hermes_app_key "${config.sops.placeholder.hermes_api_server_key}";
-    '';
+  # Serve the bundled Desktop workspace from the gateway's own listener.
+  # Its public URL engages the same Pocket ID provider as the dashboard.
+  services.hermes-agent.settings.webapp = {
+    enabled = true;
+    host = "127.0.0.1";
+    port = config.yomi.ports.hermes-app;
+    public_url = config.yomi.web.at.hermes-app.url;
   };
 
-  services.nginx = {
-    # Check the original request path because proxy_pass forwards it as sent.
-    # End each match at the start of the query string or the end of the URI.
-    appendHttpConfig = ''
-      map "$request_method:$request_uri" $hermes_app_allowed {
-        default 0;
-        ~^GET:/(v1/(models|skills)|api/(sessions|jobs|model/options))([?]|$) 1;
-        ~^GET:/api/sessions/${id}(/messages)?([?]|$) 1;
-        ~^(DELETE|PATCH):/api/sessions/${id}([?]|$) 1;
-        ~^POST:/(api/sessions|v1/responses|v1/runs)([?]|$) 1;
-        ~^GET:/v1/runs/${id}(/events)?([?]|$) 1;
-        ~^POST:/v1/runs/${id}/(stop|approval)([?]|$) 1;
-      }
-    '';
-    virtualHosts.${app.host} = {
-      root = "${files}";
-      locations = {
-        "/" = {
-          proxyPass = lib.mkForce null;
-          proxyWebsockets = lib.mkForce false;
-          tryFiles = "$uri /index.html";
-          extraConfig = ''
-            if ($request_method !~ ^(GET|HEAD)$) { return 405; }
-          '';
-        };
-        "~ ^/(api|v1)(/|$)" = {
-          # try_files runs after auth_request and preserves the method when
-          # jumping to a named location. Only page loads redirect to sign-in.
-          tryFiles = ''"" @hermes_app_api'';
-          extraConfig = ''
-            error_page 401 = @hermes_app_unauthorized;
-          '';
-        };
-        "@hermes_app_unauthorized".return = "401";
-        "@hermes_app_api".extraConfig = ''
-          if ($hermes_app_allowed = 0) { return 404; }
-          set $hermes_app_origin $http_origin;
-          if ($request_method = GET) { set $hermes_app_origin "${app.url}"; }
-          if ($hermes_app_origin != "${app.url}") { return 403; }
-
-          # Gixy skips the absent include in the build sandbox. nginx -t at
-          # service start requires the file; an empty key also fails closed.
-          set $hermes_app_key "";
-          include ${config.sops.templates.${authFile}.path};
-          if ($hermes_app_key = "") { return 503; }
-
-          # Hermes rejects browser origins by default. nginx already checks
-          # writes, and the browser calls this same-origin endpoint.
-          proxy_set_header Origin "";
-          proxy_set_header Cookie "";
-          proxy_set_header Authorization "Bearer $hermes_app_key";
-          proxy_http_version 1.1;
-          proxy_set_header Connection "";
-          proxy_buffering off;
-          proxy_read_timeout 1h;
-          gzip off;
-          proxy_pass ${upstream};
-        '';
-      };
-    };
-  };
+  services.nginx.virtualHosts.${config.yomi.web.at.hermes-app.host}.locations."/".extraConfig = ''
+    proxy_buffering off;
+    proxy_read_timeout 1h;
+  '';
 }

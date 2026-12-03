@@ -66,6 +66,20 @@
     (!(disabled.yomi.expose.at ? web-fixture))
     (valid proxied && signsIn proxied "web-fixture" && !signsIn nginx "web-fixture")
     (!valid proxiedOverPangolin)
+    # The retired API must have no listener configuration, endpoint or key.
+    (!(live.yomi.ports ? hermes-api)
+      && !(live.yomi.web.at ? hermes-api)
+      && !(live.sops.templates ? "hermes-app-authorization.conf")
+      && !(live.sops.secrets ? hermes_api_server_key)
+      && !lib.hasInfix "API_SERVER_" live.sops.templates."hermes.env".content)
+    (live.yomi.web.at.hermes-app.authentication
+      == "application"
+      && !signsIn live "hermes-app"
+      && live.services.hermes-agent.settings.webapp.enabled
+      && live.services.hermes-agent.settings.webapp.host == "127.0.0.1"
+      && live.services.hermes-agent.settings.webapp.port == live.yomi.ports.hermes-app
+      && live.services.hermes-agent.settings.webapp.public_url == live.yomi.web.at.hermes-app.url
+      && live.services.nginx.virtualHosts.${live.yomi.web.at.hermes-app.host}.locations."/".proxyPass == "http://localhost:${toString live.yomi.ports.hermes-app}")
     # Native Hermes clients need application sessions, not oauth2-proxy cookies.
     (live.yomi.web.at.hermes.authentication
       == "application"

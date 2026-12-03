@@ -59,11 +59,6 @@
     hermes-agent.url = "github:NousResearch/hermes-agent";
     hermes-agent.inputs.home-manager.follows = "home-manager";
 
-    # The Hermes client: web build for hermes-app on inari, Linux desktop app.
-    # No `inputs.nixpkgs.follows`: its pnpm deps are a fixed-output derivation
-    # whose hash depends on the pnpm of its own pinned nixpkgs.
-    hermes-app.url = "git+https://git.hugo-berendi.de/hugo-berendi/hermes-android.git";
-
     nixtop.url = "git+https://git.hugo-berendi.de/hugo-berendi/nixtop.git";
     nixtop.inputs.nixpkgs.follows = "nixpkgs";
     nixtop.inputs.rust-overlay.inputs.nixpkgs.follows = "nixpkgs";
