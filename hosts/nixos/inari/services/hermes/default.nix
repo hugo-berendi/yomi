@@ -30,9 +30,8 @@ in {
   yomi.ports.hermes = 8404;
   yomi.web.at.hermes = {
     transport = "nginx";
-    # The dashboard injects its session token into the page and serves a
-    # terminal at /api/pty, so Pocket ID is the only thing in front of it.
-    authentication = "proxy";
+    # Hermes owns the Pocket ID session so native clients can use bearer tokens.
+    authentication = "application";
     homepage = {
       group = "Tooling";
       name = "Ciel";
@@ -40,25 +39,6 @@ in {
       description = "Hermes assistant";
     };
   };
-  # The dashboard stays on loopback, where Hermes needs no login of its own,
-  # and refuses a Host or Origin that is not the address it bound
-  # (hermes_cli/web_server_boundary.py, a DNS-rebinding guard). nginx presents
-  # the loopback address for both; any other Origin passes through and is
-  # refused.
-  services.nginx.appendHttpConfig = ''
-    map $http_origin $hermes_origin {
-      default $http_origin;
-      "${config.yomi.web.at.hermes.url}" "http://127.0.0.1:${toString port}";
-    }
-  '';
-  services.nginx.virtualHosts.${config.yomi.web.at.hermes.host}.locations."/" = {
-    recommendedProxySettings = false;
-    extraConfig = ''
-      proxy_set_header Host 127.0.0.1:${toString port};
-      proxy_set_header Origin $hermes_origin;
-    '';
-  };
-
   # The gateway's OpenAI-compatible API server, for API clients such as the
   # Hermes Android app (hugo-berendi/hermes-android). Hermes checks
   # API_SERVER_KEY on every request, and a native app cannot pass the Pocket ID
@@ -110,6 +90,19 @@ in {
       inherit port;
     };
     settings = {
+      # public_url engages Hermes' auth gate even on a loopback listener.
+      dashboard = {
+        public_url = config.yomi.web.at.hermes.url;
+        oauth = {
+          provider = "self-hosted";
+          # Pocket ID restricts this public PKCE client to lan_sign_in (the pilot).
+          self_hosted = {
+            issuer = config.yomi.web.at.pocket-id.url;
+            client_id = "75202749-43e2-4cb4-9e97-deac613cc6b9";
+            scopes = "openid profile email offline_access";
+          };
+        };
+      };
       # The CLI refuses to save its model choice on a NixOS-managed install
       # ("Cannot save configuration"), so the default lives here: the one
       # `hermes model` offered for the ChatGPT subscription. `/model`

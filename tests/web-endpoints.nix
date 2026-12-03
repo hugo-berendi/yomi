@@ -66,6 +66,17 @@
     (!(disabled.yomi.expose.at ? web-fixture))
     (valid proxied && signsIn proxied "web-fixture" && !signsIn nginx "web-fixture")
     (!valid proxiedOverPangolin)
+    # Native Hermes clients need application sessions, not oauth2-proxy cookies.
+    (live.yomi.web.at.hermes.authentication
+      == "application"
+      && !signsIn live "hermes"
+      && live.services.hermes-agent.backend.host == "127.0.0.1"
+      && live.services.hermes-agent.settings.dashboard.public_url == live.yomi.web.at.hermes.url
+      && live.services.hermes-agent.settings.dashboard.oauth.provider == "self-hosted"
+      && live.services.hermes-agent.settings.dashboard.oauth.self_hosted.issuer == live.yomi.web.at.pocket-id.url
+      && live.services.hermes-agent.settings.dashboard.oauth.self_hosted.client_id != ""
+      && lib.hasInfix "offline_access" live.services.hermes-agent.settings.dashboard.oauth.self_hosted.scopes
+      && live.services.nginx.virtualHosts.${live.yomi.web.at.hermes.host}.locations."/".recommendedProxySettings)
     # Beszel: the hub behind the sign-in, its agents and health check past it.
     (signsIn live "monitoring"
       && !skipsSignIn beszel "/"
