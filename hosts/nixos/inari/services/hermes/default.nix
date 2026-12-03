@@ -1,6 +1,6 @@
 # Ciel: Hermes Agent for the pilot, used through the hermes CLI and the
-# dashboard. Ciel thinks on the pilot's ChatGPT subscription and hands real
-# work to T3 Code threads, so Claude only ever runs inside Claude Code there.
+# dashboard. Subscription models run through CLIProxyAPI; Claude uses the
+# official Claude Code CLI. Real work is handed to T3 Code threads.
 {
   config,
   lib,
@@ -24,7 +24,7 @@
     hermesPkgs.callPackage "${inputs.hermes-agent}/nix/pm-packages.nix" {patchelf = patchelfWithFix;}
   );
 in {
-  imports = [inputs.hermes-agent.nixosModules.default];
+  imports = [inputs.hermes-agent.nixosModules.default ./models.nix];
 
   # {{{ Ports and reachability
   yomi.ports.hermes = 8404;
@@ -81,14 +81,6 @@ in {
             scopes = "openid profile email offline_access";
           };
         };
-      };
-      # The CLI refuses to save its model choice on a NixOS-managed install
-      # ("Cannot save configuration"), so the default lives here: the one
-      # `hermes model` offered for the ChatGPT subscription. `/model`
-      # still switches per session.
-      model = {
-        provider = "openai-codex";
-        default = "gpt-6.2-sol";
       };
       agent.reasoning_effort = "medium";
       # Everything that runs code on inari. Real work goes to T3. The file
