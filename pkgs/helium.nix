@@ -48,7 +48,7 @@
   vulkan-loader,
   wayland,
 }: let
-  version = "0.22.5.1";
+  version = "0.22.6.1";
 in
   stdenv.mkDerivation {
     pname = "helium";
@@ -56,7 +56,7 @@ in
 
     src = fetchurl {
       url = "https://github.com/imputnet/helium-linux/releases/download/${version}/helium-${version}-x86_64_linux.tar.xz";
-      hash = "sha256-LVuh4DxNoGHemt8rcUuWerVbewF7N82TCA/bl8ADiIY=";
+      hash = "sha256-WkguPIMjiaQCO3Z9mNZxF3mqVpX7OWAUiGSocgXMM7Y=";
     };
 
     nativeBuildInputs = [
