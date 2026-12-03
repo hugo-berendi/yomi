@@ -24,7 +24,7 @@
     hermesPkgs.callPackage "${inputs.hermes-agent}/nix/pm-packages.nix" {patchelf = patchelfWithFix;}
   );
 in {
-  imports = [inputs.hermes-agent.nixosModules.default ./models.nix];
+  imports = [inputs.hermes-agent.nixosModules.default ./models.nix ./knowledge.nix];
 
   # {{{ Ports and reachability
   yomi.ports.hermes = 8404;
@@ -84,7 +84,7 @@ in {
       };
       agent.reasoning_effort = "medium";
       # Everything that runs code on inari. Real work goes to T3. The file
-      # tools stay: systemd confines writes to /var/lib/hermes, and Hermes
+      # tools stay: systemd confines writes to state and the shared wiki, and Hermes
       # itself refuses writes to config.yaml and reads of .env, auth.json and
       # mcp-tokens/ (tools/file_tools_write_guards.py, agent/file_safety.py),
       # so Ciel can edit her own files but not lift these settings.

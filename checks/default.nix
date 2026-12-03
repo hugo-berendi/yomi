@@ -38,6 +38,10 @@ in
       inherit pkgs;
       configuration = self.nixosConfigurations.inari;
     };
+    hermes-runtime = import ../tests/hermes-runtime.nix {
+      inherit pkgs;
+      config = self.nixosConfigurations.inari.config;
+    };
     deployment-health = pkgs.runCommand "deployment-health-tests" {nativeBuildInputs = [pkgs.python3];} ''
       mkdir -p tests scripts/ops
       cp ${../tests/test_deployment_health.py} tests/test_deployment_health.py
