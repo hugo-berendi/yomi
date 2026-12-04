@@ -171,19 +171,39 @@ in {
       };
       Service = {
         RuntimeDirectory = "cliproxyapi";
-        ExecStartPre = lib.getExe (pkgs.writeShellApplication {
-          name = "cliproxyapi-render-config";
-          runtimeInputs = [pkgs.coreutils pkgs.gnused];
-          text = ''
-            management_key="$(cat ${managementKeyPath})"
-            api_key="$(cat ${apiKeyPath})"
-            sed \
-              -e "s/__CLIPROXYAPI_MANAGEMENT_KEY__/$management_key/" \
-              -e "s/__CLIPROXYAPI_API_KEY__/$api_key/" \
-              ${configTemplate} > "$RUNTIME_DIRECTORY/config.yaml"
-            chmod 600 "$RUNTIME_DIRECTORY/config.yaml"
-          '';
-        });
+        # The proxy fetches its model catalog once at start and then every
+        # three hours (internal/registry/model_updater.go). At boot the user
+        # manager starts it before dnsmasq and AdGuard answer, so the fetch
+        # failed ("no such host"), the release's built-in catalog from October
+        # stayed, and Codex lost gpt-6.2-sol and the other newer models until
+        # the next refresh. A user unit cannot order itself after system
+        # units, so wait for DNS here; after a minute, start anyway.
+        ExecStartPre = [
+          (lib.getExe (pkgs.writeShellApplication {
+            name = "cliproxyapi-wait-for-dns";
+            runtimeInputs = [pkgs.getent pkgs.coreutils];
+            text = ''
+              for _ in $(seq 60); do
+                getent hosts raw.githubusercontent.com >/dev/null && exit 0
+                sleep 1
+              done
+              echo "DNS still not answering; starting with the built-in model catalog" >&2
+            '';
+          }))
+          (lib.getExe (pkgs.writeShellApplication {
+            name = "cliproxyapi-render-config";
+            runtimeInputs = [pkgs.coreutils pkgs.gnused];
+            text = ''
+              management_key="$(cat ${managementKeyPath})"
+              api_key="$(cat ${apiKeyPath})"
+              sed \
+                -e "s/__CLIPROXYAPI_MANAGEMENT_KEY__/$management_key/" \
+                -e "s/__CLIPROXYAPI_API_KEY__/$api_key/" \
+                ${configTemplate} > "$RUNTIME_DIRECTORY/config.yaml"
+              chmod 600 "$RUNTIME_DIRECTORY/config.yaml"
+            '';
+          }))
+        ];
         ExecStart = "${lib.getExe package} -config %t/cliproxyapi/config.yaml";
         Restart = "always";
         RestartSec = 2;
