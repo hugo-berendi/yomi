@@ -80,6 +80,7 @@ in {
     ]))
     (textPanel 3 15 6 "Weitere Monitoring-Ansichten" (links [
       (internal "Host-Flotte" "yomi-fleet" "Beszel-Hoststatus, CPU, RAM und Speicher")
+      (internal "USV" "yomi-ups" "Stromversorgung, Akku und Verbrauch")
     ]))
   ];
   healthchecks = let
