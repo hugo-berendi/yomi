@@ -15,58 +15,7 @@
 }: let
   # Electricity price in euro per kWh, as the pilot pays it (December 2026).
   pricePerKwh = 0.39;
-  # Every rule fires when its query returns a value above zero.
-  alert = {
-    uid,
-    title,
-    expr,
-    for,
-    severity,
-    summary,
-  }: {
-    inherit uid title for;
-    condition = "C";
-    data = [
-      {
-        refId = "A";
-        relativeTimeRange = {
-          from = 600;
-          to = 0;
-        };
-        datasourceUid = "prometheus";
-        model = {
-          inherit expr;
-          instant = true;
-          refId = "A";
-        };
-      }
-      {
-        refId = "C";
-        datasourceUid = "__expr__";
-        model = {
-          type = "threshold";
-          expression = "A";
-          conditions = [
-            {
-              evaluator = {
-                type = "gt";
-                params = [0];
-              };
-            }
-          ];
-          refId = "C";
-        };
-      }
-    ];
-    noDataState = "OK";
-    execErrState = "Alerting";
-    # service lets the alert router merge reports of one outage.
-    labels = {
-      inherit severity;
-      service = "ups";
-    };
-    annotations.summary = summary;
-  };
+  alert = rule: import ../../lib/grafana-alert.nix (rule // {service = "ups";});
 in {
   sops.secrets.nut_upsmon_password.sopsFile = ./secrets.yaml;
 
