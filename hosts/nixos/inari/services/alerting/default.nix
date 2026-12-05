@@ -23,7 +23,7 @@ in {
     default = false;
     description = ''
       Remove the notification paths that duplicate the alert router: Grafana's
-      Discord and mail receivers, Gatus' per-endpoint mail and the n8n
+      mail receivers, Gatus' per-endpoint mail and the n8n
       execution monitor's own direct ntfy fallback (the watchdog owns that
       now). Leave this off until the router and the outside heartbeat have
       been checked on the running system.

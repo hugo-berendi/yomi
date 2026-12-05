@@ -65,7 +65,6 @@ in {
   # }}}
   # {{{ Secrets
   sops.secrets.grafana_smtp_pass = sopsSettings;
-  sops.secrets.grafana_discord_webhook = sopsSettings;
   # }}}
   # {{{ Service
   services.grafana = {
@@ -103,22 +102,10 @@ in {
           {
             name = "main";
             receivers = [
-              {
-                uid = "main_discord";
-                type = "discord";
-                settings.url = secret "grafana_discord_webhook";
-                settings.message = ''
-                  @everyone ✨ An issue occured :O ✨
-                  {{ template "default.message" . }}
-                '';
-              }
-              # Discord is read later, which is the wrong shape for a backup
-              # that has not run in two days. The spine turns those into a
-              # push.
-              #
-              # It posts to the translating workflow, not to the spine
-              # directly -- Grafana sends its own payload shape, and the
-              # spine deliberately understands only one.
+              # The spine turns alerts into a push. It posts to the
+              # translating workflow, not to the spine directly -- Grafana
+              # sends its own payload shape, and the spine deliberately
+              # understands only one.
               {
                 uid = "main_ntfy";
                 type = "webhook";
@@ -149,11 +136,17 @@ in {
           }
         ];
         # Provisioning never removes an integration on its own; without this
-        # the old receiver stays attached to "main" and keeps mailing.
+        # an old receiver stays attached to "main" and keeps sending. Discord
+        # went because its webhook was deleted: Discord answered every alert
+        # with 404 "Unknown Webhook" (error code 10015).
         deleteContactPoints = [
           {
             orgId = 1;
             uid = "main_email";
+          }
+          {
+            orgId = 1;
+            uid = "main_discord";
           }
         ];
       };
@@ -165,8 +158,8 @@ in {
             orgId = 1;
             receiver = "main";
             routes = [
-              # continue so a critical alert still reaches Discord and the
-              # spine through the catch-all below; a matched route otherwise
+              # continue so a critical alert still reaches the spine through
+              # the catch-all below; a matched route otherwise
               # stops routing there.
               {
                 receiver = "mail";
