@@ -1,0 +1,197 @@
+"""Send the morning report: the last 24 hours of inari in a few lines.
+
+Collects facts from Prometheus and Loki, lets a language model connect them,
+and publishes the result to ntfy. The first line, the lights, comes from the
+data itself, so the report still says something when the model fails.
+
+Environment: PROMETHEUS_URL, LOKI_URL, PROXY_URL, MODEL, NTFY_URL,
+NTFY_TOPIC, optional NTFY_TOKEN, and PROXY_KEY_FILE.
+With --print the report goes to stdout instead of ntfy.
+"""
+
+import json
+import os
+import sys
+from urllib.parse import quote, urlencode
+from urllib.request import Request, urlopen
+
+AREAS = {
+    "power": "Strom",
+    "storage": "Speicher",
+    "backups": "Backups",
+    "services": "Dienste",
+    "network": "Netz",
+    "hosts": "Hosts",
+}
+MARKS = {0: "✓", 1: "!", 2: "✗"}
+
+# name -> (query, label that names each series, or None for a single value)
+PROMETHEUS = {
+    "area_status": ("yomi:area_status", "area"),
+    "power_watts_now": ("yomi:ups_power_watts", None),
+    "power_watts_avg_24h": ("avg_over_time(yomi:ups_power_watts[24h])", None),
+    "power_watts_max_24h": ("max_over_time(yomi:ups_power_watts[24h])", None),
+    "cost_eur_per_month": ("yomi:ups_cost_eur_per_month", None),
+    "on_battery_24h": (
+        'max_over_time(network_ups_tools_ups_status{flag="OB"}[24h])',
+        None,
+    ),
+    "reboots_24h": ("changes(node_boot_time_seconds[24h])", None),
+    "pool_capacity_percent": ("yomi_zfs_pool_capacity_percent", "pool"),
+    "pool_days_until_full": ("yomi:zfs_pool_days_until_full", "pool"),
+    "backup_age_hours": (
+        'max by (host, backup) ((time() - yomi_restic_last_success_timestamp_seconds{backup=~"data|state|offsite"}) / 3600)',
+        "host,backup",
+    ),
+    "endpoints_down": ("gatus_results_endpoint_success == 0", "name"),
+    "failed_units": ('systemd_unit_state{state="failed"} == 1', "name"),
+    "loss_avg_24h": ("avg_over_time(yomi:network_loss_ratio[24h])", "target"),
+    "latency_max_24h_seconds": (
+        "max_over_time(yomi:network_latency_seconds[24h])",
+        "target",
+    ),
+    "dns_queries_24h": ("yomi_adguard_dns_queries", None),
+    "dns_blocked_ratio": ("yomi:dns_blocked_ratio", None),
+    "dns_answer_seconds": ("yomi_adguard_processing_seconds", None),
+    "cpu_cores_avg_24h_top": (
+        "topk(5, avg_over_time(yomi:service_cpu_cores[24h]))",
+        "service",
+    ),
+    "memory_bytes_top": ("topk(5, yomi:service_memory_bytes)", "service"),
+    "memory_growth_bytes_per_day_top": (
+        "topk(3, deriv(yomi:service_memory_bytes[24h]) * 86400 > 0)",
+        "service",
+    ),
+    "power_watts_estimate_top": (
+        "topk(5, avg_over_time(yomi:service_power_watts_estimate[24h]))",
+        "service",
+    ),
+    "temperature_max_24h_celsius": (
+        "max_over_time(max(node_hwmon_temp_celsius)[24h:5m])",
+        None,
+    ),
+    "disk_temperature_max_24h_celsius": (
+        'max_over_time(max(smartctl_device_temperature{temperature_type="current"})[24h:5m])',
+        None,
+    ),
+    "memory_available_ratio": (
+        "min(node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)",
+        None,
+    ),
+}
+LOKI = {
+    "error_log_lines_24h_top": (
+        'topk(5, sum by (unit) (count_over_time({level="error"}[24h])))',
+        "unit",
+    ),
+    "switches_24h": (
+        'sum(count_over_time({unit=~".+"} |= "finished switching to system configuration" [24h]))',
+        None,
+    ),
+}
+
+INSTRUCTIONS = """\
+Du schreibst den morgendlichen Lagebericht für Hugos Homeserver inari. Du
+bekommst Messwerte der letzten 24 Stunden als JSON. area_status ist je Bereich
+0 (gut), 1 (Achtung) oder 2 (Störung).
+
+Schreibe auf Deutsch höchstens 6 kurze Zeilen für eine Push-Nachricht, ohne
+Markdown und ohne Anrede. Das Wichtigste zuerst. Verknüpfe Werte, die
+zusammenhängen, zum Beispiel einen Neustart mit fehlgeschlagenen Diensten,
+Last mit Stromverbrauch, Paketverlust nur ins Internet und nicht zur Fritzbox,
+wachsenden RAM eines Dienstes mit seinen Fehlerzeilen. Nenne konkrete Zahlen
+und, wenn etwas zu tun ist, den nächsten Schritt. Behaupte nichts, was nicht
+in den Daten steht; fehlende Werte heißen nur, dass es keine Daten gibt. Ist
+alles in Ordnung, sag das in einem Satz und nenne Verbrauch und Kosten."""
+
+
+def get_json(url: str, timeout: float = 30) -> dict:
+    with urlopen(url, timeout=timeout) as response:
+        return json.load(response)
+
+
+def collect(base: str, queries: dict) -> dict:
+    facts = {}
+    for name, (query, by) in queries.items():
+        try:
+            result = get_json(f"{base}/query?{urlencode({'query': query})}")["data"][
+                "result"
+            ]
+        except (OSError, ValueError, KeyError) as error:
+            facts[name] = f"Abfrage fehlgeschlagen: {error}"
+            continue
+        values = [
+            (series["metric"], round(float(series["value"][1]), 3)) for series in result
+        ]
+        if by is None:
+            facts[name] = values[0][1] if values else None
+        else:
+            keys = by.split(",")
+            facts[name] = {"/".join(m.get(k, "?") for k in keys): v for m, v in values}
+    return facts
+
+
+def lights(facts: dict) -> str:
+    status = facts.get("area_status")
+    if not isinstance(status, dict):
+        return "Ampeln: keine Daten"
+    return " · ".join(
+        f"{title} {MARKS.get(int(status[area]), '?') if area in status else '–'}"
+        for area, title in AREAS.items()
+    )
+
+
+def summarize(facts: dict, env: dict) -> str:
+    with open(env["PROXY_KEY_FILE"], encoding="utf-8") as handle:
+        key = handle.read().strip()
+    body = {
+        "model": env["MODEL"],
+        "messages": [
+            {"role": "system", "content": INSTRUCTIONS},
+            {"role": "user", "content": json.dumps(facts, ensure_ascii=False)},
+        ],
+    }
+    request = Request(
+        f"{env['PROXY_URL']}/v1/chat/completions",
+        data=json.dumps(body).encode(),
+        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+        method="POST",
+    )
+    with urlopen(request, timeout=180) as response:
+        return json.load(response)["choices"][0]["message"]["content"].strip()
+
+
+def publish(env: dict, title: str, message: str, priority: int) -> None:
+    headers = {"Title": title, "Priority": str(priority), "Tags": "bar_chart"}
+    if env.get("NTFY_TOKEN"):
+        headers["Authorization"] = f"Bearer {env['NTFY_TOKEN']}"
+    request = Request(
+        f"{env['NTFY_URL']}/{quote(env['NTFY_TOPIC'], safe='')}",
+        data=message.encode(),
+        headers=headers,
+        method="POST",
+    )
+    with urlopen(request, timeout=30):
+        pass
+
+
+def main() -> None:
+    env = os.environ
+    facts = collect(f"{env['PROMETHEUS_URL']}/api/v1", PROMETHEUS)
+    facts |= collect(f"{env['LOKI_URL']}/loki/api/v1", LOKI)
+    try:
+        summary = summarize(facts, env)
+    except (OSError, ValueError, KeyError, IndexError) as error:
+        summary = f"Keine KI-Zusammenfassung ({error}). Details im Lagebild."
+    message = f"{lights(facts)}\n{summary}"
+    status = facts.get("area_status")
+    worst = max(status.values(), default=0) if isinstance(status, dict) else 0
+    if "--print" in sys.argv:
+        print(message)
+        return
+    # Low priority unless something is red; alerts carry the urgent news.
+    publish(env, "Lagebericht inari", message, 3 if worst >= 2 else 2)
+
+
+if __name__ == "__main__":
+    main()
