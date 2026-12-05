@@ -4,7 +4,8 @@
 # stacks the panels full width on a phone.
 #
 # The derived yomi:* series are recording rules in the files of the services
-# they read (ups, zfs/capacity, network-quality, cadvisor).
+# they read (ups, zfs/capacity, network-quality, cadvisor); the lights are
+# recorded from situation-checks.nix.
 {pkgs}: let
   inherit (pkgs) lib;
   prometheus = {
@@ -24,15 +25,13 @@
   instant = expr: (target expr "") // {instant = true;};
 
   # {{{ Lights
-  # Each check yields 0 (fine), 1 (attention) or 2 (fault), or nothing when
-  # it has no data. The light shows the worst; the distinct "check" label
-  # keeps "or" from dropping checks with equal (empty) label sets.
-  worst = checks: "max(${lib.concatStringsSep " or " (lib.imap0 (i: check: ''label_replace(${check}, "check", "${toString i}", "", "")'') checks)})";
-  light = title: description: checks: gridPos: {
-    inherit title description gridPos;
+  # One per area of situation-checks.nix, from its recorded status.
+  light = i: a: {
+    inherit (a) title description;
+    gridPos = pos (i * 4) 0 4 4;
     datasource = prometheus;
     type = "stat";
-    targets = [(instant (worst checks))];
+    targets = [(instant ''yomi:area_status{area="${a.area}"}'')];
     fieldConfig.defaults = {
       noValue = "Keine Daten";
       mappings = [
@@ -62,47 +61,7 @@
       reduceOptions.calcs = ["lastNotNull"];
     };
   };
-  lights = [
-    (light "Strom" "Störung: läuft auf Akku oder die USV meldet nichts. Achtung: Akku tauschen oder Restlaufzeit unter 5 Minuten." [
-      ''max(network_ups_tools_ups_status{flag="OB"}) * 2''
-      ''(absent(network_ups_tools_ups_status{flag="OL"}) * 2)''
-      ''max(network_ups_tools_ups_status{flag="RB"})''
-      "max(network_ups_tools_battery_runtime < bool 300)"
-    ] (pos 0 0 4 4))
-    (light "Speicher" "Störung: Pool nicht ONLINE, Pool über 90 % oder SMART-Fehler. Achtung: Pool über 80 %, voll in unter 30 Tagen oder Platte über 55 °C." [
-      "(max(zfs_pool_health) > bool 0) * 2"
-      "(max(yomi_zfs_pool_capacity_percent) >= bool 90) * 2"
-      "(min(smartctl_device_smart_status) < bool 1) * 2"
-      "max(yomi_zfs_pool_capacity_percent) >= bool 80"
-      "min(yomi:zfs_pool_days_until_full) < bool 30"
-      ''max(smartctl_device_temperature{temperature_type="current"}) > bool 55''
-    ] (pos 4 0 4 4))
-    (light "Backups" "Störung: eine Sicherung von inari (data, state, offsite) ist älter als 30 Stunden. Achtung: amaterasu seit über 7 Tagen nicht gesichert." [
-      ''(max(time() - yomi_restic_last_success_timestamp_seconds{host="inari", backup=~"data|state|offsite"}) > bool 108000) * 2''
-      ''max(time() - max by (backup) (last_over_time(yomi_restic_last_success_timestamp_seconds{host="amaterasu"}[8d]))) > bool 604800''
-    ] (pos 8 0 4 4))
-    (light "Dienste" "Störung: drei oder mehr Endpunkte in Gatus nicht erreichbar. Achtung: ein Endpunkt aus, eine systemd-Unit fehlgeschlagen oder ein Exporter nicht erreichbar." [
-      "(count(gatus_results_endpoint_success == 0) >= bool 3) * 2"
-      "count(gatus_results_endpoint_success == 0) >= bool 1"
-      ''count(systemd_unit_state{state="failed"} == 1) >= bool 1''
-      "max(up == bool 0)"
-    ] (pos 12 0 4 4))
-    (light "Netz" "Störung: Fritzbox verliert Pakete (LAN) oder Quad9 und Cloudflare sind beide weg (Internet). Achtung: Paketverlust ins Internet, Latenz über 100 ms, DNS langsam oder DNS-Statistik veraltet." [
-      ''(max(yomi:network_loss_ratio{target="fritzbox"}) > bool 0.05) * 2''
-      ''(min(yomi:network_loss_ratio{target=~"quad9|cloudflare"}) > bool 0.5) * 2''
-      ''max(yomi:network_loss_ratio{target!="fritzbox"}) > bool 0.02''
-      ''max(yomi:network_latency_seconds{target=~"quad9|cloudflare"}) > bool 0.1''
-      "max(yomi_adguard_processing_seconds) > bool 0.2"
-      "(time() - max(yomi_adguard_last_success_timestamp_seconds)) > bool 600"
-    ] (pos 16 0 4 4))
-    (light "Hosts" "Störung: inari unter 5 % freiem RAM oder ebisu nicht erreichbar. Achtung: unter 10 % freiem RAM, Prozesse warten auf Speicher oder ein Sensor über 85 °C." [
-      "(min(node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) < bool 0.05) * 2"
-      ''(max(yomi:network_loss_ratio{target="ebisu"}) > bool 0.5) * 2''
-      "min(node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) < bool 0.1"
-      "max(rate(node_pressure_memory_waiting_seconds_total[5m])) > bool 0.1"
-      "max(node_hwmon_temp_celsius) > bool 85"
-    ] (pos 20 0 4 4))
-  ];
+  lights = lib.imap0 light (import ./situation-checks.nix lib).areas;
   # }}}
 
   # {{{ Panel helpers

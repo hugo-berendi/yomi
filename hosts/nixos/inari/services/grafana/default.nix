@@ -20,6 +20,7 @@
 
   overview = import ./overview-dashboards.nix {inherit config pkgs;};
   situation = import ./situation-dashboard.nix {inherit pkgs;};
+  situationChecks = import ./situation-checks.nix lib;
   dashboardsDir = pkgs.linkFarm "inari-grafana-dashboards" [
     {
       name = "yomi-situation.json";
@@ -62,6 +63,9 @@
   # }}}
 in {
   imports = [./alert-rules.nix ./sso.nix ./theme.nix];
+
+  # The Lagebild's lights, recorded so the daily report reads the same.
+  services.prometheus.rules = [situationChecks.rules];
 
   # {{{ Ports
   yomi.ports = {
