@@ -73,6 +73,23 @@ in {
       OnUnitActiveSec = "5m";
     };
   };
+  services.prometheus.rules = [
+    (builtins.toJSON {
+      groups = [
+        {
+          name = "zfs-capacity";
+          rules = [
+            {
+              # Days until 100% at last week's rate. A pool that is not
+              # growing has no series; capped at ten years.
+              record = "yomi:zfs_pool_days_until_full";
+              expr = "((100 - yomi_zfs_pool_capacity_percent) / (deriv(yomi_zfs_pool_capacity_percent[7d]) * 86400)) > 0 < 3650";
+            }
+          ];
+        }
+      ];
+    })
+  ];
   services.grafana.provision.alerting.rules.settings.groups = [
     {
       orgId = 1;

@@ -30,6 +30,42 @@
     IPAddressAllow = "localhost";
     IPAddressDeny = "any";
   };
+  # One "service" label for systemd units (system and user, by unit name) and
+  # Docker containers (by container name). user@<uid>.service contains the
+  # user units and would count them twice.
+  services.prometheus.rules = let
+    perService = query: ''
+      label_replace(${query ''{id=~".+\\.service", id!~".*/user@[0-9]+\\.service"}''}, "service", "$1", "id", ".*/([^/]+)\\.service")
+      or label_replace(${query ''{name!=""}''}, "service", "$1", "name", "(.+)")'';
+  in [
+    (builtins.toJSON {
+      groups = [
+        {
+          name = "cadvisor";
+          rules = [
+            {
+              record = "yomi:service_cpu_cores";
+              expr = "sum by (service) (${perService (sel: "rate(container_cpu_usage_seconds_total${sel}[5m])")})";
+            }
+            {
+              record = "yomi:service_memory_bytes";
+              expr = "sum by (service) (${perService (sel: "container_memory_working_set_bytes${sel}")})";
+            }
+            {
+              # Share of the CPU time the host spends busy, times the draw
+              # above the week's lowest. An estimate: disks, fans and the
+              # RAID enclosure are in the baseline and stay unattributed.
+              record = "yomi:service_power_watts_estimate";
+              expr = ''
+                yomi:service_cpu_cores
+                / scalar(sum(rate(node_cpu_seconds_total{mode!~"idle|iowait|steal"}[5m])))
+                * scalar(yomi:ups_power_watts - min_over_time(yomi:ups_power_watts[7d]))'';
+            }
+          ];
+        }
+      ];
+    })
+  ];
   services.prometheus.scrapeConfigs = [
     {
       job_name = "cadvisor";

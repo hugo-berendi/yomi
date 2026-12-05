@@ -41,6 +41,30 @@ in {
         targets;
     }
   ];
+  services.prometheus.rules = [
+    (builtins.toJSON {
+      groups = [
+        {
+          name = "network-quality";
+          rules = [
+            {
+              record = "yomi:network_latency_seconds";
+              expr = "rate(smokeping_response_duration_seconds_sum[5m]) / rate(smokeping_response_duration_seconds_count[5m])";
+            }
+            {
+              # Pings sent without an answer.
+              record = "yomi:network_loss_ratio";
+              expr = "1 - rate(smokeping_response_duration_seconds_count[5m]) / rate(smokeping_requests_total[5m])";
+            }
+            {
+              record = "yomi:dns_blocked_ratio";
+              expr = "yomi_adguard_dns_blocked / yomi_adguard_dns_queries";
+            }
+          ];
+        }
+      ];
+    })
+  ];
   # }}}
 
   # {{{ DNS statistics

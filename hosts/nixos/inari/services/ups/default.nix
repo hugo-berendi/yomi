@@ -13,6 +13,8 @@
   pkgs,
   ...
 }: let
+  # Electricity price in euro per kWh, as the pilot pays it (December 2026).
+  pricePerKwh = 0.39;
   # Every rule fires when its query returns a value above zero.
   alert = {
     uid,
@@ -114,6 +116,39 @@ in {
       params.ups = ["apc"];
       static_configs = [{targets = ["127.0.0.1:${toString config.yomi.ports.prometheus-nut-exporter}"];}];
     }
+  ];
+  # Everything on the UPS: inari, the RAID enclosure and whatever else is
+  # plugged in.
+  services.prometheus.rules = [
+    (builtins.toJSON {
+      groups = [
+        {
+          name = "ups";
+          rules = [
+            {
+              record = "yomi:ups_power_watts";
+              # ups.load is a percentage of ups.realpower.nominal.
+              expr = "network_ups_tools_ups_load / 100 * network_ups_tools_ups_realpower_nominal";
+            }
+            {
+              record = "yomi:ups_energy_kwh_per_day";
+              expr = "avg_over_time(yomi:ups_power_watts[1d]) * 24 / 1000";
+            }
+            {
+              record = "yomi:ups_cost_eur_per_month";
+              expr = "yomi:ups_energy_kwh_per_day * 30 * ${toString pricePerKwh}";
+            }
+            {
+              # The UPS's own runtime estimate with a full battery. Against
+              # the load at the time, a falling trend over months is the
+              # battery ageing; the estimate is not linear in load.
+              record = "yomi:ups_full_runtime_seconds";
+              expr = "network_ups_tools_battery_runtime and network_ups_tools_battery_charge >= 100";
+            }
+          ];
+        }
+      ];
+    })
   ];
   services.grafana.provision.dashboards.settings.providers = [
     {
