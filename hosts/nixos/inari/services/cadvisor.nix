@@ -19,11 +19,17 @@
       "-housekeeping_interval=30s"
       # Container labels and environment would become metric labels.
       "-store_container_labels=false"
+      # Docker here uses the containerd image store (overlayfs snapshotter),
+      # for which cAdvisor's Docker support asks containerd for each
+      # container (container/docker/factory.go, namespace "moby"). That is
+      # the containerd dockerd starts, not /run/containerd; without this,
+      # containers appear only as unnamed docker-<id>.scope cgroups.
+      "-containerd=/run/docker/containerd/containerd.sock"
     ];
   };
   # Upstream runs it as root without a sandbox. It needs root to read every
-  # cgroup and the Docker socket, but writes nothing and talks only to
-  # loopback and that socket.
+  # cgroup and the Docker and containerd sockets, but writes nothing and
+  # talks only to loopback and those sockets.
   systemd.services.cadvisor.serviceConfig = {
     ProtectSystem = "strict";
     ProtectHome = true;
