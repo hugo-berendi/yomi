@@ -2,7 +2,11 @@
 # every systemd service and every Docker container, which node-exporter only
 # sees as the host total. This is what shows which service draws the power or
 # grows its memory.
-{config, ...}: {
+{
+  config,
+  pkgs,
+  ...
+}: {
   yomi.ports.cadvisor = 8469;
   services.cadvisor = {
     enable = true;
@@ -33,12 +37,12 @@
   # One "service" label for systemd units (system and user, by unit name) and
   # Docker containers (by container name). user@<uid>.service contains the
   # user units and would count them twice.
-  services.prometheus.rules = let
+  services.prometheus.ruleFiles = let
     perService = query: ''
       label_replace(${query ''{id=~".+\\.service", id!~".*/user@[0-9]+\\.service"}''}, "service", "$1", "id", ".*/([^/]+)\\.service")
       or label_replace(${query ''{name!=""}''}, "service", "$1", "name", "(.+)")'';
   in [
-    (builtins.toJSON {
+    ((pkgs.formats.json {}).generate "cadvisor-rules.json" {
       groups = [
         {
           name = "cadvisor";

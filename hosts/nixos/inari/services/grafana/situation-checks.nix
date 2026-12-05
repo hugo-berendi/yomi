@@ -80,7 +80,7 @@ lib: let
   ];
 in {
   inherit areas;
-  rules = builtins.toJSON {
+  rules = {
     groups = [
       {
         name = "situation";

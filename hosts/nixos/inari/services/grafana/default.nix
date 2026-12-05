@@ -65,7 +65,7 @@ in {
   imports = [./alert-rules.nix ./sso.nix ./theme.nix];
 
   # The Lagebild's lights, recorded so the daily report reads the same.
-  services.prometheus.rules = [situationChecks.rules];
+  services.prometheus.ruleFiles = [((pkgs.formats.json {}).generate "situation-rules.json" situationChecks.rules)];
 
   # {{{ Ports
   yomi.ports = {

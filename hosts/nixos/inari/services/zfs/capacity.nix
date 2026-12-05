@@ -73,8 +73,8 @@ in {
       OnUnitActiveSec = "5m";
     };
   };
-  services.prometheus.rules = [
-    (builtins.toJSON {
+  services.prometheus.ruleFiles = [
+    ((pkgs.formats.json {}).generate "zfs-capacity-rules.json" {
       groups = [
         {
           name = "zfs-capacity";

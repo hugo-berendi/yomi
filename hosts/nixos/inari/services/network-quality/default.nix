@@ -41,8 +41,8 @@ in {
         targets;
     }
   ];
-  services.prometheus.rules = [
-    (builtins.toJSON {
+  services.prometheus.ruleFiles = [
+    ((pkgs.formats.json {}).generate "network-quality-rules.json" {
       groups = [
         {
           name = "network-quality";

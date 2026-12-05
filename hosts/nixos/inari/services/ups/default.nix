@@ -68,8 +68,8 @@ in {
   ];
   # Everything on the UPS: inari, the RAID enclosure and whatever else is
   # plugged in.
-  services.prometheus.rules = [
-    (builtins.toJSON {
+  services.prometheus.ruleFiles = [
+    ((pkgs.formats.json {}).generate "ups-rules.json" {
       groups = [
         {
           name = "ups";
