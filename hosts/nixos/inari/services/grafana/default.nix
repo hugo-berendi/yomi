@@ -19,7 +19,12 @@
   };
 
   overview = import ./overview-dashboards.nix {inherit config pkgs;};
+  situation = import ./situation-dashboard.nix {inherit pkgs;};
   dashboardsDir = pkgs.linkFarm "inari-grafana-dashboards" [
+    {
+      name = "yomi-situation.json";
+      path = situation;
+    }
     {
       name = "yomi-healthchecks.json";
       path = overview.healthchecks;
@@ -78,7 +83,7 @@ in {
       };
 
       security.secret_key = "$__file{${config.services.grafana.dataDir}/.secret_key}";
-      dashboards.default_home_dashboard_path = "${overview.home}";
+      dashboards.default_home_dashboard_path = "${situation}";
 
       smtp = rec {
         enabled = true;
