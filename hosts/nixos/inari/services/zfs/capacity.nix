@@ -111,6 +111,13 @@ in {
           summary = "{{ $labels.pool }} is at least 90% full. Review snapshots now, before ZFS slop space blocks writes.";
         }
         {
+          uid = "inari-zfs-full-soon";
+          title = "ZFS pool full within 30 days";
+          noDataState = "OK";
+          expr = "yomi:zfs_pool_days_until_full < bool 30";
+          summary = "{{ $labels.pool }} grows fast enough to be full within 30 days at last week's rate. Check what is writing to it.";
+        }
+        {
           uid = "inari-zfs-migration-snapshot-old";
           title = "Migration snapshot needs review";
           noDataState = "OK";

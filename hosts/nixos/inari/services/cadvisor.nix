@@ -66,6 +66,36 @@
       ];
     })
   ];
+  services.grafana.provision.alerting.rules.settings.groups = [
+    {
+      orgId = 1;
+      name = "inari-resources";
+      folder = "Alerts";
+      interval = "5m";
+      rules = map (rule: import ../lib/grafana-alert.nix (rule // {service = "resources";})) [
+        {
+          uid = "inari-service-memory-growth";
+          title = "Service memory keeps growing";
+          # Above 1 GiB and on course for half of the host's memory within a
+          # week at the last day's rate: a leak, not a cache settling.
+          expr = ''
+            (predict_linear(yomi:service_memory_bytes[1d], 604800) > bool scalar(0.5 * node_memory_MemTotal_bytes))
+            and yomi:service_memory_bytes > 1073741824'';
+          for = "1h";
+          severity = "warning";
+          summary = "{{ $labels.service }} would use half of inari's memory within a week at the last day's growth.";
+        }
+        {
+          uid = "inari-service-oom";
+          title = "Service killed for lack of memory";
+          expr = "sum by (id, name) (increase(container_oom_events_total[10m])) > bool 0";
+          for = "0s";
+          severity = "warning";
+          summary = "The kernel's OOM killer hit {{ $labels.name }}{{ $labels.id }}.";
+        }
+      ];
+    }
+  ];
   services.prometheus.scrapeConfigs = [
     {
       job_name = "cadvisor";

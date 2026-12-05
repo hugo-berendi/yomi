@@ -65,6 +65,72 @@ in {
       ];
     })
   ];
+  services.grafana.provision.alerting.rules.settings.groups = [
+    {
+      orgId = 1;
+      name = "inari-network";
+      folder = "Alerts";
+      interval = "1m";
+      rules = map (rule: import ../../lib/grafana-alert.nix (rule // {service = "network";})) [
+        {
+          uid = "inari-lan-loss";
+          title = "Packet loss to the Fritzbox";
+          expr = ''yomi:network_loss_ratio{target="fritzbox"} > bool 0.05'';
+          for = "5m";
+          severity = "critical";
+          summary = "More than 5% of pings to the Fritzbox get no answer. The problem is in the LAN: cable, switch or the Fritzbox itself.";
+        }
+        {
+          uid = "inari-internet-down";
+          title = "Internet unreachable";
+          expr = ''min(yomi:network_loss_ratio{target=~"quad9|cloudflare"}) > bool 0.5'';
+          for = "5m";
+          severity = "critical";
+          summary = "Quad9 and Cloudflare both stopped answering. This alert reaches the phone only once the internet is back.";
+        }
+        {
+          uid = "inari-ebisu-unreachable";
+          title = "ebisu unreachable";
+          expr = ''yomi:network_loss_ratio{target="ebisu"} > bool 0.5'';
+          for = "5m";
+          severity = "critical";
+          summary = "ebisu stopped answering pings. The public sites and NetBird run there.";
+        }
+        {
+          uid = "inari-internet-loss";
+          title = "Packet loss to the internet";
+          expr = ''max(yomi:network_loss_ratio{target!="fritzbox"}) > bool 0.02'';
+          for = "15m";
+          severity = "warning";
+          summary = "More than 2% packet loss to the internet for 15 minutes while the LAN is fine.";
+        }
+        {
+          uid = "inari-internet-latency";
+          title = "Internet latency high";
+          expr = ''max(yomi:network_latency_seconds{target=~"quad9|cloudflare"}) > bool 0.1'';
+          for = "15m";
+          severity = "warning";
+          summary = "Round trips to Quad9 or Cloudflare took over 100 ms for 15 minutes.";
+        }
+        {
+          uid = "inari-dns-slow";
+          title = "DNS answers slow";
+          expr = "yomi_adguard_processing_seconds > bool 0.2";
+          for = "15m";
+          severity = "warning";
+          summary = "AdGuard's average answer time is above 200 ms.";
+        }
+        {
+          uid = "inari-dns-metrics-stale";
+          title = "DNS statistics stale";
+          expr = "(time() - yomi_adguard_last_success_timestamp_seconds) > bool 600";
+          for = "5m";
+          severity = "warning";
+          summary = "adguard-metrics.service has not read AdGuard's statistics for 10 minutes.";
+        }
+      ];
+    }
+  ];
   # }}}
 
   # {{{ DNS statistics
