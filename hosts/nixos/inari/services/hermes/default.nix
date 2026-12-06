@@ -166,6 +166,13 @@ in {
     # (its content here holds only sops placeholders, not the secrets).
     restartTriggers = [(builtins.toJSON cfg.settings) config.sops.templates."hermes.env".content];
     serviceConfig = {
+      # The module makes HERMES_HOME 2770 so the pilot's CLI can write, but
+      # the gateway refuses its control socket in a home another group member
+      # can write (unsafe_control_permissions, hermes_cli/
+      # gateway_runtime_discovery.py), which failed every cron run. Drop
+      # group write on the home itself after tmpfiles and activation reset
+      # it; the subdirectories (cron, sessions, memories, logs) stay 2770.
+      ExecStartPre = ["+${pkgs.coreutils}/bin/chmod g-w ${cfg.stateDir}/.hermes"];
       PrivateDevices = true;
       ProtectClock = true;
       ProtectControlGroups = true;
