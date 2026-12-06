@@ -45,12 +45,28 @@ in {
   # Ciel signs in to Radicale as the calendars' owner: caldav-mcp finds
   # calendars through the signed-in principal, so another account would see
   # only its own empty home.
-  sops.secrets.hermes_n8n_mcp_token.sopsFile = ../../secrets.yaml;
+  sops.secrets = lib.genAttrs ["hermes_n8n_mcp_token" "hermes_matrix_access_token" "hermes_matrix_recovery_key"] (_: {
+    sopsFile = ../../secrets.yaml;
+  });
   sops.templates."hermes.env" = {
     owner = cfg.user;
+    # Matrix: @ciel is the account the retired dispatcher registered; its
+    # DM with Hugo (@kamachi) and the other rooms are encrypted, so E2EE is
+    # required rather than optional, which would answer in plaintext or not
+    # at all. The token belongs to the device CIEL_GATEWAY; its keys live in
+    # $HERMES_HOME/platforms/matrix/store, and losing that store needs a new
+    # token for a new device. The recovery key cross-signs the device.
     content = ''
       CALDAV_PASSWORD=${config.sops.placeholder.vdirsyncer_radicale_password}
       N8N_MCP_TOKEN=${config.sops.placeholder.hermes_n8n_mcp_token}
+      MATRIX_HOMESERVER=http://127.0.0.1:${toString config.yomi.ports.matrix-tuwunel}
+      MATRIX_USER_ID=@ciel:${config.yomi.web.at.matrix.host}
+      MATRIX_DEVICE_ID=CIEL_GATEWAY
+      MATRIX_ACCESS_TOKEN=${config.sops.placeholder.hermes_matrix_access_token}
+      MATRIX_RECOVERY_KEY=${config.sops.placeholder.hermes_matrix_recovery_key}
+      MATRIX_E2EE_MODE=required
+      MATRIX_ALLOWED_USERS=@kamachi:${config.yomi.web.at.matrix.host}
+      MATRIX_HOME_ROOM=!uow6JQ76XLUZ8J8ibumxXowaxyj0fCaWCUbZarnXlSQ
     '';
   };
   # }}}
@@ -59,6 +75,9 @@ in {
   services.hermes-agent = {
     enable = true;
     package = inputs.hermes-agent.packages.${pkgs.stdenv.hostPlatform.system}.default.override {inherit pmPackages;};
+    # mautrix with olm for the Matrix gateway. The default package leaves it
+    # to a lazy install, which cannot write to the store.
+    extraDependencyGroups = ["matrix"];
     # The CLI on PATH shares the service's state; the pilot joins the group.
     addToSystemPackages = true;
     environmentFiles = [config.sops.templates."hermes.env".path];
@@ -91,6 +110,14 @@ in {
       agent.disabled_toolsets = ["terminal" "code_execution" "browser" "computer_use"];
       # Without this, every write to SOUL.md waits for Hugo's approval.
       security.protected_instruction_files = false;
+      # The store is read-only; a lazy install could only fail or fetch
+      # unpinned code. Packages come from extraDependencyGroups.
+      security.allow_lazy_installs = false;
+      # Matrix federates, so anyone could DM @ciel. The default ("pair")
+      # answers strangers with a pairing code; stay silent instead.
+      unauthorized_dm_behavior = "ignore";
+      # A reply to a cron delivery in the DM continues from what was sent.
+      cron.mirror_delivery = true;
     };
     mcpServers = {
       t3 = {
