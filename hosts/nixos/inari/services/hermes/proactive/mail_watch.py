@@ -78,7 +78,7 @@ def main() -> int:
     # Written by proactive.nix next to this script: port, cert, credential files.
     cfg = json.loads(Path(__file__).with_suffix(".json").read_text())
     state_file = (
-        Path(os.environ.get("HERMES_HOME", ".")) / "scripts" / "mail_watch.state.json"
+        Path(os.environ.get("HERMES_HOME", ".")) / "cron" / "mail_watch.state.json"
     )
     state = json.loads(state_file.read_text()) if state_file.exists() else {}
     first_run = not state
