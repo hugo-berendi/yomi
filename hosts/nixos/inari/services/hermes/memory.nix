@@ -23,8 +23,9 @@
     pyproject = true;
     src = source;
     build-system = [cfg.package.python.pkgs.setuptools];
-    # numpy and snowballstemmer come from Hermes' own environment.
-    dependencies = [cfg.package.python.pkgs.numpy cfg.package.python.pkgs.snowballstemmer];
+    # numpy and snowballstemmer come from Hermes' sealed venv; declaring them
+    # here fails the package's plugin/core collision check.
+    dontCheckRuntimeDeps = true;
     postPatch = ''
       cat >> pyproject.toml <<'EOF'
       [build-system]
