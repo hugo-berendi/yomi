@@ -38,6 +38,10 @@ in
       inherit pkgs;
       configuration = self.nixosConfigurations.inari;
     };
+    hermes-gemini-wav = pkgs.runCommand "hermes-gemini-wav-tests" {} ''
+      ${self.nixosConfigurations.inari.config.services.hermes-agent.package.hermesVenv}/bin/python3 ${../hosts/nixos/inari/services/hermes/test_gemini_wav.py}
+      touch "$out"
+    '';
     hermes-runtime = import ../tests/hermes-runtime.nix {
       inherit pkgs;
       config = self.nixosConfigurations.inari.config;

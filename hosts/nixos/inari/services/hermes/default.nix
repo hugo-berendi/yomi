@@ -20,6 +20,21 @@
   # upstream builds again.
   hermesPkgs = inputs.hermes-agent.inputs.nixpkgs.legacyPackages.${pkgs.stdenv.hostPlatform.system};
   patchelfWithFix = hermesPkgs.patchelfUnstable // {overrideAttrs = _: hermesPkgs.patchelfUnstable;};
+  # Gemini may return WAV with a C2PA chunk; upstream treats the whole file as PCM.
+  hermesCallPackage = path: args:
+    hermesPkgs.callPackage path (
+      if toString path == "${inputs.hermes-agent}/nix/python.nix"
+      then
+        args
+        // {
+          pythonSrc = hermesPkgs.applyPatches {
+            name = "hermes-python-source";
+            src = args.pythonSrc;
+            patches = [./gemini-wav.patch];
+          };
+        }
+      else args
+    );
   pmPackages = lib.filterAttrs (_: lib.isDerivation) (
     hermesPkgs.callPackage "${inputs.hermes-agent}/nix/pm-packages.nix" {patchelf = patchelfWithFix;}
   );
@@ -74,7 +89,10 @@ in {
   # {{{ Service
   services.hermes-agent = {
     enable = true;
-    package = inputs.hermes-agent.packages.${pkgs.stdenv.hostPlatform.system}.default.override {inherit pmPackages;};
+    package = inputs.hermes-agent.packages.${pkgs.stdenv.hostPlatform.system}.default.override {
+      inherit pmPackages;
+      callPackage = hermesCallPackage;
+    };
     # mautrix with olm for the Matrix gateway. The default package leaves it
     # to a lazy install, which cannot write to the store.
     extraDependencyGroups = ["matrix"];
