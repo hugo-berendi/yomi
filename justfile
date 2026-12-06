@@ -512,3 +512,8 @@ security-audit host=hostname services="":
     fi
   fi
 # }}}
+
+[doc("Show correlated Hermes gateway permission failures from the local cron ledger")]
+[group("ai")]
+hermes-incidents:
+  nix develop -c python3 hosts/nixos/inari/services/hermes/incident_summary.py
