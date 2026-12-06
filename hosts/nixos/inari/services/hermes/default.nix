@@ -30,7 +30,7 @@
           pythonSrc = hermesPkgs.applyPatches {
             name = "hermes-python-source";
             src = args.pythonSrc;
-            patches = [./gemini-wav.patch];
+            patches = [./gemini-wav.patch ./matrix-declutter.patch];
           };
         }
       else args

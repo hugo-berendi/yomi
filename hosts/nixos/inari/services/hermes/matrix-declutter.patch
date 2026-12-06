@@ -1,0 +1,34 @@
+--- a/gateway/run_inbound.py
++++ b/gateway/run_inbound.py
+@@ -1582,6 +1582,8 @@
+         → how many sends the platform accepted."""
+         from gateway.bot_peer_notices import automatic_notices_allowed
+         accepted = 0
++        if source.platform == Platform.MATRIX:
++            return accepted
+         for tx in transcripts if automatic_notices_allowed(source) else ():
+             try:
+                 result = await adapter.send(
+--- a/gateway/run_turn_progress.py
++++ b/gateway/run_turn_progress.py
+@@ -345,7 +345,7 @@
+         """Render the progress line. Verbose mode queues directly (no dedup) and returns None."""
+         ctx = self._ctx
+         from agent.display import get_tool_emoji
+-        emoji = get_tool_emoji(tool_name, default="⚙️")
++        emoji = "·" if ctx.source.platform == Platform.MATRIX else get_tool_emoji(tool_name, default="⚙️")
+         try:
+             adapter = self._runner._delivery_adapter_for(ctx.source)
+         except Exception:
+--- a/gateway/platforms/base.py
++++ b/gateway/platforms/base.py
+@@ -1981,7 +1981,8 @@
+         if not isinstance(event, ToolCallChunk):
+             return None
+         from agent.display import get_tool_emoji, prepare_tool_preview, verbose_tool_args_text
+-        emoji, tool = get_tool_emoji(event.tool_name, default='⚙️'), event.tool_name
++        emoji = '·' if self.platform == Platform.MATRIX else get_tool_emoji(event.tool_name, default='⚙️')
++        tool = event.tool_name
+         if mode == "verbose" and event.args:
+             args_str = verbose_tool_args_text(event.args, preview_max_len, self.supports_code_blocks)
+             return t("gateway.progress.tool_verbose", emoji=emoji, tool=tool, keys=list(event.args.keys()), args=args_str)
