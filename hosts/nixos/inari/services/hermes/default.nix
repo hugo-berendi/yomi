@@ -24,7 +24,7 @@
     hermesPkgs.callPackage "${inputs.hermes-agent}/nix/pm-packages.nix" {patchelf = patchelfWithFix;}
   );
 in {
-  imports = [inputs.hermes-agent.nixosModules.default ./models.nix ./knowledge.nix ./assistant.nix ./mail.nix ./proactive.nix];
+  imports = [inputs.hermes-agent.nixosModules.default ./models.nix ./knowledge.nix ./assistant.nix ./mail.nix ./proactive.nix ./memory.nix];
 
   # {{{ Ports and reachability
   yomi.ports.hermes = 8404;
