@@ -358,7 +358,7 @@ class WorkerTests(unittest.TestCase):
             ),
         ):
             self.assertEqual(classifier.classify(msg), V("Newsletter"))
-        self.assertEqual(requests[0]["model"], "qwen3.5:9b")
+        self.assertEqual(requests[0]["model"], "qwen4-35b-a3b")
         self.assertEqual(
             requests[0]["response_format"]["json_schema"]["schema"]["properties"][
                 "folder"
@@ -373,7 +373,7 @@ class WorkerTests(unittest.TestCase):
     def test_config_and_schema(self):
         self.assertEqual(len(classifier.CATEGORIES), 12)
         self.assertNotIn("Wichtig", classifier.CATEGORIES)
-        self.assertEqual(classifier.MODEL, "qwen3.5:9b")
+        self.assertEqual(classifier.MODEL, "qwen4-35b-a3b")
         worker.validate_config(configuration())
         for changes in (
             {"bridgeCertificateSha256": ""},

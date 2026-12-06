@@ -27,7 +27,7 @@ CATEGORIES = [
     "Termine",
     "Sonstiges",
 ]
-MODEL = "qwen3.5:9b"
+MODEL = "qwen4-35b-a3b"
 
 
 CLASSIFICATION_PROMPT = (

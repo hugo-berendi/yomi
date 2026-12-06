@@ -64,10 +64,10 @@
       # key but karakeep refuses to enable the OpenAI client without one.
       OPENAI_BASE_URL = "http://127.0.0.1:${toString config.yomi.ports.llama-cpp-classifier}/v1";
       OPENAI_API_KEY = "unused";
-      INFERENCE_TEXT_MODEL = "qwen3.5-9b";
+      INFERENCE_TEXT_MODEL = "qwen4-35b-a3b";
       # No vision projector is loaded, so tagging of image bookmarks will
       # fail; karakeep's default image model does not exist here either.
-      INFERENCE_IMAGE_MODEL = "qwen3.5-9b";
+      INFERENCE_IMAGE_MODEL = "qwen4-35b-a3b";
       INFERENCE_CONTEXT_LENGTH = "6144";
       # ~30 s a mail on this CPU, more with a queue and a cold model load.
       INFERENCE_JOB_TIMEOUT_SEC = "600";

@@ -85,7 +85,7 @@ in {
     modelUrl = lib.mkOption {
       type = lib.types.str;
       default = "http://127.0.0.1:${toString config.yomi.ports.llama-cpp-classifier}";
-      description = "Base URL of the local llama.cpp server running Qwen3.5-9B; no automatic model substitution.";
+      description = "Base URL of the local llama.cpp server running Qwen4-35B-A3B; no automatic model substitution.";
     };
     serviceAccountTokenFile = lib.mkOption {
       type = lib.types.str;

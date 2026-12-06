@@ -296,7 +296,7 @@ def ai_review(report, url):
     result = http_json(
         url,
         {
-            "model": "qwen3.5-9b",
+            "model": "qwen4-35b-a3b",
             "chat_template_kwargs": {"enable_thinking": False},
             "messages": [{"role": "user", "content": json.dumps(prompt)}],
             "temperature": 0,

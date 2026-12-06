@@ -4,19 +4,38 @@
   pkgs,
   ...
 }: let
-  mkLlamaServer = import ./lib.nix {inherit lib pkgs;};
+  mkLlamaServer = import ./lib.nix {inherit lib;};
   port = config.yomi.ports.llama-cpp-classifier;
-  # nixpkgs builds llama.cpp for the x86-64 baseline (GGML_NATIVE off, as
-  # -march=native would make the build depend on the builder). That leaves
-  # out every vector instruction: Qwen3.5-9B processed prompts at 9 tokens/s
-  # and took ~56 s a mail, where Ollama, which ships CPU variants, took ~31 s.
-  # The features are named instead of detected, for inari's Ryzen 7 7735HS
-  # (Zen 3+): AVX2, FMA, F16C, BMI2, no AVX-512.
-  llamaCpp = pkgs.llama-cpp.overrideAttrs (old: {
-    cmakeFlags =
-      old.cmakeFlags
-      ++ map (feature: lib.cmakeBool "GGML_${feature}" true) ["AVX" "AVX2" "FMA" "F16C" "BMI2"];
-  });
+  # Use the CPU build tested on inari; the pinned nixpkgs runtime predates Qwen4.
+  llamaCpp = pkgs.stdenv.mkDerivation {
+    pname = "llama-server";
+    version = "b13019";
+    src = pkgs.fetchurl {
+      url = "https://github.com/ggml-org/llama.cpp/releases/download/b13019/llama-b13019-bin-ubuntu-x64.tar.gz";
+      sha256 = "f9f088c9ec75e5a6efbd601edaabba8007d047ceba416d02200c9d02c5812c16";
+    };
+    nativeBuildInputs = [pkgs.autoPatchelfHook];
+    buildInputs = [pkgs.stdenv.cc.cc.lib pkgs.openssl];
+    dontBuild = true;
+    installPhase = ''
+      mkdir -p "$out/bin"
+      cp -a llama-server *.so* "$out/bin/"
+    '';
+  };
+  prefix = "Qwen4-35B-A3B-UD-IQ1_S-";
+  shard = number: sha256: let
+    name = "${prefix}${number}-of-00002.gguf";
+  in {
+    inherit name;
+    path = pkgs.fetchurl {
+      inherit name sha256;
+      url = "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/85a51187d937d87d799be9a10fa30732ee31432c/UD-IQ1_S/${name}";
+    };
+  };
+  weights = pkgs.linkFarm "qwen4-35b-a3b-iq1-s" [
+    (shard "00001" "83f6df72874c45d9340bb44a4de493a20484422035cb1c9b25cbf36d807a9a96")
+    (shard "00002" "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4")
+  ];
 in {
   # {{{ Ports
   yomi.ports = {
@@ -24,38 +43,15 @@ in {
   };
   # }}}
   # {{{ Service
-  # A second llama.cpp beside the general model next door, for classification
-  # work: the Proton mail sorter and the diabetes app's weekly review.
-  #
-  # Qwen3.5-9B replaced Qwen2.5-3B in October 2026, when the Proton sorter
-  # arrived with a prompt and thirteen categories tuned to it. Against twenty
-  # labelled synthetic mails it filed 19 correctly at ~31 s each on this CPU
-  # (the miss, an expired 2019 deadline filed as Wichtig, is now caught in the
-  # sorter's code). It briefly ran under Ollama; one runtime is enough, and
-  # Ollama is llama.cpp underneath anyway.
-  #
-  # The 3B it replaced had been chosen by measurement for the old Migadu
-  # organizer: 92% on twelve mails at 11 s, against 67% for Qwen3-1.7B, which
-  # filed a doctor's appointment as unsolicited bulk. That trade no longer
-  # holds once the work runs in the background with minutes to spare.
-  #
-  # The model is six gigabytes fetched over the network: worth keeping across
-  # reboots, and it is regenerable, so its state directory belongs beside the
-  # other caches rather than in a backup set.
   imports = [
     (mkLlamaServer {
       name = "llama-cpp-classifier";
       description = "llama.cpp inference server for mail classification";
-      model = {
-        repo = "unsloth/Qwen3.5-9B-GGUF";
-        revision = "3885219b6810b007914f3a7950a8d1b469d598a5";
-        file = "Qwen3.5-9B-Q4_K_M.gguf";
-        sha256 = "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8";
-      };
+      modelPath = "${weights}/${prefix}00001-of-00002.gguf";
       package = llamaCpp;
       args = [
         "--alias"
-        "qwen3.5-9b"
+        "qwen4-35b-a3b"
         "--host"
         "127.0.0.1"
         "--port"
@@ -67,24 +63,20 @@ in {
         "8192"
         "--parallel"
         "1"
-        # Qwen3.5 thinks by default. Classification wants a label, not an
+        # Qwen thinks by default. Classification wants a label, not an
         # essay, and the thinking tokens would cost minutes per mail here.
         "--jinja"
         "--reasoning"
         "off"
-        # The sorter works in bursts of a few mails; between them the 5.7 GB of
-        # weights (mapped, so also page cache) only crowd out CI and the
-        # games. Requests reload the model on demand.
+        # Release the weights between bursts of background work.
         "--sleep-idle-seconds"
         "120"
         "--threads"
         "8"
       ];
-      # CPU only: the iGPU already holds the 35B next door. Eight threads,
-      # but the lowest weight, so the services this box exists to run win
-      # whenever they want the CPU. ~5.7 GB of weights plus the 8k context.
+      # The 8k mail workload peaked at 11.5 GiB during the on-host trial.
       limits = {
-        MemoryMax = "10G";
+        MemoryMax = "16G";
         CPUQuota = "800%";
         CPUWeight = 20;
         IOWeight = 20;

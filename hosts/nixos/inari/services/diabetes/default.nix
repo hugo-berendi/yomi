@@ -33,7 +33,7 @@
     HOME = "/var/lib/diabetes";
     WEEKLY_EMAIL_ENABLED = lib.boolToString cfg.weeklyEmailEnable;
     MPLCONFIGDIR = "/var/lib/diabetes/matplotlib";
-    # The running classifier serves Qwen3.5-9B through llama.cpp.
+    # The running classifier serves Qwen4-35B-A3B through llama.cpp.
     AI_URL = "http://127.0.0.1:${toString config.yomi.ports.llama-cpp-classifier}/v1/chat/completions";
     PUBLIC_URL = config.yomi.web.at.diabetes.url;
   };
