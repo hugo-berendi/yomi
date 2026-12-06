@@ -143,10 +143,14 @@ in {
     };
   };
   users.users.${pilot}.extraGroups = [cfg.group];
-  # The first version of Ciel's SOUL.md; after that the file is hers.
+  # The first versions of Ciel's SOUL.md and of what she knows about Hugo
+  # (USER.md, the built-in user profile); after that both files are hers.
   system.activationScripts.hermes-soul-seed = lib.stringAfter ["hermes-agent-setup"] ''
     if [ ! -e ${cfg.stateDir}/.hermes/SOUL.md ]; then
       install -o ${cfg.user} -g ${cfg.group} -m 0660 ${./SOUL.md} ${cfg.stateDir}/.hermes/SOUL.md
+    fi
+    if [ ! -e ${cfg.stateDir}/.hermes/memories/USER.md ]; then
+      install -D -o ${cfg.user} -g ${cfg.group} -m 0660 ${./USER.md} ${cfg.stateDir}/.hermes/memories/USER.md
     fi
   '';
   # }}}
