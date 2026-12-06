@@ -16,6 +16,11 @@
     model = "gpt-6-luna";
   };
 in {
+  sops.secrets.hermes_gemini_api_key.sopsFile = ../../secrets.yaml;
+  sops.templates."hermes.env".content = ''
+    GEMINI_API_KEY=${config.sops.placeholder.hermes_gemini_api_key}
+  '';
+
   services.hermes-agent = {
     # Matrix voice bubbles: duration and waveform for sent audio, and
     # decoding of received voice messages for transcription.
@@ -23,16 +28,23 @@ in {
     # SearXNG listens only inside the Mullvad namespace (searxng/default.nix),
     # so searches leave through the tunnel, not the home IP.
     environment.SEARXNG_URL = searxng;
+    hermesHomeFiles."tts-persona.txt" = ''
+      Speak as Ciel: a young woman in her early-to-mid twenties, talking to a good friend in a voice message. Casual, warm, relaxed, a little playful, natural pacing with small pauses and the occasional soft laugh, like real spoken chat, not reading aloud. Native German pronunciation for German, natural fluent English for English.
+    '';
     settings = {
       timezone = config.time.timeZone;
 
-      # Female, and one voice for German and English alike: the multilingual
-      # Seraphina switches language with the text. Edge TTS sends the reply
-      # text to Microsoft; the local engines bundled here have no German
-      # voice of comparable quality.
+      # Gemini TTS on the free tier: Hugo found Edge robotic, will not pay,
+      # and chose Leda from samples. The free tier lets Google use the spoken
+      # text for training and allows 3 requests a minute; a reply over the
+      # limit stays text only. The persona file steers age and tone.
       tts = {
-        provider = "edge";
-        edge.voice = "de-DE-SeraphinaMultilingualNeural";
+        provider = "gemini";
+        gemini = {
+          model = "gemini-3.8-flash-tts";
+          voice = "Leda";
+          persona_prompt_file = "tts-persona.txt";
+        };
       };
       # Local faster-whisper; no audio leaves inari. An empty language lets
       # Whisper detect German or English per message. "small" is the
