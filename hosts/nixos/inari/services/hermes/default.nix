@@ -35,11 +35,28 @@
         }
       else args
     );
+  # Gateway discovery rejects the upstream group-writable home.
+  upstreamModule = builtins.readFile "${inputs.hermes-agent}/nix/nixosModules.nix";
+  upstreamPatterns = [
+    "import ./moduleCommon.nix"
+    ''"d ''${hermesHome}                  2770 ''${cfg.user} ''${cfg.group} - -"''
+    ''chmod 2770 ''${cfg.stateDir} ''${hermesHome} ''${cfg.workingDirectory}''
+  ];
+  patchedModule = assert lib.all (pattern: lib.hasInfix pattern upstreamModule) upstreamPatterns;
+    builtins.toFile "hermes-nixos-module.nix" (lib.replaceStrings
+      upstreamPatterns
+      [
+        "import ${inputs.hermes-agent}/nix/moduleCommon.nix"
+        ''"d ''${hermesHome}                  2750 ''${cfg.user} ''${cfg.group} - -"''
+        ''          chmod 2770 ''${cfg.stateDir} ''${cfg.workingDirectory}
+                            chmod 2750 ''${hermesHome}''
+      ]
+      upstreamModule);
   pmPackages = lib.filterAttrs (_: lib.isDerivation) (
     hermesPkgs.callPackage "${inputs.hermes-agent}/nix/pm-packages.nix" {patchelf = patchelfWithFix;}
   );
 in {
-  imports = [inputs.hermes-agent.nixosModules.default ./models.nix ./knowledge.nix ./assistant.nix ./mail.nix ./proactive.nix ./memory.nix];
+  imports = [(import patchedModule {inputs.self = inputs.hermes-agent;}).flake.nixosModules.default ./models.nix ./knowledge.nix ./assistant.nix ./mail.nix ./proactive.nix ./memory.nix];
 
   # {{{ Ports and reachability
   yomi.ports.hermes = 8404;
