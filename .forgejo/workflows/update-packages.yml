@@ -51,6 +51,8 @@ jobs:
             version_args=()
             # Wings currently tracks prereleases, including release candidates.
             if [[ "$pkg" == pelican-wings ]]; then version_args+=(--version=unstable); fi
+            # sockseek's Atom feed can contain only prereleases, hiding stable releases.
+            if [[ "$pkg" == sockseek ]]; then version_args+=(--use-github-releases); fi
             if nix run nixpkgs#nix-update -- --flake "$pkg" "${version_args[@]}"; then
               if nix build ".#$pkg" --no-link; then
                 echo "$pkg updated and builds"
