@@ -897,11 +897,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796737573,
-        "narHash": "sha256-3vXwUH+xtBP9a7Tdi++Vg+AIF076Xe/12ek5xBXfNyI=",
+        "lastModified": 1796738233,
+        "narHash": "sha256-xMQm7yAq7bzYO4KbFST3xV8obumcA99eFbyqLA1Jcuw=",
         "ref": "refs/heads/main",
-        "rev": "7e9767de5b436a632a7a50c8c0c39b431e6853aa",
-        "revCount": 4,
+        "rev": "2ff1276c8c38277230f411057aa75265396302e9",
+        "revCount": 5,
         "type": "git",
         "url": "ssh://forgejo@ssh.git.hugo-berendi.de/hugo-berendi/immortal-rising-farm.git"
       },
