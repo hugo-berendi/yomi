@@ -124,6 +124,14 @@ in {
       systemd.services.forgejo.serviceConfig = {
         ReadWritePaths = [config.services.forgejo.stateDir];
       };
+
+      # Every git-over-SSH connection is a login as forgejo; T3 Code checks
+      # each project's remote, about 40 a minute. Without lingering logind
+      # creates and drops the forgejo user each time, and switch-to-configuration,
+      # which reloads every logged-in user's units, fails with "Failed to get
+      # GID for forgejo" when it meets the user while it closes. Lingering
+      # keeps the user, as it does for hermes.
+      users.users.forgejo.linger = true;
       # }}}
       # {{{ Actions runner
       # The user outlives the runner: t3code-repair.nix hands its socket to this
