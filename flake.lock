@@ -890,6 +890,26 @@
         "type": "github"
       }
     },
+    "immortal-rising-farm": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796729921,
+        "narHash": "sha256-RIVg8FRhGG97dLt8SvzWvLnfMzHtZVuJsLY/OSXO+xM=",
+        "ref": "refs/heads/main",
+        "rev": "d959d9a2c10d19da11255778b0fec946fcf8d3ef",
+        "revCount": 3,
+        "type": "git",
+        "url": "ssh://forgejo@ssh.git.hugo-berendi.de/hugo-berendi/immortal-rising-farm.git"
+      },
+      "original": {
+        "type": "git",
+        "url": "ssh://forgejo@ssh.git.hugo-berendi.de/hugo-berendi/immortal-rising-farm.git"
+      }
+    },
     "impermanence": {
       "inputs": {
         "home-manager": "home-manager_2",
@@ -1520,6 +1540,7 @@
         "home-manager": "home-manager",
         "hugo-berendi-de": "hugo-berendi-de",
         "hyprland": "hyprland",
+        "immortal-rising-farm": "immortal-rising-farm",
         "impermanence": "impermanence",
         "kodama": "kodama",
         "llm-agents": "llm-agents",
