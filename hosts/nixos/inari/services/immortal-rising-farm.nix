@@ -14,7 +14,15 @@
     immortal-rising-console = 5554;
     immortal-rising-adb = 5555;
     immortal-rising-grpc = 8554;
+    immortal-rising-dashboard = 8425;
   };
+
+  # The dashboard has no login, so it listens only on inari's NetBird address.
+  # Inari grants ports on br0 and gives NetBird peers the same, so the grant
+  # names br0, but nothing listens on the LAN address. If NetBird ever
+  # assigns inari another address, the unit keeps restarting until `host`
+  # below is updated.
+  yomi.network.exposure.immortal-rising-dashboard.interface = "br0";
 
   services.immortal-rising-farm = {
     enable = true;
@@ -31,6 +39,11 @@
     discoveryDir = "/run/user/1001";
     consolePort = config.yomi.ports.immortal-rising-console;
     grpcPort = config.yomi.ports.immortal-rising-grpc;
+    dashboard = {
+      enable = true;
+      host = "100.80.131.80";
+      port = config.yomi.ports.immortal-rising-dashboard;
+    };
   };
 
   # The emulator advertises itself in discoveryDir once, at start. Without
