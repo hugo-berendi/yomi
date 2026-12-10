@@ -17,12 +17,28 @@
     immortal-rising-dashboard = 8425;
   };
 
-  # The dashboard has no login, so it listens only on inari's NetBird address.
-  # Inari grants ports on br0 and gives NetBird peers the same, so the grant
-  # names br0, but nothing listens on the LAN address. If NetBird ever
-  # assigns inari another address, the unit keeps restarting until `host`
-  # below is updated.
-  yomi.network.exposure.immortal-rising-dashboard.interface = "br0";
+  # The dashboard has buttons that spend game currency and no login of its
+  # own, so it listens on localhost only and nginx serves it at
+  # farm.hugo-berendi.de (LAN and NetBird) behind Pocket ID. Pocket ID's
+  # "LAN sign-in" client needs https://farm.hugo-berendi.de/oauth2/callback.
+  yomi.web.at.immortal-rising-dashboard = {
+    subdomain = "farm";
+    transport = "nginx";
+    authentication = "proxy";
+    proxyAddress = "127.0.0.1";
+    # Every path needs the sign-in, so a health check would only see the
+    # redirect to Pocket ID.
+    monitor.enable = false;
+  };
+  # The live view is one endless response; nginx's buffering would hold the
+  # frames back.
+  services.nginx.virtualHosts.${config.yomi.web.at.immortal-rising-dashboard.host}.locations."/stream" = {
+    proxyPass = "http://127.0.0.1:${toString config.yomi.ports.immortal-rising-dashboard}";
+    extraConfig = ''
+      proxy_buffering off;
+      proxy_read_timeout 1h;
+    '';
+  };
 
   services.immortal-rising-farm = {
     enable = true;
@@ -41,7 +57,7 @@
     grpcPort = config.yomi.ports.immortal-rising-grpc;
     dashboard = {
       enable = true;
-      host = "100.80.131.80";
+      host = "127.0.0.1";
       port = config.yomi.ports.immortal-rising-dashboard;
     };
   };
