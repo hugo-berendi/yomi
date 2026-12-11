@@ -14,7 +14,12 @@ in {
 
     virtualisation.docker = {
       enable = true;
-      autoPrune.enable = true;
+      autoPrune = {
+        enable = true;
+        # Without --all only dangling images go. Digest bumps leave the old
+        # tagged image behind: on inari 12 of 22 images (15.5 GB) were unused.
+        flags = ["--all"];
+      };
 
       # Per-container stop timeouts are useless if the daemon stops waiting
       # first. Game servers need this long to write their world out.
