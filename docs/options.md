@@ -3715,7 +3715,7 @@ integer between 1 and 100000 (both inclusive)
 
 ## yomi\.protonMailSorter\.modelUrl
 
-Base URL of the local llama\.cpp server running Qwen3\.5-9B; no automatic model substitution\.
+Base URL of the local llama\.cpp server running Qwen4-35B-A3B; no automatic model substitution\.
 
 *Type:*
 string
