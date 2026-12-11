@@ -1,14 +1,10 @@
 --- a/vdirsyncer/storage/google.py
 +++ b/vdirsyncer/storage/google.py
-@@ -17,6 +17,7 @@
- from ..utils import checkdir
- from ..utils import expand_path
- from ..utils import open_graphical_browser
-+from ..vobject import Item
- from . import base
- from . import dav
- from .google_helpers import _RedirectWSGIApp
-@@ -182,6 +183,25 @@
+@@ -19,2 +19,3 @@
+ from vdirsyncer.utils import expand_path
++from vdirsyncer.vobject import Item
+ from vdirsyncer.utils import open_graphical_browser
+@@ -184,6 +185,25 @@
  
      storage_name = "google_calendar"
  
