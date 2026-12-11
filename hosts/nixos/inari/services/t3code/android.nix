@@ -21,13 +21,17 @@
       android_sdk.accept_license = true;
     };
   };
+  # The same composition as the immortal-rising-farm module, so both share
+  # one ~3.5 GB SDK in the store instead of two. Its Play Store image cannot
+  # `adb root`; installing, running and screenshotting APKs work as before.
   android = androidPkgs.androidenv.composeAndroidPackages {
     platformVersions = ["36"];
     includeEmulator = true;
     includeSystemImages = true;
-    systemImageTypes = ["google_apis"];
+    systemImageTypes = ["google_apis_playstore"];
     abiVersions = ["x86_64"];
   };
+  image = "system-images;android-36;google_apis_playstore;x86_64";
   sdk = "${android.androidsdk}/libexec/android-sdk";
   env = {
     ANDROID_HOME = sdk;
@@ -54,10 +58,10 @@ in {
       User = pilot.name;
     };
     script = ''
-      if [ ! -e "$HOME/.android/avd/pixel-36.ini" ]; then
-        echo no | ${android.androidsdk}/bin/avdmanager create avd \
-          --name pixel-36 --device pixel_7 \
-          --package "system-images;android-36;google_apis;x86_64"
+      # Recreate an AVD that still points at another system image.
+      if ! grep -qs 'google_apis_playstore' "$HOME/.android/avd/pixel-36.avd/config.ini"; then
+        echo no | ${android.androidsdk}/bin/avdmanager create avd --force \
+          --name pixel-36 --device pixel_7 --package "${image}"
       fi
     '';
   };
