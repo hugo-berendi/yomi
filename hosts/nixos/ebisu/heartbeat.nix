@@ -26,10 +26,12 @@ in {
         ALLOWED_HOSTS = [host];
         SITE_NAME = "Yomi Heartbeat";
         SITE_ROOT = "https://${host}";
+        SECURE_PROXY_SSL_HEADER = "HTTP_X_FORWARDED_PROTO,https";
         REGISTRATION_OPEN = false;
         SECRET_KEY_FILE = "${state}/secret-key";
         EMAIL_HOST = "smtp.migadu.com";
         EMAIL_PORT = "465";
+        EMAIL_USE_TLS = "False";
         EMAIL_USE_SSL = "True";
         EMAIL_HOST_USER = mailAddress;
         DEFAULT_FROM_EMAIL = mailAddress;
@@ -48,7 +50,11 @@ in {
       })
       // {healthchecks-sendreports.enable = false;};
 
-    systemd.tmpfiles.rules = ["d ${state} 0750 root healthchecks -"];
+    systemd.tmpfiles.rules = [
+      "d ${state} 0750 root healthchecks -"
+      "z ${state}/secret-key 0640 root healthchecks -"
+      "z ${state}/smtp-password 0640 root healthchecks -"
+    ];
 
     services.traefik.dynamicConfigOptions.http = {
       routers.${service} = {

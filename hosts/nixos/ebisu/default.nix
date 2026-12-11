@@ -20,6 +20,7 @@ in {
 
   networking.hostName = "ebisu";
   system.stateVersion = "26.05";
+  yomi.externalHeartbeat.enable = true;
 
   users.users.${config.yomi.pilot.name} = {
     hashedPassword = lib.mkForce null;
