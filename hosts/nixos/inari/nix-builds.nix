@@ -1,4 +1,4 @@
-_: {
+{lib, ...}: {
   # Nix unpacks, compiles and links inside `build-dir`, which defaults to
   # TMPDIR and therefore to /tmp. On this host /tmp is not a tmpfs -- nothing
   # sets boot.tmp.useTmpfs -- so it is the ZFS root, on the NVMe.
@@ -31,6 +31,13 @@ _: {
   };
 
   nix.settings = {
+    # The store shares zroot (~465 GiB) with snapshotted state, and CI builds
+    # every host here: on 2026-12-11 one morning of builds left 65 GB of dead
+    # paths that the weekly nh clean would not reach for days. The profile's
+    # 10 GiB floor only collects at ~98% full, past the 90% alert. Collect at
+    # ~89% instead and stop at ~78%.
+    min-free = lib.mkForce (50 * 1024 * 1024 * 1024);
+    max-free = lib.mkForce (100 * 1024 * 1024 * 1024);
     build-dir = "/nix/build";
     max-jobs = 2;
     cores = 2;
