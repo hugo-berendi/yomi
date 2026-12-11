@@ -42,6 +42,9 @@
     max-jobs = 2;
     cores = 2;
   };
+  # The floor above is the emergency brake; this keeps the pool near half
+  # full by not letting a week of CI leftovers pile up between collections.
+  programs.nh.clean.dates = lib.mkForce "daily";
 
   # Runner limits do not cover work sent to the daemon. Bound both together,
   # including the daemon's build children, so CI cannot consume the memory
