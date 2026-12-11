@@ -56,6 +56,13 @@ in {
   };
   # }}}
   # {{{ Storage
+  # Keep the existing static account for the persisted state and SOPS ownership.
+  users.users.ntfy-sh = {
+    isSystemUser = true;
+    group = "ntfy-sh";
+  };
+  users.groups.ntfy-sh = {};
+
   yomi.persistence.at.state.apps.ntfy.directories = [
     {
       directory = "/var/lib/ntfy-sh";

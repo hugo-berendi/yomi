@@ -4,10 +4,10 @@
   ...
 }: {
   home = {
+    # Zotero's current Nixpkgs package still requires end-of-life Firefox ESR 140.
     packages = [
       pkgs.pandoc
-      pkgs.texlive.combined.scheme-full
-      pkgs.zotero
+      pkgs.texliveFull
     ];
 
     file.".latexmkrc".text = ''

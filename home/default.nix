@@ -15,7 +15,7 @@
     inputs.spicetify-nix.homeManagerModules.spicetify
     inputs.nix-index-database.homeModules.nix-index
     inputs.sops-nix.homeManagerModules.sops
-    inputs.nvf.homeManagerModules.default
+    inputs.nvf.homeModules.default
     inputs.nixcord.homeModules.nixcord
     # }}}
     # {{{ global configuration

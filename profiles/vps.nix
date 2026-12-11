@@ -51,7 +51,7 @@
   };
 
   environment.systemPackages = with pkgs; [git curl];
-  services.journald.extraConfig = "SystemMaxUse=128M";
+  services.journald.settings.Journal.SystemMaxUse = "128M";
   nix.settings = {
     # Leave memory for the tunnel on the 2 GiB plan; build larger closures elsewhere.
     max-jobs = lib.mkDefault 1;

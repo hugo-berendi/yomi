@@ -21,9 +21,8 @@
   # {{{ Service
   services.adguardhome = {
     enable = true;
-    host = "0.0.0.0";
-    port = config.yomi.web.at.adguard.port;
     settings = {
+      http.address = "0.0.0.0:${toString config.yomi.web.at.adguard.port}";
       dns = {
         bind_hosts = ["127.0.0.1" "::1"];
         port = config.yomi.ports.adguard-dns;

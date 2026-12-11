@@ -30,7 +30,7 @@
       # stop cleanly; Omarchy uses 5 s, 10 s leaves room for a restic run or a
       # browser flushing its profile. Servers (inari) keep the default.
       systemd.settings.Manager.DefaultTimeoutStopSec = "10s";
-      systemd.user.extraConfig = "DefaultTimeoutStopSec=10s";
+      systemd.user.settings.Manager.DefaultTimeoutStopSec = "10s";
     })
     {
       hardware.bluetooth = lib.mkIf config.yomi.machine.bluetooth {

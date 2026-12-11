@@ -18,8 +18,9 @@ in {
 
   # Try the built-in sensor before waiting for a touch on an inserted YubiKey.
   # A timeout or failed scans still falls through to the existing PAM methods.
+  # Greetd delegates authentication to the login PAM stack.
   security.pam.services =
-    lib.genAttrs ["sudo" "polkit-1" "greetd" "login"] (service: {
+    lib.genAttrs ["sudo" "polkit-1" "login"] (service: {
       fprintAuth = true;
       rules.auth.fprintd = {
         order = config.security.pam.services.${service}.rules.auth.u2f.order - 10;
@@ -37,7 +38,7 @@ in {
   # {{{ Login screen
   # ReGreet follows PAM's conversation: show the scan instruction first and
   # reveal the password field only when PAM actually asks for a password.
-  programs.regreet = {
+  services.displayManager.regreet = {
     enable = true;
     settings = {
       appearance.greeting_msg = "Mit Login starten, dann Finger auf den Einschaltknopf legen";

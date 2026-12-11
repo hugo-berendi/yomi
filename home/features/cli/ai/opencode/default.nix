@@ -114,7 +114,10 @@ in {
       # }}}
     };
 
-    tui.theme = opencodeTheme;
+    # OpenCode 2 writes its own cli.json on inari.
+    mutableSettings = useV2;
+    cli = lib.mkIf useV2 {theme.name = opencodeTheme;};
+    tui = lib.mkIf (!useV2) {theme = opencodeTheme;};
   };
 
   yomi.persistence.at.state.apps.opencode.directories = [
@@ -132,9 +135,13 @@ in {
       # V2 prints its pairing password on stdout; keep that out of the journal.
       StandardOutput = lib.mkIf useV2 "null";
       EnvironmentFile = lib.optionals useV2 ["${config.home.homeDirectory}/.t3/opencode-server.env"];
-      Environment = [
-        "PATH=${opencodeRuntimePath}:${config.home.profileDirectory}/bin:/run/current-system/sw/bin:/run/wrappers/bin"
-      ];
+      Environment =
+        [
+          "PATH=${opencodeRuntimePath}:${config.home.profileDirectory}/bin:/run/current-system/sw/bin:/run/wrappers/bin"
+        ]
+        ++ lib.optionals useV2 [
+          "OPENCODE_CONFIG=${config.home.sessionVariables.OPENCODE_CONFIG}"
+        ];
       ExecStart = "${lib.getExe opencodePackage} ${
         if useV2
         then "serve"

@@ -3,10 +3,10 @@
 # hosts/nixos/inari/services/media/audiomuse.nix.
 {
   lib,
-  buildNavidromePlugin,
+  buildNavidromeGoPlugin,
   fetchFromGitHub,
 }:
-buildNavidromePlugin rec {
+buildNavidromeGoPlugin rec {
   # The .ndp file is named after pname; Navidrome takes the plugin's id from
   # its manifest.
   pname = "audiomuseai";

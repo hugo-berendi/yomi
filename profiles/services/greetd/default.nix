@@ -76,7 +76,7 @@ in {
       enable = true;
       useTextGreeter = false;
       settings.default_session = {
-        command = lib.mkIf (!config.programs.regreet.enable) greeterSession;
+        command = lib.mkIf (!config.services.displayManager.regreet.enable) greeterSession;
         user = "greeter";
       };
     };
@@ -105,6 +105,6 @@ in {
     services.accounts-daemon.enable = true;
     environment.systemPackages =
       [config.stylix.cursor.package]
-      ++ lib.optional (!config.programs.regreet.enable) pkgs.nwg-hello;
+      ++ lib.optional (!config.services.displayManager.regreet.enable) pkgs.nwg-hello;
   };
 }

@@ -5,8 +5,9 @@
   lib,
   ...
 }: let
+  # The live recovery ISO generates a fresh host key on each boot.
   # Only the names: attrNames does not evaluate any sibling configuration.
-  hostnames = builtins.attrNames outputs.nixosConfigurations;
+  hostnames = builtins.attrNames (removeAttrs outputs.nixosConfigurations ["iso"]);
   inventory = import ../inventory.nix;
 
   # Name of the current hostname

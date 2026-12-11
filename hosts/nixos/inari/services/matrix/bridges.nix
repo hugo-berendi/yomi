@@ -139,7 +139,6 @@ in {
       services.mautrix-discord = {
         enable = true;
         registerToSynapse = false;
-        serviceDependencies = ["tuwunel.service"];
         environmentFile = config.sops.templates."mautrix-discord.env".path;
 
         settings = {
@@ -172,8 +171,8 @@ in {
         before = ["mautrix-discord.service"];
       };
       systemd.services.mautrix-discord = {
-        wants = ["mautrix-discord-registration.service"];
-        after = ["mautrix-discord-registration.service"];
+        wants = ["tuwunel.service" "mautrix-discord-registration.service"];
+        after = ["tuwunel.service" "mautrix-discord-registration.service"];
       };
 
       systemd.services.mautrix-whatsapp.preStart = lib.mkBefore ''

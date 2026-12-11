@@ -103,11 +103,7 @@ in {
 
     database.createLocally = true;
     configureRedis = true;
-    config = {
-      dbtype = "pgsql";
-      adminuser = "admin";
-      adminpassFile = config.sops.secrets.nextcloud_admin_password.path;
-    };
+    config.dbtype = "pgsql";
 
     maxUploadSize = "16G";
     autoUpdateApps.enable = true;
@@ -130,6 +126,20 @@ in {
       user_oidc.auto_provision = true;
     };
     phpOptions."opcache.interned_strings_buffer" = "16";
+  };
+
+  # NixOS installs new instances without an admin. Keep the local recovery
+  # login available after a fresh install and preserve existing passwords.
+  systemd.services.nextcloud-setup = {
+    serviceConfig.LoadCredential = [
+      "admin-pass:${config.sops.secrets.nextcloud_admin_password.path}"
+    ];
+    postStart = ''
+      if ! nextcloud-occ user:info admin >/dev/null; then
+        export OC_PASS="$(<"$CREDENTIALS_DIRECTORY/admin-pass")"
+        nextcloud-occ user:add --password-from-env --group=admin admin
+      fi
+    '';
   };
   # }}}
   # {{{ sso

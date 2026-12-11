@@ -174,7 +174,7 @@ radar_due=0
 radar_wait=0
 [[ -e $radar_stamp && $(stat -c %Y "$radar_stamp") -ge $due ]] || radar_due=1
 [[ ! -e $radar_tried || -n $(find "$radar_tried" -mmin +60) ]] || radar_wait=1
-if ((radar_due && !radar_wait)); then
+if ((radar_due && ! radar_wait)); then
 	touch "$radar_tried"
 	if spotify-sync-radar "$STATE_DIR/beets/library.db" "$radar" "$STATE_DIR/deezer-artists.json"; then
 		touch "$radar_stamp"

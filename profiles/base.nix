@@ -81,12 +81,8 @@ in {
   console.keyMap = lib.mkForce "de";
 
   # Reduce the amount of storage spent for logs
-  services.journald.extraConfig = lib.mkDefault ''
-    SystemMaxUse=256M
-  '';
+  services.journald.settings.Journal.SystemMaxUse = lib.mkDefault "256M";
 
-  # Boot using systemd
-  boot.initrd.systemd.enable = true;
   # The deployed 512 MiB ESPs cannot hold ten distinct kernel/initrd pairs.
   # Keep two rollback entries; boot-space flake checks reserve update headroom.
   boot.loader.systemd-boot.configurationLimit = lib.mkDefault 3;

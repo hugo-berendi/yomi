@@ -42,7 +42,7 @@ in {
   # (password and keyboard-interactive both off), so its auth stack is never
   # reached today -- but if that ever changed, a remote login would succeed
   # on a touch of the key sitting in this laptop.
-  security.pam.services.sshd.u2fAuth = false;
+  security.pam.services.sshd.u2f.enable = false;
 
   warnings = lib.optional (!registered) ''
     hosts/nixos/amaterasu/u2f_keys is missing, so the YubiKey cannot

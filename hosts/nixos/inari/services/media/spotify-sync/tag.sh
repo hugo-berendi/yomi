@@ -97,7 +97,7 @@ tag_track() {
 	if ((spotify_ok)); then
 		tag "$BEETS_SPOTIFY_CONFIG" "$spotify_timeout" "$attempts" \
 			-s --search-id "$id" "$path" || status=$?
-		if ((!timed_out)); then
+		if ((! timed_out)); then
 			if ((status == 0)); then
 				drop_stale_ids "$path"
 			fi

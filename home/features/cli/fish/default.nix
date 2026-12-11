@@ -50,9 +50,9 @@ in {
       shellIntegrationOptions = [];
     };
 
-    changeDirWidgetOptions = ["--preview '${lib.getExe pkgs.eza} --icons --tree --color=always {}'"];
+    changeDirWidget.options = ["--preview '${lib.getExe pkgs.eza} --icons --tree --color=always {}'"];
 
-    fileWidgetOptions = ["--preview '${lib.getExe pkgs.bat} --number --color=always {}'"];
+    fileWidget.options = ["--preview '${lib.getExe pkgs.bat} --number --color=always {}'"];
   };
 
   stylix.targets.fzf.enable = true;

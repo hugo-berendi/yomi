@@ -102,7 +102,7 @@ in {
   # }}}
   # {{{ Navidrome
   services.navidrome = {
-    plugins = [pkgs.audiomuse-navidrome-plugin];
+    withPlugins = _: [pkgs.audiomuse-navidrome-plugin];
     # Plugins answer only when named here. AudioMuse first, so Instant Mix
     # asks it before the online agents, which only know popular songs.
     settings.Agents = "audiomuseai,deezer,lastfm,listenbrainz";
