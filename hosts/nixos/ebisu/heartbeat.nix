@@ -6,7 +6,8 @@
   cfg = config.yomi.externalHeartbeat;
   domain = config.yomi.dns.domain;
   host = "heartbeat.${domain}";
-  state = "/var/lib/yomi/external-heartbeat";
+  # /var/lib/yomi is root-only and cannot be traversed by Healthchecks.
+  state = "/var/lib/yomi-heartbeat";
   service = "yomi-heartbeat";
   port = 8524;
 in {
