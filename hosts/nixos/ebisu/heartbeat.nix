@@ -9,11 +9,10 @@
   state = "/var/lib/yomi/external-heartbeat";
   service = "yomi-heartbeat";
   port = 8524;
-  mailAddress = "no-reply@tengu.hugo-berendi.de";
 in {
   options.yomi.externalHeartbeat.enable = lib.mkEnableOption ''
-    an independent Healthchecks instance with SMTP alert delivery.
-    Provision `secret-key` and `smtp-password` under ${state}, readable
+    an independent Healthchecks instance for off-site heartbeat monitoring.
+    Provision `secret-key` under ${state}, readable
     by the healthchecks group, before enabling it
   '';
 
@@ -29,13 +28,6 @@ in {
         SECURE_PROXY_SSL_HEADER = "HTTP_X_FORWARDED_PROTO,https";
         REGISTRATION_OPEN = false;
         SECRET_KEY_FILE = "${state}/secret-key";
-        EMAIL_HOST = "smtp.migadu.com";
-        EMAIL_PORT = "465";
-        EMAIL_USE_TLS = "False";
-        EMAIL_USE_SSL = "True";
-        EMAIL_HOST_USER = mailAddress;
-        DEFAULT_FROM_EMAIL = mailAddress;
-        EMAIL_HOST_PASSWORD_FILE = "${state}/smtp-password";
       };
     };
 
@@ -53,7 +45,6 @@ in {
     systemd.tmpfiles.rules = [
       "d ${state} 0750 root healthchecks -"
       "z ${state}/secret-key 0640 root healthchecks -"
-      "z ${state}/smtp-password 0640 root healthchecks -"
     ];
 
     services.traefik.dynamicConfigOptions.http = {
