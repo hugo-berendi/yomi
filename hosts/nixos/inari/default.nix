@@ -44,6 +44,11 @@
   # hardware migration (docs/inari-migration.md), which may remove its cause.
   systemd.oomd.enable = lib.mkForce false;
 
+  # Inari logs about 150 MB a day, so the shared 256M cap kept under two days
+  # (2026-12-11: 260 MB since 12-09 23:31) and a crash found later had already
+  # lost its logs. 2G keeps about two weeks.
+  services.journald.settings.Journal.SystemMaxUse = "2G";
+
   # The configured root dataset is rolled back to @blank on every boot. Ensure the
   # home mountpoint itself follows the pilot user's current dynamically
   # allocated UID before Home Manager starts; persisted contents are separate
