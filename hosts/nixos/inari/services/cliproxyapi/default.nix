@@ -172,26 +172,27 @@ in {
       Service = {
         RuntimeDirectory = "cliproxyapi";
         # The proxy fetches its model catalog once at start and then every
-        # three hours (internal/registry/model_updater.go). At boot the user
-        # manager starts it before dnsmasq and AdGuard answer, so the fetch
-        # failed ("no such host"), the release's built-in catalog from October
-        # stayed, and Codex lost gpt-6.2-sol and the other newer models until
-        # the next refresh. A user unit cannot order itself after system
-        # units, so wait for DNS here; after a minute, start anyway.
+        # three hours (internal/registry/model_updater.go). Without DNS at
+        # start it keeps the release's built-in catalog, and Codex lost
+        # gpt-6.2-sol and the other newer models until the next refresh.
+        # Waiting here does not work: a switch stops dnsmasq and AdGuard,
+        # runs Home Manager, and starts them only after it finishes, so a
+        # wait in this unit holds DNS down until it times out (2026-12-11:
+        # dnsmasq stopped 10:46:45, the wait gave up 10:50:58, dnsmasq
+        # started 10:51:00). Start now and let cliproxyapi-dns-retry restart
+        # the proxy once DNS answers.
+        ExecStartPost = lib.getExe (pkgs.writeShellApplication {
+          name = "cliproxyapi-check-dns";
+          runtimeInputs = [pkgs.getent pkgs.systemd];
+          text = ''
+            getent hosts raw.githubusercontent.com >/dev/null ||
+              systemctl --user start --no-block cliproxyapi-dns-retry.service
+          '';
+        });
         ExecStartPre = [
           (lib.getExe (pkgs.writeShellApplication {
-            name = "cliproxyapi-wait-for-dns";
-            runtimeInputs = [pkgs.getent pkgs.coreutils];
-            text = ''
-              for _ in $(seq 60); do
-                getent hosts raw.githubusercontent.com >/dev/null && exit 0
-                sleep 1
-              done
-              echo "DNS still not answering; starting with the built-in model catalog" >&2
-            '';
-          }))
-          (lib.getExe (pkgs.writeShellApplication {
             name = "cliproxyapi-render-config";
+
             runtimeInputs = [pkgs.coreutils pkgs.gnused];
             text = ''
               management_key="$(cat ${managementKeyPath})"
@@ -209,6 +210,27 @@ in {
         RestartSec = 2;
       };
       Install.WantedBy = ["default.target"];
+    };
+
+    systemd.user.services.cliproxyapi-dns-retry = {
+      Unit.Description = "Restart CLIProxyAPI once DNS answers, so it fetches its model catalog";
+      Service = {
+        Type = "oneshot";
+        ExecStart = lib.getExe (pkgs.writeShellApplication {
+          name = "cliproxyapi-dns-retry";
+          runtimeInputs = [pkgs.getent pkgs.coreutils pkgs.systemd];
+          text = ''
+            # After half an hour the proxy's own three-hourly refresh is close enough.
+            for _ in $(seq 1800); do
+              if getent hosts raw.githubusercontent.com >/dev/null; then
+                exec systemctl --user restart --no-block cliproxyapi.service
+              fi
+              sleep 1
+            done
+            echo "DNS still not answering; leaving the catalog to the proxy's next refresh" >&2
+          '';
+        });
+      };
     };
   };
 }
