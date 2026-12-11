@@ -135,6 +135,8 @@ in {
     transport = "nginx";
     authentication = "application";
   };
+  # Let's Encrypt rejects ARI replacement orders for this expired certificate.
+  systemd.services."acme-order-renew-${config.yomi.web.at.wings-local.host}".environment.LEGO_ARI_DISABLE = "true";
 
   # networking.firewall is disabled on this host; see ../../networking/nftables.nix
   # for what is actually reachable.
