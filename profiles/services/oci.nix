@@ -27,14 +27,16 @@ in {
     };
 
     environment.persistence = {
-      "/persist/state".directories = [
+      "/persist/state".directories = ["/var/lib/containers/storage"];
+      "/persist/local/cache".directories = [
         # The backend above is docker, which keeps its image and layer store
-        # here. Without this every boot started from an empty store and had to
-        # re-pull every image.
+        # here. Without persistence every boot re-pulled every image. Cache,
+        # not state: containers keep their data in bind mounts, and on inari
+        # image pulls and prunes made up much of the churn that state's
+        # snapshots and restic set had to hold (33 GB store, 15.6 GB pruned).
         "/var/lib/docker"
-        "/var/lib/containers/storage"
+        "/var/lib/containers/cache"
       ];
-      "/persist/local/cache".directories = ["/var/lib/containers/cache"];
     };
 
     # Hosts that serve their own DNS cannot resolve a registry during early
