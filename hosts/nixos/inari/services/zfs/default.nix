@@ -89,13 +89,14 @@
 
       # Irreplaceable user data: calendars, contacts and game server worlds.
       # This dataset was silently unsnapshotted between 2025-11 and 2026-09
-      # because only state was listed here.
+      # because only state was listed here. One monthly: restic keeps twelve
+      # locally and off-site, and on the NVMe the monthlies held 25 GB.
       datasets."${config.yomi.inari.rootDataset}/root/persist/data" = {
         autosnap = true;
         autoprune = true;
         recursive = true;
         yearly = 0;
-        monthly = 12;
+        monthly = 1;
         weekly = 4;
         daily = 7;
         hourly = 24;
@@ -104,15 +105,16 @@
       # Snapshots for system state on zroot (includes databases like Immich).
       # Short-term rollback only: restic keeps the longer history of this
       # dataset on raid5pool. On 2026-12-11 snapshots held 130 GB of state's
-      # 279 GB, 27% of the 500 GB NVMe, with zroot at 93%. State rewrites
-      # several GB a day, and six monthlies keep all of it for half a year.
+      # 279 GB, 27% of the 500 GB NVMe, with zroot at 93%. Each day of
+      # retention pins about 5.5 GB (Dec 1-11), so a week is what fits a
+      # pool kept at half full.
       datasets."${config.yomi.inari.rootDataset}/root/persist/state" = {
         autosnap = true;
         autoprune = true;
         recursive = true;
         yearly = 0;
         monthly = 0;
-        weekly = 2;
+        weekly = 0;
         daily = 7;
         hourly = 24;
       };
