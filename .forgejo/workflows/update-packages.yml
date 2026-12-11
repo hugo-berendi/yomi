@@ -117,6 +117,26 @@ jobs:
           set -e
           echo "::endgroup::"
 
+      - name: Update Codex and Claude Code to the latest upstream release
+        run: |
+          for pkg in codex claude-code; do
+            echo "::group::update $pkg"
+            if nix develop -c bash scripts/ci/update-agent-clis.sh "$pkg"; then
+              if nix build ".#$pkg" --no-link; then
+                echo "$pkg updated and builds"
+              else
+                echo "$pkg failed to build after update, reverting" >&2
+                echo "$pkg build failed" >> "${{ steps.trusted.outputs.dir }}/failures"
+                git checkout -- "pkgs/$pkg.nix"
+              fi
+            else
+              echo "$pkg update failed, skipping" >&2
+              echo "$pkg update failed" >> "${{ steps.trusted.outputs.dir }}/failures"
+              git checkout -- "pkgs/$pkg.nix"
+            fi
+            echo "::endgroup::"
+          done
+
       - name: Update pinned docker image digests
         run: |
           echo "::group::update-docker-digests"

@@ -200,6 +200,7 @@
         myPkgs = import ./pkgs {
           inherit pkgs upkgs;
           disko = inputs.disko.packages.${system}.disko;
+          llm-agents = inputs.llm-agents.packages.${system};
         };
 
         specialArgs = {

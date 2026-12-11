@@ -54,7 +54,8 @@ jobs:
           echo "dir=$dir" >> "$GITHUB_OUTPUT"
           echo "sums=$(cd "$dir" && sha256sum ./*.py | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - name: Update flake inputs
-        # llm-agents (claude-code, codex, opencode) has no nixpkgs follows and
+        # llm-agents (opencode, copilot-cli; codex and claude-code are pinned in
+        # pkgs/ and bumped by update-packages.yml) has no nixpkgs follows and
         # is prebuilt on cache.numtide.com, so bumping it is nearly free;
         # t3code-nix moves with it.
         # Everything else, nixpkgs above all, can move a stdenv and rebuild the

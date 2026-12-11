@@ -1,8 +1,8 @@
-# codex from llm-agents.
+# Codex at the upstream release pinned in pkgs/codex.nix.
 {
-  inputs,
   pkgs,
-  codex ? inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}.codex,
+  codex ? pkgs.callPackage ../../../../pkgs/codex.nix {},
+  ...
 }:
 # Keep the existing in-process execution used by headless T3 sessions.
 # Updating the CLI must not replace a managed daemon beneath active clients.
