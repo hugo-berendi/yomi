@@ -92,7 +92,8 @@ in {
   # {{{ service
   services.nextcloud = {
     enable = true;
-    package = pkgs.nextcloud33;
+    # Complete the 34 background migrations before moving this instance to 35.
+    package = pkgs.nextcloud34;
     hostName = cloud.host;
     https = true;
 
