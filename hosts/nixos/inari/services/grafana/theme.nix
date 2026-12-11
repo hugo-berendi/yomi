@@ -39,7 +39,7 @@ in {
         done
 
         # Grafana also constructs the dark theme at runtime for React and charts.
-        mapfile -t bundles < <(rg -l -F 'gray05:"#111217",gray10:"#181b1f"' "$assets" -g '*.js' --follow)
+        mapfile -t bundles < <(rg -l -F 'background={canvas:"#111217"' "$assets" -g '*.js' --follow)
         test "''${#bundles[@]}" -gt 0
         for asset in "''${bundles[@]}"; do
           substitute "$asset" "$asset.stylix" ${replace (palette
