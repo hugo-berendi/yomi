@@ -66,7 +66,7 @@ in {
       server = {
         port = config.yomi.ports.searxng;
         bind_address = vpn.namespaceAddress;
-        secret_key = "$SEARXNG_SECRET_KEY";
+        secret_key = "$SEARX_SECRET_KEY";
         # Fixes the scheme and host in generated links (opensearch.xml, RSS)
         # instead of trusting whatever headers came through the tunnel.
         base_url = "https://${config.services.searx.domain}/";
