@@ -6,17 +6,8 @@
   osConfig ? null,
   ...
 }: let
-  useV2 = osConfig != null && osConfig.networking.hostName == "inari";
-  opencodePackage =
-    if useV2
-    then inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}.opencode2
-    else inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}.opencode;
-  # opencode2 ships only bin/opencode2, so `command opencode` finds nothing on inari.
+  opencodePackage = inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}.opencode;
   opencodeExe = lib.getExe opencodePackage;
-  attachCommand =
-    if useV2
-    then "--server"
-    else "attach";
   cfg = config.yomi.ai.mcp;
   cfgRemote = config.yomi.ai.mcpRemote;
   opencodePort =
@@ -107,17 +98,16 @@ in {
       model = config.yomi.ai.models.opencode.main;
 
       # Keep V1's approval before reading outside a project.
-      permission = lib.optionalAttrs useV2 {external_directory = "ask";};
+      permission.external_directory = "ask";
 
       # {{{ MCP Servers
       mcp = mcpServers;
       # }}}
     };
 
-    # OpenCode 2 writes its own cli.json on inari.
-    mutableSettings = useV2;
-    cli = lib.mkIf useV2 {theme.name = opencodeTheme;};
-    tui = lib.mkIf (!useV2) {theme = opencodeTheme;};
+    # OpenCode 2 writes its own cli.json.
+    mutableSettings = true;
+    cli.theme.name = opencodeTheme;
   };
 
   yomi.persistence.at.state.apps.opencode.directories = [
@@ -133,20 +123,14 @@ in {
     Service = {
       # Share a private password with T3 without putting it in the Nix store.
       # V2 prints its pairing password on stdout; keep that out of the journal.
-      StandardOutput = lib.mkIf useV2 "null";
-      EnvironmentFile = lib.optionals useV2 ["${config.home.homeDirectory}/.t3/opencode-server.env"];
-      Environment =
-        [
-          "PATH=${opencodeRuntimePath}:${config.home.profileDirectory}/bin:/run/current-system/sw/bin:/run/wrappers/bin"
-        ]
-        ++ lib.optionals useV2 [
-          "OPENCODE_CONFIG=${config.home.sessionVariables.OPENCODE_CONFIG}"
-        ];
-      ExecStart = "${lib.getExe opencodePackage} ${
-        if useV2
-        then "serve"
-        else "web"
-      } --hostname 127.0.0.1 --port ${toString opencodePort}";
+      StandardOutput = "null";
+      # T3 writes the file; a host without T3 runs the server without it.
+      EnvironmentFile = "-${config.home.homeDirectory}/.t3/opencode-server.env";
+      Environment = [
+        "PATH=${opencodeRuntimePath}:${config.home.profileDirectory}/bin:/run/current-system/sw/bin:/run/wrappers/bin"
+        "OPENCODE_CONFIG=${config.home.sessionVariables.OPENCODE_CONFIG}"
+      ];
+      ExecStart = "${opencodeExe} serve --hostname 127.0.0.1 --port ${toString opencodePort}";
       Restart = "always";
       RestartSec = 2;
     };
@@ -156,7 +140,7 @@ in {
   programs.bash.initExtra = ''
     opencode() {
       if [ "$#" -eq 0 ]; then
-        ${opencodeExe} ${attachCommand} ${opencodeAttachUrl}
+        ${opencodeExe} --server ${opencodeAttachUrl}
       else
         ${opencodeExe} "$@"
       fi
@@ -166,7 +150,7 @@ in {
   programs.fish.interactiveShellInit = ''
     function opencode
       if test (count $argv) -eq 0
-        ${opencodeExe} ${attachCommand} ${opencodeAttachUrl}
+        ${opencodeExe} --server ${opencodeAttachUrl}
       else
         ${opencodeExe} $argv
       end
