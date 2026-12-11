@@ -2,9 +2,7 @@
   pkgs,
   guestSetupScript,
   ...
-}: let
-  yaml = pkgs.formats.yaml {};
-in {
+}: {
   userData = pkgs.writeText "t3code-vm-user-data.yaml" ("#cloud-config\n"
     + builtins.toJSON {
       users = [
@@ -53,25 +51,27 @@ in {
         ]
         ++ pkgs.lib.optional (guestSetupScript != null) ["bash" "/usr/local/sbin/t3code-vm-guest-setup"];
     });
-  networkConfig = yaml.generate "t3code-vm-network.yaml" {
-    version = 2;
-    ethernets.ens3 = {
-      match.macaddress = "02:54:00:e7:00:02";
-      set-name = "ens3";
-      addresses = ["10.231.0.2/30"];
-      routes = [
-        {
-          to = "0.0.0.0/0";
-          via = "10.231.0.1";
-        }
-      ];
-      nameservers.addresses = ["1.1.1.1" "1.0.0.1"];
-    };
-  };
-  metadata = yaml.generate "t3code-vm-meta-data" {
-    # A new identity lets cloud-init rerender networking for the initial guest
-    # created with the driver-only match, while preserving its existing disk.
-    instance-id = "t3code-vm-mac-v1";
-    local-hostname = "t3code-vm";
-  };
+  # Provisioning hashes these files byte for byte. Keep their rendering
+  # independent of YAML formatter upgrades so an existing seed stays valid.
+  networkConfig = pkgs.writeText "t3code-vm-network.yaml" ''
+    ethernets:
+      ens3:
+        addresses:
+        - 10.231.0.2/30
+        match:
+          macaddress: 02:54:00:e7:00:02
+        nameservers:
+          addresses:
+          - 1.1.1.1
+          - 1.0.0.1
+        routes:
+        - to: 0.0.0.0/0
+          via: 10.231.0.1
+        set-name: ens3
+    version: 2
+  '';
+  metadata = pkgs.writeText "t3code-vm-meta-data" ''
+    instance-id: t3code-vm-mac-v1
+    local-hostname: t3code-vm
+  '';
 }
