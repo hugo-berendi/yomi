@@ -31,6 +31,29 @@
     '';
     meta.mainProgram = "cliproxyapi";
   });
+  # The proxy refuses a whole catalog when a section repeats a model id
+  # (validateModelSection in internal/registry/model_updater.go, still so in
+  # 8.1.21) and keeps its built-in one, which predates gpt-6.2-sol. Upstream's
+  # models.json listed gpt-6.3-astra twice under codex-plus and codex-pro on
+  # 2026-12-12, so the proxy reads a copy with each id once, keeping the last
+  # entry (the one matching codex-team). It rereads the file every three hours.
+  catalogFile = "${config.users.users.${pilot}.home}/.cache/cliproxyapi/models.json";
+  fetchCatalog = lib.getExe (pkgs.writeShellApplication {
+    name = "cliproxyapi-fetch-catalog";
+    runtimeInputs = [pkgs.coreutils pkgs.curl pkgs.jq];
+    text = ''
+      mkdir -p "$(dirname ${catalogFile})"
+      tmp="$(mktemp ${catalogFile}.XXXXXX)"
+      trap 'rm -f "$tmp"' EXIT
+      curl -fsS --connect-timeout 5 -m 30 \
+        https://raw.githubusercontent.com/router-for-me/models/refs/heads/main/models.json |
+        jq -e 'with_entries(if (.value | type) == "array" then .value |= (
+          . as $all | [range(length) as $i | $all[$i]
+            | select(. as $m | all($all[$i + 1:][]; .id != $m.id))]
+        ) else . end)' > "$tmp"
+      mv "$tmp" ${catalogFile}
+    '';
+  });
   plugin = pkgs.cliproxyapi-copilot-plugin;
   managementKeyPath = config.sops.secrets.cliproxyapi_management_key.path;
   apiKeyPath = config.sops.secrets.cliproxyapi_api_key.path;
@@ -46,6 +69,7 @@
       inherit port;
     };
     access.api-keys = ["__CLIPROXYAPI_API_KEY__"];
+    models.catalog = catalogFile;
     management = {
       allow-remote = false;
       secret-key = "__CLIPROXYAPI_MANAGEMENT_KEY__";
@@ -190,6 +214,9 @@ in {
           '';
         });
         ExecStartPre = [
+          # "-": without DNS the proxy starts on the previous copy or its
+          # built-in catalog, and cliproxyapi-dns-retry restarts it later.
+          "-${fetchCatalog}"
           (lib.getExe (pkgs.writeShellApplication {
             name = "cliproxyapi-render-config";
 
@@ -231,6 +258,22 @@ in {
           '';
         });
       };
+    };
+
+    systemd.user.services.cliproxyapi-catalog = {
+      Unit.Description = "Fetch CLIProxyAPI's model catalog without repeated ids";
+      Service = {
+        Type = "oneshot";
+        ExecStart = fetchCatalog;
+      };
+    };
+    systemd.user.timers.cliproxyapi-catalog = {
+      Unit.Description = "Fetch CLIProxyAPI's model catalog hourly";
+      Timer = {
+        OnCalendar = "hourly";
+        RandomizedDelaySec = "5m";
+      };
+      Install.WantedBy = ["timers.target"];
     };
   };
 }
