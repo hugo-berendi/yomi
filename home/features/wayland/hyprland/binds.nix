@@ -43,6 +43,53 @@
     end
   '';
 
+  captures = {
+    ocr = {
+      keys = "SUPER + T";
+      name = "Copy text from screen (OCR)";
+      command = "wl-ocr";
+    };
+    qr = {
+      keys = "SUPER + SHIFT + T";
+      name = "Scan QR code in area";
+      command = "wl-qr";
+    };
+    color = {
+      keys = "SUPER + CONTROL + T";
+      name = "Pick colour to clipboard";
+      command = "hyprpicker | wl-copy && notify-send \"Copied colour $(wl-paste)\"";
+    };
+    area = {
+      keys = "PRINT";
+      name = "Screenshot area";
+      command = "grimblast --freeze --notify copysave area";
+    };
+    annotate = {
+      keys = "SUPER + PRINT";
+      name = "Screenshot area and annotate";
+      command = "grimblast --freeze save area - | satty --filename - --copy-command wl-copy";
+    };
+    window = {
+      keys = "SUPER + SHIFT + PRINT";
+      name = "Screenshot window";
+      command = "grimblast --notify copysave active";
+    };
+    screen = {
+      keys = "SUPER + CONTROL + PRINT";
+      name = "Screenshot screen";
+      command = "grimblast --notify copysave screen";
+    };
+    immich = {
+      keys = "SUPER + ALT + PRINT";
+      name = "Screenshot to Immich share link";
+      command = "wl-immich";
+    };
+    record = {
+      keys = "ALT + PRINT";
+      name = "Start/stop screen recording of area";
+      command = "screenrecord-toggle";
+    };
+  };
   pypr = "pypr";
   hyprctl = lib.getExe' config.wayland.windowManager.hyprland.package "hyprctl";
 
@@ -70,10 +117,22 @@
   # Internal panel of the Framework, if one is declared in yomi.monitors.
   internalMonitor = lib.findFirst (m: m.name == "eDP-1") null config.yomi.monitors;
 in {
+  # Vicinae indexes desktop entries. Wrap pipelines so Exec needs no shell syntax.
+  xdg.desktopEntries = lib.mapAttrs' (id: capture:
+    lib.nameValuePair "yomi-${id}" {
+      inherit (capture) name;
+      comment = capture.keys;
+      icon = "camera-photo";
+      exec = toString (pkgs.writeShellScript "yomi-${id}" capture.command);
+      categories = ["Utility"];
+    })
+  captures;
+
   wayland.windowManager.hyprland.settings = {
     # {{{ Keybindings
     bind =
-      [
+      lib.mapAttrsToList (_: capture: mkExecBind capture.keys capture.name capture.command) captures
+      ++ [
         # {{{ Launchers and menus
         (mkExecBind "SUPER + SPACE" "Launcher" "${vicinae} toggle")
         (mkExecBind "SUPER + V" "Clipboard history" "${vicinae} deeplink vicinae://launch/clipboard/history")
@@ -100,17 +159,6 @@ in {
         (mkExecBind "SUPER + B" "Toggle night light" "wlsunset-toggle")
         (mkExecBind "SUPER + CONTROL + I" "Toggle idle lock" "idle-toggle")
         (mkExecBind "SUPER + CONTROL + N" "Toggle do not disturb" "${swaync} -d -sw")
-        # }}}
-        # {{{ Capture
-        (mkExecBind "SUPER + T" "OCR area to clipboard" "wl-ocr")
-        (mkExecBind "SUPER + SHIFT + T" "Scan QR code in area" "wl-qr")
-        (mkExecBind "SUPER + CONTROL + T" "Pick colour to clipboard" "hyprpicker | wl-copy && notify-send \"Copied colour $(wl-paste)\"")
-        (mkExecBind "PRINT" "Screenshot area" "grimblast --freeze --notify copysave area")
-        (mkExecBind "SUPER + PRINT" "Screenshot area and annotate" "grimblast --freeze save area - | satty --filename - --copy-command wl-copy")
-        (mkExecBind "SUPER + SHIFT + PRINT" "Screenshot window" "grimblast --notify copysave active")
-        (mkExecBind "SUPER + CONTROL + PRINT" "Screenshot screen" "grimblast --notify copysave screen")
-        (mkExecBind "SUPER + ALT + PRINT" "Screenshot to Immich share link" "wl-immich")
-        (mkExecBind "ALT + PRINT" "Start/stop screen recording of area" "screenrecord-toggle")
         # }}}
         # {{{ Media
         (mkExecBind "XF86AudioMute" "Mute output" "${swayosd} --output-volume mute-toggle")
