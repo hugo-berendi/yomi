@@ -1,19 +1,17 @@
 {
   config,
+  desktopStyle,
   lib,
   pkgs,
   ...
 }: let
   vicinae = lib.getExe config.programs.vicinae.package;
-  nixtop = lib.getExe config.programs.nixtop.package;
-  # A bar value whose hover tooltip is the nixtop panel; a click toggles the
-  # interactive panel as a pyprland scratchpad (see hyprland/default.nix).
-  nixtopModule = panel: format: {
-    exec = "${nixtop} --waybar ${panel} --interval 2000";
-    return-type = "json";
-    inherit format;
-    on-click = "pypr toggle nixtop-${panel}";
-  };
+  inherit (desktopStyle) vertical;
+  inset =
+    if desktopStyle.floating
+    then config.yomi.theming.gaps.outer
+    else 0;
+  horizontal = lib.optionalString (!vertical);
 in {
   imports = [./style.nix];
 
@@ -28,198 +26,204 @@ in {
       targets = ["graphical-session.target"];
     };
 
-    settings.mainBar = {
-      position = "top";
-      layer = "top";
-      height = 42;
-      margin-top = config.yomi.theming.gaps.inner;
-      margin-left = config.yomi.theming.gaps.outer;
-      margin-right = config.yomi.theming.gaps.outer;
-      spacing = 6;
-      fixed-center = true;
+    settings.mainBar =
+      {
+        position = desktopStyle.barPosition;
+        layer = "top";
+        margin-top = inset;
+        margin-left = inset;
+        margin-right =
+          if vertical
+          then 0
+          else inset;
+        margin-bottom =
+          if vertical
+          then inset
+          else 0;
+        spacing = 0;
+        fixed-center = !vertical;
 
-      modules-left = [
-        "custom/launcher"
-        "hyprland/workspaces"
-        "hyprland/window"
-      ];
+        modules-left = ["custom/launcher" "hyprland/workspaces"] ++ lib.optional (!vertical) "hyprland/window";
+        modules-center = lib.optional (!vertical) "clock";
+        modules-right =
+          [
+            "mpris"
+            "tray"
+            "network"
+            "bluetooth"
+            "pulseaudio"
+            "power-profiles-daemon"
+            "battery"
+            "custom/notifications"
+          ]
+          ++ lib.optional vertical "clock" ++ ["custom/power"];
 
-      modules-center = ["clock"];
-
-      modules-right = [
-        "mpris"
-        "tray"
-        "network"
-        "bluetooth"
-        "pulseaudio"
-        "custom/nixtop-nix"
-        "custom/nixtop-cpu"
-        "custom/nixtop-memory"
-        "battery"
-        "custom/notifications"
-        "custom/power"
-      ];
-
-      "custom/launcher" = {
-        format = "󰀻";
-        tooltip = false;
-        on-click = "${vicinae} toggle";
-      };
-
-      "hyprland/workspaces" = {
-        format = "{icon}";
-        format-icons = {
-          active = "";
-          default = "";
-          urgent = "";
+        "custom/launcher" = {
+          format = "" + horizontal "   Search";
+          tooltip-format = "Super + Space";
+          on-click = "${vicinae} toggle";
         };
-        persistent-workspaces."*" = 10;
-        disable-scroll = true;
-        sort-by-number = true;
-      };
 
-      "hyprland/window" = {
-        format = "{title}";
-        icon = true;
-        icon-size = 16;
-        max-length = 48;
-        separate-outputs = true;
-        rewrite = {
-          "(.*) — Mozilla Firefox" = "$1";
-          "(.*) - Visual Studio Code" = "$1";
+        "hyprland/workspaces" = {
+          format = "{icon}";
+          format-icons = builtins.listToAttrs (builtins.genList (i: lib.nameValuePair (toString (i + 1)) (toString (lib.mod (i + 1) 10))) 10);
+          all-outputs = false;
+          disable-scroll = true;
+          sort-by-number = true;
         };
-      };
 
-      clock = {
-        format = "{:%H:%M}";
-        format-alt = "{:%A, %d %B  •  %H:%M}";
-        tooltip-format = "<big>{:%B %Y}</big>\n<tt>{calendar}</tt>";
-        calendar = {
-          mode = "month";
-          weeks-pos = "right";
-          on-scroll = 1;
-          format = {
-            months = "<b>{}</b>";
-            days = "{}";
-            weeks = "<span color='#${config.lib.stylix.colors.base0D}'>W{}</span>";
-            weekdays = "<b>{}</b>";
-            today = "<b><u>{}</u></b>";
+        "hyprland/window" = {
+          format = "{title}";
+          icon = true;
+          icon-size = 16;
+          max-length = 22;
+          separate-outputs = true;
+          rewrite = {
+            "(.*) — Mozilla Firefox" = "$1";
+            "(.*) - Visual Studio Code" = "$1";
           };
         };
-      };
 
-      mpris = {
-        format = "{player_icon}  {dynamic}";
-        format-paused = "{status_icon}  {dynamic}";
-        player-icons.default = "󰎈";
-        status-icons.paused = "";
-        dynamic-order = [
-          "title"
-          "artist"
-        ];
-        dynamic-len = 32;
-        tooltip-format = "{player}: {artist} — {title}";
-        on-click = "${lib.getExe pkgs.playerctl} play-pause";
-        on-click-right = "${lib.getExe pkgs.playerctl} next";
-      };
-
-      tray = {
-        icon-size = 16;
-        spacing = 8;
-      };
-
-      network = {
-        interval = 3;
-        format-wifi = "  {signalStrength}%";
-        format-ethernet = "󰈀";
-        format-linked = "󰈀  no IP";
-        format-disconnected = "󰤮";
-        tooltip-format-wifi = "{essid}\n{ipaddr}\n{bandwidthDownBytes} ↓  {bandwidthUpBytes} ↑";
-        tooltip-format-ethernet = "{ifname}\n{ipaddr}";
-        # Left: the nmtui panel (SUPER+CTRL+W). Right: the full GUI editor.
-        on-click = "pypr toggle wifi";
-        on-click-right = "${lib.getExe' pkgs.networkmanagerapplet "nm-connection-editor"}";
-      };
-
-      bluetooth = {
-        format = "";
-        format-disabled = "󰂲";
-        format-connected = "󰂱 {num_connections}";
-        tooltip-format = "{controller_alias}";
-        tooltip-format-connected = "{device_enumerate}";
-        tooltip-format-enumerate-connected = "{device_alias}";
-        # Left: the bluetui panel (SUPER+CTRL+B). Right: overskride.
-        on-click = "pypr toggle bluetooth";
-        on-click-right = "${lib.getExe pkgs.overskride}";
-      };
-
-      pulseaudio = {
-        format = "{icon}  {volume}%";
-        format-bluetooth = " {volume}%";
-        format-muted = "󰖁";
-        format-icons.default = [
-          ""
-          ""
-          ""
-        ];
-        # Left: the wiremix panel (SUPER+CTRL+A). Middle: pwvucontrol.
-        on-click = "pypr toggle audio";
-        on-click-middle = "${lib.getExe pkgs.pwvucontrol}";
-        on-click-right = "${lib.getExe' pkgs.pulseaudio "pactl"} set-sink-mute @DEFAULT_SINK@ toggle";
-      };
-
-      "custom/nixtop-nix" = nixtopModule "nix" "󱄅  {}";
-      "custom/nixtop-cpu" = nixtopModule "cpu" "  {}";
-      "custom/nixtop-memory" = nixtopModule "memory" "  {}";
-
-      battery = {
-        interval = 10;
-        states = {
-          warning = 30;
-          critical = 15;
+        clock = {
+          format =
+            if vertical
+            then "{:%H\n%M}"
+            else "{:%a  %d %b   %H:%M}";
+          format-alt =
+            if vertical
+            then "{:%d}"
+            else "{:%H:%M}";
+          tooltip-format = "<big>{:%B %Y}</big>\n<tt>{calendar}</tt>";
+          calendar = {
+            mode = "month";
+            weeks-pos = "right";
+            on-scroll = 1;
+            format = {
+              months = "<b>{}</b>";
+              days = "{}";
+              weeks = "<span color='#${config.lib.stylix.colors.base0D}'>W{}</span>";
+              weekdays = "<b>{}</b>";
+              today = "<b><u>{}</u></b>";
+            };
+          };
         };
-        format = "{icon}  {capacity}%";
-        format-charging = "󰂄  {capacity}%";
-        format-plugged = "  {capacity}%";
-        format-icons = [
-          "󰁺"
-          "󰁻"
-          "󰁼"
-          "󰁽"
-          "󰁾"
-          "󰁿"
-          "󰂀"
-          "󰂁"
-          "󰂂"
-          "󰁹"
-        ];
-        tooltip-format = "{timeTo}";
-      };
 
-      "custom/notifications" = {
-        exec = "${lib.getExe' config.services.swaync.package "swaync-client"} -swb";
-        return-type = "json";
-        format = "{icon}";
-        format-icons = {
-          notification = "󱅫";
-          none = "󰂚";
-          dnd-notification = "󰂛";
-          dnd-none = "󰂛";
-          inhibited-notification = "󰂛";
-          inhibited-none = "󰂛";
-          dnd-inhibited-notification = "󰂛";
-          dnd-inhibited-none = "󰂛";
+        mpris = {
+          format = "{player_icon}";
+          format-paused = "{status_icon}";
+          player-icons.default = "󰎈";
+          status-icons.paused = "";
+          tooltip-format = "{player}: {artist} — {title}";
+          on-click = "${lib.getExe pkgs.playerctl} play-pause";
+          on-click-right = "${lib.getExe pkgs.playerctl} next";
         };
-        tooltip = false;
-        on-click = "${lib.getExe' config.services.swaync.package "swaync-client"} -t -sw";
-        on-click-right = "${lib.getExe' config.services.swaync.package "swaync-client"} -d -sw";
-      };
 
-      "custom/power" = {
-        format = "󰐥";
-        tooltip = false;
-        on-click = config.yomi.sessionMenu;
-      };
-    };
+        tray = {
+          icon-size = 16;
+          spacing = 8;
+        };
+
+        network = {
+          interval = 3;
+          format-wifi = "";
+          format-ethernet = "󰈀";
+          format-linked = "󰈀";
+          format-disconnected = "󰤮";
+          tooltip-format-wifi = "{essid}\n{ipaddr}\n{bandwidthDownBytes} ↓  {bandwidthUpBytes} ↑";
+          tooltip-format-ethernet = "{ifname}\n{ipaddr}";
+          on-click = lib.getExe pkgs.nmgui;
+          on-click-right = "${lib.getExe' pkgs.networkmanagerapplet "nm-connection-editor"}";
+        };
+
+        bluetooth = {
+          format = "";
+          format-disabled = "󰂲";
+          format-connected = "󰂱";
+          tooltip-format = "{controller_alias}";
+          tooltip-format-connected = "{device_enumerate}";
+          tooltip-format-enumerate-connected = "{device_alias}";
+          on-click = lib.getExe pkgs.overskride;
+          on-click-right = "pypr toggle bluetooth";
+        };
+
+        pulseaudio = {
+          format = "{icon}" + horizontal "  {volume}%";
+          format-bluetooth = "" + horizontal "  {volume}%";
+          format-muted = "󰖁";
+          format-icons.default = [
+            ""
+            ""
+            ""
+          ];
+          on-click = lib.getExe pkgs.pwvucontrol;
+          on-click-middle = "pypr toggle audio";
+          on-click-right = "${lib.getExe' pkgs.pulseaudio "pactl"} set-sink-mute @DEFAULT_SINK@ toggle";
+        };
+
+        power-profiles-daemon = {
+          format = "{icon}";
+          format-icons = {
+            default = "";
+            performance = "";
+            balanced = "";
+            power-saver = "";
+          };
+          tooltip-format = "Power profile: {profile}";
+        };
+
+        battery = {
+          interval = 10;
+          states = {
+            warning = 30;
+            critical = 15;
+          };
+          format = "{icon}" + horizontal "  {capacity}%";
+          format-charging = "󰂄" + horizontal "  {capacity}%";
+          format-plugged = "" + horizontal "  {capacity}%";
+          format-icons = [
+            "󰁺"
+            "󰁻"
+            "󰁼"
+            "󰁽"
+            "󰁾"
+            "󰁿"
+            "󰂀"
+            "󰂁"
+            "󰂂"
+            "󰁹"
+          ];
+          tooltip-format = "{capacity}% · {timeTo}";
+        };
+
+        "custom/notifications" = {
+          exec = "${lib.getExe' config.services.swaync.package "swaync-client"} -swb";
+          return-type = "json";
+          format = "{icon}";
+          format-icons = {
+            notification = "󱅫";
+            none = "󰂚";
+            dnd-notification = "󰂛";
+            dnd-none = "󰂛";
+            inhibited-notification = "󰂛";
+            inhibited-none = "󰂛";
+            dnd-inhibited-notification = "󰂛";
+            dnd-inhibited-none = "󰂛";
+          };
+          tooltip-format = "Quick settings · Super + N";
+          on-click = "${lib.getExe' config.services.swaync.package "swaync-client"} -t -sw";
+          on-click-right = "${lib.getExe' config.services.swaync.package "swaync-client"} -d -sw";
+        };
+
+        "custom/power" = {
+          format = "󰐥";
+          tooltip-format = "Session · Super + Esc";
+          on-click = config.yomi.sessionMenu;
+        };
+      }
+      // (
+        if vertical
+        then {width = desktopStyle.railWidth;}
+        else {inherit (desktopStyle) height;}
+      );
   };
 }

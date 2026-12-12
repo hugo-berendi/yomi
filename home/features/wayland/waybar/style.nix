@@ -1,6 +1,16 @@
-{config, ...}: let
+{
+  config,
+  desktopStyle,
+  ...
+}: let
   shell = config.yomi.shellTheme;
+  inherit (desktopStyle) vertical theme;
   radius = toString config.yomi.theming.rounding.radius;
+  clockFont = config.stylix.fonts.${desktopStyle.clockFont};
+  edge =
+    if vertical
+    then "left"
+    else "bottom";
 in {
   programs.waybar.style = ''
     * {
@@ -10,137 +20,76 @@ in {
       font-family: "${config.stylix.fonts.sansSerif.name}", "Symbols Nerd Font Mono";
       font-size: ${toString config.stylix.fonts.sizes.desktop}pt;
     }
-
     window#waybar {
       color: ${shell.palette.text};
-      background: transparent;
-    }
-
-    .modules-left,
-    .modules-center,
-    .modules-right {
-      padding: 4px;
-      border: ${toString config.yomi.theming.rounding.size}px solid ${shell.rgba "accent" 0.52};
-      border-radius: ${radius}px;
       background: ${shell.rgba "background" shell.opacity.panel};
-      box-shadow: 0 4px 16px ${shell.rgba "background" 0.35};
+      border-radius: ${
+      if desktopStyle.floating
+      then radius
+      else "0"
+    }px;
     }
-
-    #custom-launcher,
-    #workspaces,
-    #window,
-    #clock,
-    #mpris,
-    #tray,
-    #network,
-    #bluetooth,
-    #pulseaudio,
-    #custom-nixtop-nix,
-    #custom-nixtop-cpu,
-    #custom-nixtop-memory,
-    #battery,
-    #custom-notifications,
-    #custom-power {
-      margin: 0 2px;
-      padding: 0 10px;
-      border-radius: ${radius}px;
-      transition: background-color 160ms ease, color 160ms ease;
+    #custom-launcher, #window, #clock, #mpris, #tray, #network, #bluetooth,
+    #pulseaudio, #power-profiles-daemon, #battery, #custom-notifications, #custom-power {
+      padding: ${
+      if vertical
+      then "9px 0"
+      else "0 9px"
+    };
     }
-
-    #custom-launcher,
-    #custom-notifications,
-    #custom-power {
-      color: ${shell.palette.accent};
-      font-size: 15px;
-    }
-
-    #workspaces {
-      padding: 0 4px;
-    }
-
+    #custom-launcher, #custom-power { color: ${shell.palette.accent}; }
     #workspaces button {
-      min-width: 18px;
-      padding: 0 3px;
-      color: ${shell.palette.muted};
+      min-width: 28px;
+      padding: ${
+      if vertical
+      then "8px 0"
+      else "0 2px"
+    };
+      border-${edge}: 2px solid transparent;
+      color: ${shell.palette.text};
       background: transparent;
       box-shadow: none;
-      transition: color 160ms ease, min-width 160ms ease;
+      text-shadow: none;
     }
-
     #workspaces button.active {
-      min-width: 26px;
-      color: ${shell.palette.accent};
+      font-weight: bold;
+      ${
+      if theme == "cloudcore"
+      then ''
+        background: ${shell.palette.accent};
+        color: ${shell.palette.background};
+      ''
+      else ''
+        border-${edge}-color: ${shell.palette.accent};
+        color: ${
+          if theme == "rosepine-dawn"
+          then shell.palette.text
+          else shell.palette.accent
+        };
+        background: ${
+          if theme == "catppuccin-mocha"
+          then shell.palette.surface
+          else "transparent"
+        };
+      ''
     }
-
-    #workspaces button.urgent {
-      color: ${shell.palette.critical};
     }
-
-    #window {
-      color: ${shell.palette.muted};
+    #clock { font-family: "${clockFont.name}"; font-weight: 600; }
+    #mpris { color: ${shell.palette.info}; }
+    #battery.warning { color: ${shell.palette.attention}; }
+    #workspaces button.urgent, #battery.critical { color: ${shell.palette.critical}; }
+    #custom-launcher:hover, #workspaces button:hover, #clock:hover, #mpris:hover,
+    #network:hover, #bluetooth:hover, #pulseaudio:hover, #power-profiles-daemon:hover,
+    #custom-notifications:hover, #custom-power:hover {
+      color: ${shell.palette.text};
+      background: ${shell.palette.surfaceRaised};
     }
-
-    #clock {
-      color: ${shell.palette.textStrong};
-      font-weight: 700;
-    }
-
-    #mpris {
-      color: ${shell.palette.secondary};
-    }
-
-    #network,
-    #bluetooth,
-    #pulseaudio {
-      color: ${shell.palette.info};
-    }
-
-    #custom-nixtop-nix.building {
-      color: ${shell.palette.info};
-    }
-
-    #custom-nixtop-nix {
-      color: ${shell.palette.secondary};
-    }
-
-    #custom-nixtop-nix.reboot,
-    #custom-nixtop-cpu.warn,
-    #custom-nixtop-memory.warn,
-    #battery.warning {
-      color: ${shell.palette.attention};
-    }
-
-    #custom-nixtop-cpu.crit,
-    #custom-nixtop-memory.crit,
-    #battery.critical {
-      color: ${shell.palette.critical};
-    }
-
-    #custom-launcher:hover,
-    #workspaces button:hover,
-    #clock:hover,
-    #mpris:hover,
-    #network:hover,
-    #bluetooth:hover,
-    #pulseaudio:hover,
-    #custom-nixtop-nix:hover,
-    #custom-nixtop-cpu:hover,
-    #custom-nixtop-memory:hover,
-    #custom-notifications:hover,
-    #custom-power:hover {
-      color: ${shell.palette.textStrong};
-      background: ${shell.rgba "surfaceRaised" 0.72};
-    }
-
     tooltip {
       color: ${shell.palette.text};
       background: ${shell.rgba "background" shell.opacity.elevated};
-      border: ${toString config.yomi.theming.rounding.size}px solid ${shell.palette.accent};
+      border: 1px solid ${shell.palette.surfaceRaised};
       border-radius: ${radius}px;
     }
-
-    tooltip label {
-      padding: 8px;
-    }
+    tooltip label { padding: 8px; }
   '';
 }

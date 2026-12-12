@@ -1,12 +1,53 @@
-{config, ...}: let
+{
+  config,
+  desktopStyle,
+  lib,
+  pkgs,
+  ...
+}: let
+  inherit (desktopStyle) vertical;
+  gap = config.yomi.theming.gaps.outer;
+  inset =
+    if desktopStyle.floating
+    then gap
+    else 0;
+  action = label: command: {
+    inherit label;
+    command = "${lib.getExe' config.services.swaync.package "swaync-client"} --close-panel; exec ${command}";
+  };
   shell = config.yomi.shellTheme;
   radius = toString config.yomi.theming.rounding.radius;
 in {
+  # The AMD backlight index can change between boots. SwayNC needs the
+  # actual sysfs name, not a glob, for logind's SetBrightness call.
+  systemd.user.services.swaync.Service.ExecStart = lib.mkForce (toString (pkgs.writeShellScript "start-swaync" ''
+    set -eu
+    config="$XDG_RUNTIME_DIR/swaync.json"
+    for panel in /sys/class/backlight/*; do
+      if [[ -r "$panel/brightness" ]]; then
+        device="''${panel##*/}"
+        break
+      fi
+    done
+    ${lib.getExe pkgs.jq} --arg device "''${device:-}" '
+      if $device == "" then .widgets -= ["backlight"]
+      else .["widget-config"].backlight.device = $device end
+    ' ${config.xdg.configFile."swaync/config.json".source} > "$config"
+    exec ${lib.getExe' config.services.swaync.package "swaync"} --config "$config"
+  ''));
+
   services.swaync = {
     enable = true;
 
     settings = {
-      positionX = "right";
+      positionX =
+        if vertical
+        then "left"
+        else "right";
+      control-center-positionY =
+        if vertical
+        then "bottom"
+        else "top";
       positionY = "top";
       layer = "overlay";
       control-center-layer = "top";
@@ -14,10 +55,22 @@ in {
       cssPriority = "user";
       control-center-width = 420;
       control-center-height = 720;
-      control-center-margin-top = 56;
+      control-center-margin-top =
+        gap
+        + (
+          if vertical
+          then 0
+          else desktopStyle.height + inset
+        );
       control-center-margin-right = config.yomi.theming.gaps.outer;
       control-center-margin-bottom = config.yomi.theming.gaps.outer;
-      control-center-margin-left = config.yomi.theming.gaps.outer;
+      control-center-margin-left =
+        gap
+        + (
+          if vertical
+          then desktopStyle.railWidth + inset
+          else 0
+        );
       notification-window-width = 420;
       notification-icon-size = 48;
       notification-body-image-height = 120;
@@ -30,11 +83,31 @@ in {
       hide-on-clear = true;
       hide-on-action = true;
       widgets = [
-        "title"
+        "buttons-grid"
+        "volume"
+        "backlight"
         "dnd"
+        "title"
         "notifications"
       ];
       widget-config = {
+        buttons-grid = {
+          buttons-per-row = 2;
+          actions = [
+            (action "   Wi-Fi" (lib.getExe pkgs.nmgui))
+            (action "   Bluetooth" (lib.getExe pkgs.overskride))
+            (action "   Audio devices" (lib.getExe pkgs.pwvucontrol))
+            (action "   Activity" "pypr toggle activity")
+          ];
+        };
+        volume = {
+          label = "";
+          show-per-app = true;
+        };
+        backlight = {
+          label = "";
+          min = 5;
+        };
         title = {
           text = "Notifications";
           clear-all-button = true;
@@ -58,6 +131,16 @@ in {
         background: ${shell.rgba "background" shell.opacity.elevated};
       }
 
+      .widget-buttons-grid button {
+        padding: 10px;
+        margin: 3px;
+        background: ${shell.palette.surface};
+        border-radius: ${radius}px;
+      }
+      .widget-buttons-grid button:hover { background: ${shell.palette.surfaceRaised}; }
+      .widget-volume, .widget-backlight { margin: 6px 12px; }
+      scale highlight { background: ${shell.palette.accent}; }
+
       .control-center-list {
         background: transparent;
       }
@@ -74,10 +157,9 @@ in {
       .notification {
         margin: 6px;
         padding: 0;
-        border: 1px solid ${shell.rgba "accent" 0.5};
+        border: 1px solid transparent;
         border-radius: ${radius}px;
         background: ${shell.rgba "surface" 0.96};
-        box-shadow: 0 6px 20px ${shell.rgba "background" 0.42};
       }
 
       .notification-content {
@@ -108,7 +190,7 @@ in {
 
       .close-button:hover,
       .control-center-clear-all:hover {
-        color: ${shell.palette.bright};
+        color: ${shell.palette.textStrong};
         background: ${shell.rgba "accent" 0.32};
       }
 

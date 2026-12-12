@@ -104,8 +104,9 @@ in {
   };
 
   gtk.gtk3.bookmarks = [
-    "file://${config.home.homeDirectory}/projects projects"
-    "file://${config.xdg.userDirs.download} downloads"
+    "file://${config.home.homeDirectory}/projects Projects"
+    "file://${config.home.homeDirectory}/projects/yomi/common/themes/wallpapers Wallpapers"
+    "file://${config.xdg.userDirs.download} Downloads"
   ];
 
   wayland.windowManager.hyprland.settings.window_rule = [

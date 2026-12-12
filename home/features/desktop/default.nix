@@ -58,6 +58,12 @@
     imv
     obs-studio
     gnome-calculator
+    nmgui
+    loupe
+    papers
+    celluloid
+    gnome-text-editor
+    kooha
   ];
   # }}}
 }
