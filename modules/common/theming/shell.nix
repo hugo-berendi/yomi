@@ -1,10 +1,32 @@
 {
   config,
+  desktopStyle,
   lib,
   ...
 }: let
   colors = config.lib.stylix.colors.withHashtag;
   theme = config.yomi.shellTheme;
+  semanticToBase16 = {
+    background = "base00";
+    surface = "base01";
+    surfaceRaised = "base02";
+    overlay = "base03";
+    muted = "base04";
+    text = "base05";
+    textStrong = "base06";
+    bright = "base07";
+    critical = "base08";
+    warning = "base09";
+    attention = "base0A";
+    success = "base0B";
+    info = "base0C";
+    accent =
+      if desktopStyle == null
+      then "base0D"
+      else desktopStyle.accent;
+    secondary = "base0E";
+    special = "base0F";
+  };
 in {
   options.yomi.shellTheme = {
     palette = lib.mkOption {
@@ -41,24 +63,7 @@ in {
   };
 
   config.yomi.shellTheme = {
-    palette = {
-      background = colors.base00;
-      surface = colors.base01;
-      surfaceRaised = colors.base02;
-      overlay = colors.base03;
-      muted = colors.base04;
-      text = colors.base05;
-      textStrong = colors.base06;
-      bright = colors.base07;
-      critical = colors.base08;
-      warning = colors.base09;
-      attention = colors.base0A;
-      success = colors.base0B;
-      info = colors.base0C;
-      accent = colors.base0D;
-      secondary = colors.base0E;
-      special = colors.base0F;
-    };
+    palette = lib.mapAttrs (_: key: colors.${key}) semanticToBase16;
 
     opacity = {
       panel = config.stylix.opacity.desktop;
@@ -67,26 +72,6 @@ in {
     };
 
     css = name: theme.palette.${name};
-    rgba = name: alpha: "rgba(${config.yomi.theming.colors.rgb (let
-      semanticToBase16 = {
-        background = "base00";
-        surface = "base01";
-        surfaceRaised = "base02";
-        overlay = "base03";
-        muted = "base04";
-        text = "base05";
-        textStrong = "base06";
-        bright = "base07";
-        critical = "base08";
-        warning = "base09";
-        attention = "base0A";
-        success = "base0B";
-        info = "base0C";
-        accent = "base0D";
-        secondary = "base0E";
-        special = "base0F";
-      };
-    in
-      semanticToBase16.${name})}, ${toString alpha})";
+    rgba = name: alpha: "rgba(${config.yomi.theming.colors.rgb semanticToBase16.${name}}, ${toString alpha})";
   };
 }

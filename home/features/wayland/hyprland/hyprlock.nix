@@ -1,14 +1,42 @@
 {
-  pkgs,
   config,
+  desktopStyle,
   lib,
   osConfig,
   ...
 }: let
-  gravatar = pkgs.callPackage (import ../../../../common/avatar.nix) {};
   shell = config.yomi.shellTheme;
   hyprColor = config.yomi.theming.colors.hexToRgb;
   fingerprintEnabled = osConfig.services.fprintd.enable;
+  inherit (desktopStyle) theme;
+  centered = builtins.elem theme ["rosepine-moon" "rosepine-dawn"];
+  alignment =
+    if centered
+    then "center"
+    else if theme == "cloudcore"
+    then "right"
+    else "left";
+  horizontalOffset =
+    if centered
+    then 0
+    else if alignment == "right"
+    then -96
+    else 96;
+  at = y: "${toString horizontalOffset}, ${toString y}";
+  foreground =
+    if theme == "rosepine-dawn"
+    then shell.palette.surface
+    else shell.palette.text;
+  textLabel = text: color: size: y: {
+    inherit text;
+    color = hyprColor color;
+    font_family = config.stylix.fonts.sansSerif.name;
+    font_size = size;
+    zindex = 1;
+    position = at y;
+    halign = alignment;
+    valign = "center";
+  };
 in {
   programs.hyprlock = {
     enable = true;
@@ -29,49 +57,6 @@ in {
         vibrancy = 0.24;
         vibrancy_darkness = 0.12;
       };
-
-      shape = [
-        {
-          size = "440, 520";
-          color = shell.rgba "surface" 0.78;
-          rounding = 32;
-          border_size = 1;
-          border_color = shell.rgba "text" 0.12;
-          shadow_passes = 5;
-          shadow_size = 14;
-          shadow_color = shell.rgba "background" 0.72;
-          shadow_boost = 1.15;
-          zindex = 0;
-          position = "72, 0";
-          halign = "left";
-          valign = "center";
-        }
-        {
-          size = "5, 72";
-          color = hyprColor shell.palette.accent;
-          rounding = -1;
-          zindex = 0;
-          position = "72, 150";
-          halign = "left";
-          valign = "center";
-        }
-      ];
-
-      image = {
-        path = "${gravatar}/avatar.png";
-        size = 92;
-        rounding = -1;
-        border_size = 3;
-        border_color = shell.rgba "accent" 0.9;
-        shadow_passes = 2;
-        shadow_size = 6;
-        shadow_color = shell.rgba "background" 0.6;
-        zindex = 1;
-        position = "120, -20";
-        halign = "left";
-        valign = "center";
-      };
-
       input-field = {
         size = "340, 58";
         outline_thickness = 2;
@@ -90,7 +75,7 @@ in {
           then 0
           else 1000;
         placeholder_text = "󰌾  Passwort";
-        rounding = 18;
+        rounding = config.yomi.theming.rounding.radius;
         check_color = hyprColor shell.palette.success;
         fail_color = hyprColor shell.palette.critical;
         capslock_color = hyprColor shell.palette.attention;
@@ -100,76 +85,28 @@ in {
         shadow_size = 8;
         shadow_color = shell.rgba "background" 0.5;
         zindex = 1;
-        position = "120, -130";
-        halign = "left";
+        position = at (-132);
+        halign = alignment;
         valign = "center";
       };
-
       label =
-        lib.optional fingerprintEnabled {
-          text = "Finger auf den Einschaltknopf legen";
-          color = hyprColor shell.palette.textStrong;
-          font_family = config.stylix.fonts.sansSerif.name;
-          font_size = 14;
-          zindex = 1;
-          position = "124, -78";
-          halign = "left";
-          valign = "center";
-        }
+        lib.optional fingerprintEnabled (textLabel "Finger auf den Einschaltknopf legen" foreground 14 (-194))
         ++ [
-          {
-            text = "cmd[update:1000] date +'%H:%M'";
-            color = hyprColor shell.palette.textStrong;
-            font_family = config.stylix.fonts.sansSerif.name;
-            font_size = 82;
-            zindex = 1;
-            position = "116, 150";
-            halign = "left";
-            valign = "center";
-          }
-          {
-            text = "cmd[update:60000] date +'%A · %d. %B'";
-            color = hyprColor shell.palette.muted;
-            font_family = config.stylix.fonts.sansSerif.name;
-            font_size = 16;
-            zindex = 1;
-            position = "124, 82";
-            halign = "left";
-            valign = "center";
-          }
-          {
-            text = "Willkommen zurück";
-            color = hyprColor shell.palette.muted;
-            font_family = config.stylix.fonts.sansSerif.name;
-            font_size = 13;
-            zindex = 1;
-            position = "230, -4";
-            halign = "left";
-            valign = "center";
-          }
-          {
-            text = "$USER";
-            color = hyprColor shell.palette.textStrong;
-            font_family = config.stylix.fonts.sansSerif.name;
-            font_size = 24;
-            zindex = 1;
-            position = "228, -32";
-            halign = "left";
-            valign = "center";
-          }
-          {
-            text =
+          ((textLabel "$TIME" foreground 82 150)
+            // {
+              font_family = config.stylix.fonts.${desktopStyle.clockFont}.name;
+            })
+          (textLabel "cmd[update:60000] date +'%A · %d. %B'" foreground 16 76)
+          (textLabel "$USER" foreground 24 (-30))
+          (textLabel
+            (
               if fingerprintEnabled
               then "Alternativ: Passwort tippen und Enter drücken"
-              else "󰌾  Passwort eingeben, um fortzufahren";
-            color = hyprColor shell.palette.muted;
-            font_family = config.stylix.fonts.sansSerif.name;
-            font_size = 12;
-            zindex = 1;
-            position = "124, -184";
-            halign = "left";
-            valign = "center";
-          }
+              else "Passwort eingeben, um fortzufahren"
+            )
+            foreground
+            12
+            (-76))
         ];
     };
     extraConfig = "";

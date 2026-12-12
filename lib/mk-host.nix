@@ -12,7 +12,7 @@
 inputs.nixpkgs.lib.nixosSystem {
   inherit system;
   specialArgs = {
-    inherit inputs;
+    inherit inputs hostname;
     outputs = self;
     upkgs = mkPkgs inputs.nixpkgs-unstable system;
   };

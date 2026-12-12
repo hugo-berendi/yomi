@@ -1,22 +1,41 @@
-{pkgs, ...}: {
+{
+  pkgs,
+  specialArgs,
+  ...
+}: let
+  desktop = (specialArgs.hostname or "") == "amaterasu";
+  maple = {
+    name = "Maple Mono NF";
+    package = pkgs.maple-mono.NF;
+  };
+in {
   stylix.fonts = {
-    monospace = {
-      name = "Maple Mono NF";
-      package = pkgs.maple-mono.NF;
-    };
-    sansSerif = {
-      name = "Maple Mono NF";
-      package = pkgs.maple-mono.NF;
-    };
-    serif = {
-      name = "Maple Mono NF";
-      package = pkgs.maple-mono.NF;
-    };
+    monospace = maple;
+    sansSerif =
+      if desktop
+      then {
+        name = "Inter";
+        package = pkgs.inter;
+      }
+      else maple;
+    serif =
+      if desktop
+      then {
+        name = "Noto Serif";
+        package = pkgs.noto-fonts;
+      }
+      else maple;
 
     sizes = {
       terminal = 12;
-      desktop = 14;
-      applications = 14;
+      desktop =
+        if desktop
+        then 10
+        else 14;
+      applications =
+        if desktop
+        then 11
+        else 14;
     };
   };
 

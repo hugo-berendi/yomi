@@ -54,8 +54,6 @@ in {
     ];
   };
 
-  home.sessionVariables.QT_SCREEN_SCALE_FACTORS = 1.4; # Bigger text in qt apps
-
   programs.hyprlock.settings.auth.fingerprint = {
     enabled = true;
     ready_message = "Finger auf den Sensor legen";

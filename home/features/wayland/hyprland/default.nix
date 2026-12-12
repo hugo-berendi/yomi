@@ -3,6 +3,7 @@
   lib,
   config,
   inputs,
+  desktopStyle,
   upkgs,
   ...
 }: let
@@ -31,15 +32,16 @@ in {
   ];
   # }}}
   # {{{ Packages
-  home.packages = with pkgs; [
-    hyprcursor
-    inputs.rose-pine-hyprcursor.packages.${pkgs.stdenv.hostPlatform.system}.default
-    qt6Packages.qt6ct
-    inputs.pyprland.packages.${pkgs.stdenv.hostPlatform.system}.pyprland
-    upkgs.hyprpolkitagent
-    wiremix # audio panel
-    bluetui # bluetooth panel
-  ];
+  home.packages = with pkgs;
+    [
+      hyprcursor
+      qt6Packages.qt6ct
+      inputs.pyprland.packages.${pkgs.stdenv.hostPlatform.system}.pyprland
+      upkgs.hyprpolkitagent
+      wiremix # audio panel
+      bluetui # bluetooth panel
+    ]
+    ++ lib.optional (desktopStyle.theme == "rosepine-moon") inputs.rose-pine-hyprcursor.packages.${pkgs.stdenv.hostPlatform.system}.default;
   # }}}
   # {{{ Hyprland
   stylix.targets.hyprland.enable = false;
@@ -78,7 +80,7 @@ in {
           gaps_in = config.yomi.theming.gaps.inner;
           gaps_out = config.yomi.theming.gaps.outer;
           border_size = config.yomi.theming.rounding.size;
-          "col.active_border" = config.yomi.theming.colors.colorToRgb "base0D";
+          "col.active_border" = config.yomi.theming.colors.hexToRgb config.yomi.shellTheme.palette.accent;
           "col.inactive_border" = config.yomi.theming.colors.colorToRgb "base00";
           layout = "dwindle";
           allow_tearing = true;
@@ -97,7 +99,7 @@ in {
             natural_scroll = true;
             clickfinger_behavior = true;
             middle_button_emulation = false;
-            tap_to_click = false;
+            tap_to_click = true;
           };
         };
 
@@ -114,7 +116,12 @@ in {
         enabled = true;
         speed = 4;
         bezier = "default";
-        style = "slidevert";
+        style = "slide";
+      };
+      gesture = {
+        fingers = 3;
+        direction = "horizontal";
+        action = "workspace";
       };
 
       # {{{ Monitors
@@ -124,7 +131,10 @@ in {
             output = m.name;
             mode = "${toString m.width}x${toString m.height}@${toString m.refreshRate}";
             position = "${toString m.x}x${toString m.y}";
-            scale = 1;
+            scale =
+              if m.name == "eDP-1"
+              then 1.6
+              else 1;
           }
         ))
         ++ [
@@ -171,14 +181,15 @@ in {
       ];
       # }}}
 
-      env = [
-        {
+      env =
+        lib.optional (desktopStyle.theme == "rosepine-moon") {
           _args = ["HYPRCURSOR_THEME" "rose-pine-hyprcursor"];
         }
-        {
-          _args = ["QT_QPA_PLATFORMTHEME" "qt6ct"];
-        }
-      ];
+        ++ [
+          {
+            _args = ["QT_QPA_PLATFORMTHEME" "qt6ct"];
+          }
+        ];
 
       window_rule = [
         {
@@ -316,7 +327,7 @@ in {
         unfocus = "hide"
         lazy = true
 
-      # nixtop panels, toggled by clicking their Waybar modules.
+      # Individual nixtop panels remain accessible via pypr.
       [scratchpads.nixtop-nix]
         animation = "fromTop"
         command = "foot -a nixtop-nix nixtop --panel nix"

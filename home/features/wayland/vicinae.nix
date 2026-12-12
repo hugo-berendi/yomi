@@ -1,5 +1,6 @@
 {
   config,
+  desktopStyle,
   lib,
   pkgs,
   ...
@@ -33,6 +34,8 @@ in {
 
       launcher_window = {
         opacity = shell.opacity.elevated;
+        rounding = config.yomi.theming.rounding.radius;
+        compact_mode.enabled = desktopStyle.vertical || desktopStyle.theme == "cloudcore";
         layer_shell.enabled = true;
       };
 

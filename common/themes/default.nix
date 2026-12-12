@@ -5,6 +5,7 @@
   upkgs,
   pkgs,
   inputs,
+  specialArgs,
   ...
 }: let
   helpers = import ./lib.nix {inherit upkgs;};
@@ -25,14 +26,36 @@
     cloudcore = theme ./cloudcore.nix;
   };
 
-  currentTheme = themes.cloudcore;
+  desktopStyle = import ./desktop.nix;
+  isDesktop = (specialArgs.hostname or "") == "amaterasu";
+  currentTheme =
+    if isDesktop
+    then themes.${desktopStyle.theme}
+    else themes.cloudcore;
 in {
-  # We apply the current theme here.
+  _module.args.desktopStyle =
+    if isDesktop
+    then desktopStyle
+    else null;
   # The rest is handled by the respective modules!
   imports = [
     {
       inherit (currentTheme) stylix;
-      yomi.theming = currentTheme.yomi;
+      yomi.theming =
+        if isDesktop && desktopStyle.theme == "cloudcore"
+        then
+          currentTheme.yomi
+          // {
+            gaps = {
+              inner = 3;
+              outer = 6;
+            };
+            rounding = {
+              radius = 0;
+              size = 1;
+            };
+          }
+        else currentTheme.yomi;
     }
   ];
 
