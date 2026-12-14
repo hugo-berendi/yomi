@@ -192,12 +192,17 @@ in {
           builtins.genList (
             i: let
               ws = toString (i + 1);
+              mods =
+                if i < 10
+                then "SUPER"
+                else "SUPER + CTRL";
+              key = "code:${toString (10 + lib.mod i 10)}";
             in [
-              (mkBind "SUPER + code:1${toString i}" "Workspace ${ws}" "hl.dsp.focus({ workspace = ${luaString ws} })")
-              (mkBind "SUPER + SHIFT + code:1${toString i}" "Move window to workspace ${ws}" "hl.dsp.window.move({ workspace = ${luaString ws} })")
+              (mkBind "${mods} + ${key}" "Workspace ${ws}" "hl.dsp.focus({ workspace = ${luaString ws} })")
+              (mkBind "${mods} + SHIFT + ${key}" "Move window to workspace ${ws}" "hl.dsp.window.move({ workspace = ${luaString ws} })")
             ]
           )
-          10
+          20
         )
       )
       ++ lib.optionals (internalMonitor != null) [
