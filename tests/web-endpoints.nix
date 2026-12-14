@@ -5,6 +5,7 @@
   inherit (pkgs) lib;
   extend = module: (configuration.extendModules {modules = [module];}).config;
   valid = c: lib.all (a: a.assertion) c.assertions;
+  rejects = c: reason: lib.any (a: !a.assertion && lib.hasInfix reason a.message) c.assertions;
   fixture = transport: {
     port = 19250;
     inherit transport;
@@ -36,19 +37,20 @@
   skipsSignIn = vhost: path: lib.hasInfix "auth_request off;" (vhost.locations.${path}.extraConfig or "");
   beszel = live.services.nginx.virtualHosts.${live.yomi.web.at.monitoring.host};
   checks = [
-    (live.yomi.web.at.paperless.authentication == "application"
+    (live.yomi.web.at.paperless.authentication
+      == "application"
       && !(live.services.paperless.settings ? PAPERLESS_AUTO_LOGIN_USERNAME))
     (!(live.yomi.web.at ? loki)
       && live.services.loki.configuration.server.http_listen_address == "127.0.0.1")
     (signsIn live "code")
     (valid nginx && nginx.yomi.nginx.at.web-fixture.port == 19250 && !(nginx.yomi.expose.at ? web-fixture))
     (valid pangolin && pangolin.yomi.expose.at.web-fixture.port == 19250 && !(pangolin.yomi.nginx.at ? web-fixture))
-    (!valid missingGatewayAuth)
+    (rejects missingGatewayAuth "gateway authentication requires the Pangolin transport")
     (valid staged
       && !(staged.yomi.expose.blueprint.public-resources ? inari-web-web-fixture)
       && preview.yomi.expose.blueprint.public-resources ? inari-web-web-fixture)
-    (valid live
-      && live.services.pocket-id.settings.APP_URL == "https://auth.hugo-berendi.de"
+    (live.services.pocket-id.settings.APP_URL
+      == "https://auth.hugo-berendi.de"
       && !live.yomi.expose.at.pocket-id.sso
       && !live.services.cloudflared.enable
       && expectedGatewayDns "auth")
@@ -70,7 +72,7 @@
       && !(live.yomi.expose.at ? immich))
     (!(disabled.yomi.expose.at ? web-fixture))
     (valid proxied && signsIn proxied "web-fixture" && !signsIn nginx "web-fixture")
-    (!valid proxiedOverPangolin)
+    (rejects proxiedOverPangolin "needs the nginx transport")
     # The retired API must have no listener configuration, endpoint or key.
     (!(live.yomi.ports ? hermes-api)
       && !(live.yomi.web.at ? hermes-api)
@@ -102,5 +104,6 @@
       && lib.all (skipsSignIn beszel) ["= /api/beszel/agent-connect" "= /api/health" "/oauth2/" "= /oauth2/auth"])
   ];
 in
+  assert lib.assertMsg (valid live) "Inari baseline failed an assertion. Check nixos-inari before running endpoint fixtures.";
   assert lib.all (result: result) checks;
     pkgs.writeText "web-endpoint-checks" "Passed transport selection, explicit auth, proxy sign-in, staged activation and gateway DNS checks."

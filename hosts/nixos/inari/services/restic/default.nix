@@ -1,4 +1,24 @@
 {
+  config,
+  lib,
+  pkgs,
+  ...
+}: let
+  # The parent can be mounted without the child. Never initialize a second
+  # repository there or let the laptop write into the hidden directory.
+  checkMount = pkgs.writeShellScript "check-backup-dataset" ''
+    set -eu
+    source=$(${pkgs.util-linux}/bin/findmnt -rn -o SOURCE --mountpoint /raid5pool/backups)
+    if [[ $source != raid5pool/backups ]]; then
+      echo "Expected raid5pool/backups on /raid5pool/backups" >&2
+      exit 1
+    fi
+  '';
+  laptopKey = pkgs.writeShellScript "amaterasu-backup-key" ''
+    ${checkMount} || exit 1
+    echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPmbgq2wcHr/P1rGAnQh3Q6c/5WGbpRUJbTB39eDXfdF restic-amaterasu@inari"
+  '';
+in {
   imports = [./amaterasu-metrics.nix ./app-state.nix ./restore.nix];
   # Backups of /persist/data and /persist/state. The repository lives on the
   # redundant raid5pool rather than on the NVMe the data itself sits on, so it
@@ -60,20 +80,27 @@
     group = "restic-amaterasu";
     home = "/raid5pool/backups/restic-amaterasu";
     createHome = false;
-    openssh.authorizedKeys.keys = [
-      "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPmbgq2wcHr/P1rGAnQh3Q6c/5WGbpRUJbTB39eDXfdF restic-amaterasu@inari"
-    ];
   };
 
+  # sshd checks every parent for group write access. Copy the executable
+  # rather than resolving a symlink through the nixbld-writable store.
+  environment.etc."ssh/amaterasu-backup-key" = {
+    source = laptopKey;
+    mode = "0555";
+  };
   # sshd requires the chroot itself, and everything above it, to be
   # root-owned and not group/other-writable -- the actual backup data lives
   # one level down, in a directory this user does own.
   services.openssh.extraConfig = ''
     Match User restic-amaterasu
+      AuthorizedKeysFile none
+      AuthorizedKeysCommand /etc/ssh/amaterasu-backup-key
+      AuthorizedKeysCommandUser nobody
       ChrootDirectory /raid5pool/backups/restic-amaterasu
       ForceCommand internal-sftp
       AllowTcpForwarding no
       X11Forwarding no
+    Match all
   '';
   # }}}
 
@@ -86,9 +113,29 @@
     autoprune = false;
   };
 
-  systemd.tmpfiles.rules = [
-    "d /raid5pool/backups/restic 0700 root root -"
-    "d /raid5pool/backups/restic-amaterasu 0755 root root -"
-    "d /raid5pool/backups/restic-amaterasu/data 0700 restic-amaterasu restic-amaterasu -"
-  ];
+  # Native ZFS mounts have no fileSystems entry. Check each run, including
+  # the off-site copy of the laptop repository and the freshness collector.
+  services.restic.backups =
+    lib.genAttrs
+    (lib.filter (name: config.yomi.restic.sets.${name}.enable or false) ["state" "data" "offsite"])
+    (_: {
+      backupPrepareCommand = ''
+        #!${pkgs.runtimeShell}
+        exec ${checkMount}
+      '';
+    });
+
+  systemd.services.amaterasu-backup-metrics.serviceConfig.ExecStartPre = checkMount;
+  systemd.services.restic-repository-directories = {
+    wantedBy = ["multi-user.target"];
+    after = ["zfs-mount.service"];
+    before = ["restic-backups-state.service" "restic-backups-data.service"];
+    serviceConfig.Type = "oneshot";
+    script = ''
+      ${checkMount}
+      install -d -m 0700 /raid5pool/backups/restic
+      install -d -m 0755 /raid5pool/backups/restic-amaterasu
+      install -d -m 0700 -o restic-amaterasu -g restic-amaterasu /raid5pool/backups/restic-amaterasu/data
+    '';
+  };
 }

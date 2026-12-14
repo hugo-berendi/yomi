@@ -276,6 +276,7 @@ in {
 
       # Checking B2 separately keeps a slow download out of the nightly backup.
       yomi.restic.sets.offsite-check = {
+        enable = lib.mkDefault cfg.sets.offsite.enable;
         extraOptions = [];
         inherit (cfg.sets.offsite) repositoryFile passwordFile environmentFile;
         checkOpts = ["--retry-lock=30m" "--read-data-subset=5%"];

@@ -5,10 +5,11 @@
   ...
 }: let
   backup = config.services.restic.backups.offsite;
+  enabled = config.services.restic.backups ? offsite;
 in {
   # A repository check cannot prove that a SQL dump can actually be imported.
   # Use the production extensions, but a disposable cluster with no TCP listener.
-  systemd.services.restic-offsite-restore = {
+  systemd.services.restic-offsite-restore = lib.mkIf enabled {
     description = "Restore a B2 document, an Immich original, Paperless and Kodama SQLite, Suwayomi H2 and PostgreSQL dump";
     wants = ["network-online.target"];
     after = ["network-online.target" "restic-backups-offsite.service" "restic-backups-offsite-check.service"];
@@ -140,7 +141,7 @@ in {
       echo "Restored one document and one Immich original, validated Paperless and Kodama SQLite and Suwayomi H2 and imported the PostgreSQL dump successfully."
     '';
   };
-  systemd.timers.restic-offsite-restore = {
+  systemd.timers.restic-offsite-restore = lib.mkIf enabled {
     wantedBy = ["timers.target"];
     timerConfig = {
       OnCalendar = "*-*-01 05:00:00";
