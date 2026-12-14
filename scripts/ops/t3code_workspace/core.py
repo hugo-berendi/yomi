@@ -161,6 +161,78 @@ def _manifest(repo, paths, tracked):
     }
 
 
+def _bundle(repo, tracked, directory):
+    """Bundle one parentless copy of HEAD, without history or unselected secrets."""
+    snapshot = Path(directory) / "snapshot"
+    _git(directory, "init", "-q", "--bare", str(snapshot))
+    objects = _git(repo, "rev-parse", "--path-format=absolute", "--git-path", "objects")
+    # Borrow objects instead of copying them: a bundle of a parentless commit
+    # packs only what that commit reaches, so old history and unselected blobs
+    # never leave the source repository.
+    (snapshot / "objects/info/alternates").write_text(objects.stdout)
+    keep = set(tracked)
+    records = [
+        record
+        for record in _git(repo, "ls-tree", "-rz", "--full-tree", "HEAD").stdout.split(
+            "\0"
+        )
+        # A secret-like path that left the index (git rm --cached) was never
+        # checked against --include-path, so it stays behind.
+        if record
+        and (
+            record.partition("\t")[2] in keep
+            or not _SECRET.search(record.partition("\t")[2])
+        )
+    ]
+    index = {**os.environ, "GIT_INDEX_FILE": str(Path(directory) / "index")}
+    subprocess.run(
+        ["git", "-C", str(snapshot), "update-index", "--add", "-z", "--index-info"],
+        input="".join(record + "\0" for record in records),
+        text=True,
+        check=True,
+        capture_output=True,
+        env=index,
+    )
+    tree = subprocess.run(
+        ["git", "-C", str(snapshot), "write-tree"],
+        text=True,
+        check=True,
+        capture_output=True,
+        env=index,
+    ).stdout.strip()
+    fields = _git(
+        repo,
+        "show",
+        "-s",
+        "-z",
+        "--format=%an%x00%ae%x00%aI%x00%cn%x00%ce%x00%cI%x00%B",
+        "HEAD",
+    ).stdout.split("\0")
+    names = (
+        "AUTHOR_NAME",
+        "AUTHOR_EMAIL",
+        "AUTHOR_DATE",
+        "COMMITTER_NAME",
+        "COMMITTER_EMAIL",
+        "COMMITTER_DATE",
+    )
+    identity = {
+        f"GIT_{name}": value for name, value in zip(names, fields, strict=False)
+    }
+    commit = subprocess.run(
+        ["git", "-C", str(snapshot), "commit-tree", tree],
+        input=fields[6] if len(fields) > 6 else "",
+        text=True,
+        capture_output=True,
+        check=True,
+        env=os.environ | identity,
+    ).stdout.strip()
+    _git(snapshot, "update-ref", "refs/heads/base", commit)
+    bundle = Path(directory) / "git.bundle"
+    _git(snapshot, "bundle", "create", str(bundle), "refs/heads/base")
+    return bundle, commit
+
+
 def prepare(repo, run_id, output, include_paths=()):
     repo = Path(repo).resolve()
     output = Path(output)
@@ -179,8 +251,8 @@ def prepare(repo, run_id, output, include_paths=()):
         temporary = Path(handle.name)
     try:
         with tempfile.TemporaryDirectory() as directory:
-            bundle = Path(directory) / "git.bundle"
-            _git(repo, "bundle", "create", str(bundle), "HEAD")
+            bundle, bundle_commit = _bundle(repo, tracked, directory)
+            manifest["bundleCommit"] = bundle_commit
             with tarfile.open(temporary, "w") as archive:
                 manifest_data = json.dumps(manifest, sort_keys=True).encode()
                 archive.addfile(
@@ -293,10 +365,19 @@ def receive(archive, root, run_id):
                 repo = staging / "repo"
                 repo.mkdir()
                 _git(repo, "init", "-q")
-                _git(repo, "fetch", "-q", str(bundle), "HEAD:refs/heads/base")
+                _git(
+                    repo, "fetch", "-q", str(bundle), "refs/heads/base:refs/heads/base"
+                )
                 _git(repo, "checkout", "-q", "base")
-                if _git(repo, "rev-parse", "HEAD").stdout.strip() != manifest["commit"]:
+                # "commit" and "tree" keep naming the source revision; the
+                # bundle carries a parentless copy of it.
+                if _git(repo, "rev-parse", "HEAD").stdout.strip() != manifest.get(
+                    "bundleCommit"
+                ):
                     raise WorkspaceError("bundle commit does not match manifest")
+                base_index = {
+                    p for p in _git(repo, "ls-files", "-z").stdout.split("\0") if p
+                }
                 # Remove checkout content before overlay: existing Git symlinks must
                 # never redirect archive writes or conflict with snapshot symlinks.
                 import shutil
@@ -330,6 +411,22 @@ def receive(archive, root, run_id):
                     else:
                         target.write_bytes(tar.extractfile(member).read())
                         target.chmod(member.mode & 0o7777)
+                # Reproduce the source index so Nix flakes see the same files:
+                # staged new files join it, files removed from it leave it, and
+                # untracked files stay out.
+                removed = [
+                    f":(literal){path}"
+                    for path in sorted(base_index - set(manifest["tracked"]))
+                ]
+                if removed:
+                    _git(repo, "rm", "-q", "--cached", "--", *removed)
+                tracked_paths = [
+                    f":(literal){path}"
+                    for path in manifest["tracked"]
+                    if path in snapshot_paths or path in base_index
+                ]
+                if tracked_paths:
+                    _git(repo, "add", "-A", "--", *tracked_paths)
                 for entry in manifest["entries"]:
                     target = repo / entry["path"]
                     if entry["kind"] == "symlink":

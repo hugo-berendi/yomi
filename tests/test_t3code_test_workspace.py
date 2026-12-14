@@ -66,6 +66,61 @@ class WorkspaceTests(unittest.TestCase):
                 manifest["commit"], git(repo, "rev-parse", "HEAD").stdout.strip()
             )
 
+    def test_transfer_omits_old_history_and_preserves_tracked_status(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            repo = self.make_repo(root)
+            secret = repo / ".env"
+            secret.write_text("TOKEN=historical-only\n")
+            git(repo, "add", ".env")
+            git(repo, "commit", "-qm", "temporary secret")
+            old_secret_blob = git(repo, "rev-parse", "HEAD:.env").stdout.strip()
+            git(repo, "rm", ".env")
+            git(repo, "commit", "-qm", "remove temporary secret")
+            (repo / "staged-new.txt").write_text("staged\n")
+            git(repo, "add", "staged-new.txt")
+            (repo / "untracked.txt").write_text("untracked\n")
+            # Committed, then dropped from the index but kept on disk.
+            (repo / "id_ed25519").write_text("committed key\n")
+            git(repo, "add", "id_ed25519")
+            git(repo, "commit", "-qm", "commit a key")
+            key_blob = git(repo, "rev-parse", "HEAD:id_ed25519").stdout.strip()
+            git(repo, "rm", "-q", "--cached", "id_ed25519")
+            git(repo, "rm", "-q", "run.sh")
+            git(repo, "rm", "-q", "--cached", "tracked.txt")
+
+            archive = root / "snapshot.tar"
+            workspace.prepare(repo, "run-1", archive)
+            target = root / "workspaces"
+            workspace.receive(archive, target, "run-1")
+            restored = target / "run-1"
+
+            self.assertNotEqual(
+                git(restored, "rev-parse", "HEAD").stdout.strip(),
+                git(repo, "rev-parse", "HEAD").stdout.strip(),
+            )
+            self.assertEqual(git(restored, "log", "-1", "--format=%P").stdout, "\n")
+            for blob in (old_secret_blob, key_blob):
+                self.assertNotEqual(
+                    subprocess.run(
+                        ["git", "-C", str(restored), "cat-file", "-e", blob],
+                        check=False,
+                        capture_output=True,
+                    ).returncode,
+                    0,
+                )
+            self.assertFalse((restored / "id_ed25519").exists())
+            self.assertEqual((restored / "tracked.txt").read_text(), "base\n")
+            self.assertEqual(
+                json.loads((restored / ".git/t3-test/manifest.json").read_text())[
+                    "commit"
+                ],
+                git(repo, "rev-parse", "HEAD").stdout.strip(),
+            )
+            # Same index as the source: staged new file only, no untracked file.
+            self.assertEqual(git(restored, "ls-files").stdout, "staged-new.txt\n")
+            self.assertEqual(git(repo, "ls-files").stdout, "staged-new.txt\n")
+
     def test_prepare_rejects_tracked_secret_without_explicit_selection(self):
         with tempfile.TemporaryDirectory() as directory:
             repo = self.make_repo(Path(directory))
