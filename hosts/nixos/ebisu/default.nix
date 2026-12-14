@@ -24,19 +24,10 @@ in {
 
   users.users.${config.yomi.pilot.name} = {
     hashedPassword = lib.mkForce null;
-    # Provision the hash on Ebisu so it stays out of Git and the Nix store.
+    # Console recovery only. Remote administration requires an authorized key.
     hashedPasswordFile = "/var/lib/yomi/ebisu-password.hash";
     openssh.authorizedKeys.keyFiles = [./keys/inari-admin.pub];
   };
-
-  services.openssh.extraConfig = lib.mkAfter ''
-    Match User ${config.yomi.pilot.name}
-      PasswordAuthentication yes
-    Match all
-  '';
-  # NixOS derives the PAM default from global PasswordAuthentication, which
-  # stays off because only the pilot's Match block enables it.
-  security.pam.services.sshd.unixAuth = lib.mkForce true;
 
   yomi.expose.server = {
     enable = true;

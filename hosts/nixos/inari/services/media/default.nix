@@ -28,7 +28,8 @@
   yomi.persistence.at.state.apps.nixarr.directories = [
     {
       directory = config.nixarr.stateDir;
-      mode = "u=rwx,g=r,o=rwx";
+      # Services own their subdirectories. Only root may replace them.
+      mode = "u=rwx,g=rx,o=rx";
     }
   ];
   # }}}

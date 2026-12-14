@@ -142,13 +142,6 @@ in {
       };
 
       users.groups.gitea-runner = {};
-
-      # The runner is not a trusted user: that would let any workflow push
-      # unsigned paths into the store, which is root on inari. Nix then ignores
-      # the flake's extra-trusted-public-keys with a warning, but root's nix.conf
-      # already lists the same caches and keys (common/caches.nix), as on the
-      # dedicated worker, whose module forbids the trust outright.
-      nix.settings.trusted-users = ["root" "hugob"];
     }
     (lib.mkIf runnerEnabled {
       services.gitea-actions-runner.instances.default = {
