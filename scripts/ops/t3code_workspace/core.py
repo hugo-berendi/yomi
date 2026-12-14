@@ -8,6 +8,7 @@ import posixpath
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import time
@@ -18,10 +19,28 @@ class WorkspaceError(RuntimeError):
     pass
 
 
-def _lock(path):
+def _lock(path, waiting=None):
     handle = path.open("a+")
-    fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+    try:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        if waiting:
+            print(waiting, file=sys.stderr, flush=True)
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
     return contextlib.closing(handle)
+
+
+def _busy(workspace):
+    """True while a run holds the workspace; a killed run releases the lock."""
+    lock = workspace / ".git/t3-test/run.lock"
+    if not lock.exists():
+        return False
+    with lock.open("a+") as handle:
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+    return False
 
 
 def _remove(workspace):

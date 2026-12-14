@@ -200,37 +200,41 @@ class WorkspaceTests(unittest.TestCase):
             with self.assertRaises(workspace.WorkspaceError):
                 workspace.receive(archive, Path(directory) / "root", "run-1")
 
-    def test_runs_serialize_on_global_workspace_lock(self):
+    def test_runs_queue_while_receive_and_cleanup_go_ahead(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             repo = self.make_repo(root)
             archive = root / "snapshot.tar"
             workspace.prepare(repo, "run-1", archive)
             work_root = root / "workspaces"
-            workspace.receive(archive, work_root, "run-1")
+            for run_id in ("run-1", "run-2"):
+                workspace.receive(archive, work_root, run_id)
+            done = root / "first-done"
+            slow = f"import pathlib, time; time.sleep(2); pathlib.Path({str(done)!r}).touch()"
             first = threading.Thread(
                 target=workspace.run,
-                args=(
-                    work_root,
-                    "run-1",
-                    5,
-                    [sys.executable, "-c", "import time; time.sleep(.2)"],
-                ),
+                args=(work_root, "run-1", 10, [sys.executable, "-c", slow]),
             )
             first.start()
-            for _ in range(50):
-                if (work_root / "run-1" / ".git/t3-test/run.active").exists():
+            for _ in range(200):
+                if core._busy(work_root / "run-1"):
                     break
                 time.sleep(0.01)
-            started = time.monotonic()
-            second = threading.Thread(
-                target=workspace.run,
-                args=(work_root, "run-1", 5, [sys.executable, "-c", "exit(0)"]),
+            # Neither waits for the running test.
+            workspace.receive(archive, work_root, "run-3")
+            workspace.cleanup(work_root, "run-2")
+            self.assertFalse(done.exists())
+            with self.assertRaises(workspace.WorkspaceError):
+                workspace.cleanup(work_root, "run-1")
+            self.assertTrue(workspace.status(work_root)[0]["active"])
+            # A second test starts only after the first has finished.
+            check = f"import pathlib, sys; sys.exit(0 if pathlib.Path({str(done)!r}).exists() else 1)"
+            result = workspace.run(
+                work_root, "run-3", 10, [sys.executable, "-c", check]
             )
-            second.start()
             first.join()
-            second.join()
-            self.assertGreaterEqual(time.monotonic() - started, 0.15)
+            self.assertEqual(result["exit_code"], 0)
+            self.assertFalse(workspace.status(work_root)[0]["active"])
 
     def test_run_records_timeout_and_cleanup_stays_inside_root(self):
         with tempfile.TemporaryDirectory() as directory:

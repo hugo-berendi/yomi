@@ -6,7 +6,7 @@ import signal
 import subprocess
 from pathlib import Path
 
-from .core import WorkspaceError, _lock, _remove
+from .core import WorkspaceError, _busy, _lock, _remove
 
 
 def _workspace(root, run_id):
@@ -21,13 +21,17 @@ def _workspace(root, run_id):
 
 def run(root, run_id, timeout, command):
     workspace = _workspace(root, run_id)
-    root = Path(root)
-    with _lock(root / ".workspace.lock"):
-        metadata = workspace / ".git/t3-test"
-        active = metadata / "run.active"
-        active.write_text(
-            json.dumps({"pid": os.getpid(), "run_id": run_id}), encoding="utf-8"
-        )
+    metadata = workspace / ".git/t3-test"
+    # Tests queue on their own lock. When they shared .workspace.lock, a
+    # two-minute test waited over thirty minutes to be received behind another
+    # agent's run, and cleanup waited too.
+    with (
+        _lock(metadata / "run.lock"),
+        _lock(
+            Path(root) / ".run.lock",
+            waiting="Another test is running in the VM; waiting for it to finish.",
+        ),
+    ):
         timed_out = False
         process = None
         try:
@@ -56,7 +60,6 @@ def run(root, run_id, timeout, command):
             if process is not None:
                 with contextlib.suppress(ProcessLookupError):
                     os.killpg(process.pid, signal.SIGKILL)
-            active.unlink(missing_ok=True)
         result = {
             "run_id": run_id,
             "exit_code": exit_code,
@@ -84,7 +87,7 @@ def status(root):
                 {
                     "run_id": child.name,
                     "commit": data.get("commit"),
-                    "active": (child / ".git/t3-test/run.active").exists(),
+                    "active": _busy(child),
                 }
             )
     return result
@@ -93,4 +96,6 @@ def status(root):
 def cleanup(root, run_id):
     workspace = _workspace(root, run_id)
     with _lock(Path(root) / ".workspace.lock"):
+        if _busy(workspace):
+            raise WorkspaceError(f"a test is still running in {run_id}")
         _remove(workspace)
