@@ -2,39 +2,23 @@
   pkgs,
   config,
 }: let
-  networks = [
-    "docker-network-pelican_default"
-    "docker-network-changedetection_default"
-    "wings-network"
-  ];
-  waitsForDocker = name: let
-    unit = config.systemd.services.${name};
-  in
-    builtins.elem "docker.service" unit.after && builtins.elem "docker.service" unit.requires;
-  hasStopCommand = network: let
-    unit = config.systemd.services."docker-network-${network}";
-  in
-    builtins.match "/nix/store/[^ ]+/bin/docker network rm -f ${network}" unit.serviceConfig.ExecStop != null;
-  start = import ../hosts/nixos/inari/lib/docker-network.nix {
-    name = "testnet";
-    options = ["--subnet=172.20.0.0/16"];
-  };
+  unit = config.systemd.services."docker-network-changedetection_default";
 in
-  assert builtins.all waitsForDocker networks;
-  assert builtins.all hasStopCommand ["pelican_default" "changedetection_default"];
+  assert builtins.elem "docker.service" unit.after && builtins.elem "docker.service" unit.requires;
+  assert builtins.match "/nix/store/[^ ]+/bin/docker network rm -f changedetection_default" unit.serviceConfig.ExecStop != null;
     pkgs.runCommand "docker-network-startup" {} ''
       docker() {
         echo "$*" >> calls
         case "$*" in
-          "network inspect testnet") [[ $mode == present || ($mode == race && -e raced) ]] ;;
-          "network create --subnet=172.20.0.0/16 testnet")
+          "network inspect changedetection_default") [[ $mode == present || ($mode == race && -e raced) ]] ;;
+          "network create --opt com.docker.network.bridge.name=br-changedet changedetection_default")
             touch raced
             [[ $mode == missing ]] ;;
           *) return 2 ;;
         esac
       }
       ensureNetwork() {
-        ${start}
+        ${unit.script}
       }
       mode=present
       ensureNetwork

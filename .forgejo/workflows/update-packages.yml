@@ -46,12 +46,9 @@ jobs:
 
       - name: Update GitHub-release packages with nix-update
         run: |
-          for pkg in cliproxyapi-copilot-plugin helium pelican-wings sockseek suwayomi-server; do
+          for pkg in cliproxyapi-copilot-plugin helium sockseek suwayomi-server; do
             echo "::group::nix-update $pkg"
-            version_args=()
-            # Wings currently tracks prereleases, including release candidates.
-            if [[ "$pkg" == pelican-wings ]]; then version_args+=(--version=unstable); fi
-            if nix run nixpkgs#nix-update -- --flake "$pkg" "${version_args[@]}"; then
+            if nix run nixpkgs#nix-update -- --flake "$pkg"; then
               if nix build ".#$pkg" --no-link; then
                 echo "$pkg updated and builds"
               else

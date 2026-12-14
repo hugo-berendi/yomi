@@ -34,7 +34,7 @@
     lib.unique (baseUdpPorts ++ lanUdpServicePorts ++ [53])
   );
   # Docker's bridges and their veths, and the bridge to the `wg` namespace.
-  containerInterfaces = ''"docker0", "br-pelican", "br-changedet", "veth*", "wg-br"'';
+  containerInterfaces = ''"docker0", "br-changedet", "veth*", "wg-br"'';
 
   # networking.firewall is disabled below, so allowedTCPPorts and
   # allowedUDPPorts reach nothing: every `openFirewall = true` in modules/nixos
@@ -127,11 +127,9 @@ in {
             iifname "${netbirdInterface}" meta l4proto udp th dport { ${netbirdUdpPorts} } accept comment "NetBird peers get the LAN's UDP services and DNS"
             iifname "${netbirdInterface}" ip protocol icmp accept comment "Allow NetBird IPv4 diagnostics"
           ''}
-            # Containers and the VPN namespace get what the LAN gets, plus DNS,
-            # not every port on the host. What they start themselves reaches
-            # granted ports: audiomuse goes through nginx to Navidrome, pelican's
-            # panel to wings on 8448. Everything else is the host talking to
-            # them, which the first rule answers.
+            # Containers and the VPN namespace get LAN ports and DNS.
+            # Audiomuse reaches Navidrome through nginx. Established
+            # connections allow replies to requests started by the host.
             iifname { ${containerInterfaces} } ct state { established, related } accept comment "Replies to the host"
             iifname { ${containerInterfaces} } meta l4proto tcp th dport { ${netbirdTcpPorts} } accept comment "Containers get the LAN's TCP services and DNS"
             iifname { ${containerInterfaces} } meta l4proto udp th dport { ${netbirdUdpPorts} } accept comment "Containers get the LAN's UDP services and DNS"
@@ -151,8 +149,8 @@ in {
             iifname "br0" oifname "t3test0" ip daddr 10.231.0.2 ct state { established, related } accept
           ''}
             # br0 reaches the home LAN and the upstream router.
-            iifname { "docker0", "br-pelican", "br-changedet" } oifname "br0" accept comment "Docker to uplink"
-            iifname "br0" oifname { "docker0", "br-pelican", "br-changedet" } ct state { established, related } accept comment "Replies from uplink"
+            iifname { "docker0", "br-changedet" } oifname "br0" accept comment "Docker to uplink"
+            iifname "br0" oifname { "docker0", "br-changedet" } ct state { established, related } accept comment "Replies from uplink"
 
             ${lib.optionalString netbird ''
             # NetBird peers reach the home network through inari's routes and
@@ -200,7 +198,7 @@ in {
             ${lib.optionalString config.yomi.t3codeVm.enable ''
             iifname "t3test0" ip saddr 10.231.0.2 oifname "br0" masquerade
           ''}
-            iifname {"docker0", "br-pelican", "br-changedet"} oifname "br0" masquerade comment "NAT towards home router"
+            iifname {"docker0", "br-changedet"} oifname "br0" masquerade comment "NAT towards home router"
           }
         '';
       };

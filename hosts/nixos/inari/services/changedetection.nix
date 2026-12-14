@@ -4,7 +4,6 @@
   pkgs,
   ...
 }: let
-  dockerNetwork = import ../lib/docker-network.nix;
   dataDir = "/persist/state/var/lib/changedetection";
   networkName = "changedetection_default";
   port = config.yomi.ports.changedetection;
@@ -88,10 +87,11 @@ in {
       # A fixed bridge name so nftables can name it; an unnamed br-<hash> is not
       # in the input chain, so replies from the container were dropped and the
       # published port on 127.0.0.1 simply hung.
-      ${dockerNetwork {
-        name = networkName;
-        options = ["--opt com.docker.network.bridge.name=br-changedet"];
-      }}
+      # Docker may become ready between inspect and create. Accept a failed
+      # create only when the network can now be inspected.
+      docker network inspect ${networkName} >/dev/null 2>&1 ||
+        docker network create --opt com.docker.network.bridge.name=br-changedet ${networkName} ||
+        docker network inspect ${networkName} >/dev/null
     '';
     wantedBy = ["multi-user.target"];
   };
