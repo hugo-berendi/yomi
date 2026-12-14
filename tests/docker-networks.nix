@@ -11,12 +11,17 @@
     unit = config.systemd.services.${name};
   in
     builtins.elem "docker.service" unit.after && builtins.elem "docker.service" unit.requires;
+  hasStopCommand = network: let
+    unit = config.systemd.services."docker-network-${network}";
+  in
+    builtins.match "/nix/store/[^ ]+/bin/docker network rm -f ${network}" unit.serviceConfig.ExecStop != null;
   start = import ../hosts/nixos/inari/lib/docker-network.nix {
     name = "testnet";
     options = ["--subnet=172.20.0.0/16"];
   };
 in
   assert builtins.all waitsForDocker networks;
+  assert builtins.all hasStopCommand ["pelican_default" "changedetection_default"];
     pkgs.runCommand "docker-network-startup" {} ''
       docker() {
         echo "$*" >> calls

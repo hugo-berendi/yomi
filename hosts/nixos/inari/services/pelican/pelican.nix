@@ -100,7 +100,7 @@ in {
     serviceConfig = {
       Type = "oneshot";
       RemainAfterExit = true;
-      ExecStop = "docker network rm -f pelican_default";
+      ExecStop = "${pkgs.docker}/bin/docker network rm -f pelican_default";
     };
     script = ''
       # Subnets in use on this host: 172.17 docker0, 172.18 changedetection,

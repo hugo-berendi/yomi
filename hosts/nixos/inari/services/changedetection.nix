@@ -82,7 +82,7 @@ in {
     serviceConfig = {
       Type = "oneshot";
       RemainAfterExit = true;
-      ExecStop = "docker network rm -f ${networkName}";
+      ExecStop = "${pkgs.docker}/bin/docker network rm -f ${networkName}";
     };
     script = ''
       # A fixed bridge name so nftables can name it; an unnamed br-<hash> is not
