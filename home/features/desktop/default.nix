@@ -7,7 +7,7 @@
   imports = [
     ./teams
     ./1password.nix
-    ./karere.nix
+    # ./karere.nix
     ./foot.nix
     ./ghostty.nix
     ./discord
@@ -21,7 +21,7 @@
     ./gaming/default.nix
     ./unity.nix
     ./calibre.nix
-    ./chatgpt.nix
+    # ./chatgpt.nix
   ];
   # }}}
   # {{{ Services
