@@ -34,6 +34,7 @@ in
       inherit pkgs;
       config = self.nixosConfigurations.inari.config;
     };
+    claude-settings = import ../tests/claude-settings.nix {inherit pkgs;};
     firewall-reload = import ../tests/firewall-reload.nix {
       inherit pkgs;
       config = self.nixosConfigurations.inari.config;
