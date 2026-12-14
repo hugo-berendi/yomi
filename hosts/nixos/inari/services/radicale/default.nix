@@ -173,8 +173,7 @@ in {
 
   services.vdirsyncer = {
     enable = true;
-    # Google rejects independently versioned recurrence exceptions. Strip their
-    # SEQUENCE only in the outgoing Google copy; leave source events untouched.
+    # Match exception revisions to the master only in the outgoing Google copy.
     package = pkgs.vdirsyncer.overrideAttrs (old: {
       patches =
         (old.patches or [])

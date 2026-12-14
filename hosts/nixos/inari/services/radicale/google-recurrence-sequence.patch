@@ -4,25 +4,24 @@
  from vdirsyncer.utils import expand_path
 +from vdirsyncer.vobject import Item
  from vdirsyncer.utils import open_graphical_browser
-@@ -184,6 +185,25 @@
+@@ -184,6 +185,24 @@
  
      storage_name = "google_calendar"
  
 +    async def _put(self, href, item, etag):
-+        # Google rejects detached instances with independent SEQUENCE values
-+        # (409 even with a fresh ETag). Let Google assign those revisions.
-+        # Preserve the master, source Item and DAV preconditions.
++        # Existing Google exceptions can retain their old revision when
++        # SEQUENCE is omitted. Send the master's revision on the DAV copy.
 +        parsed = item.parsed
 +        changed = False
 +        if parsed is not None and parsed.name == "VCALENDAR":
-+            for component in parsed.subcomponents:
-+                if (
-+                    component.name == "VEVENT"
-+                    and "RECURRENCE-ID" in component
-+                    and "SEQUENCE" in component
-+                ):
-+                    del component["SEQUENCE"]
-+                    changed = True
++            events = [c for c in parsed.subcomponents if c.name == "VEVENT"]
++            masters = [c for c in events if "RECURRENCE-ID" not in c]
++            if len(masters) == 1:
++                sequence = masters[0].get("SEQUENCE", "0")
++                for event in events:
++                    if "RECURRENCE-ID" in event and event.get("SEQUENCE") != sequence:
++                        event["SEQUENCE"] = sequence
++                        changed = True
 +        if changed:
 +            item = Item("\r\n".join(parsed.dump_lines()))
 +        return await super()._put(href, item, etag)

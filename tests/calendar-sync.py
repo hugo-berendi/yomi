@@ -14,7 +14,7 @@ from vdirsyncer.storage.google import GoogleCalendarStorage  # noqa: E402
 from vdirsyncer.vobject import Item  # noqa: E402
 
 
-def fixture():
+def fixture(sequences=(4, 1, 1, 2, 1)):
     lines = [
         "BEGIN:VCALENDAR",
         "VERSION:2.0",
@@ -27,7 +27,7 @@ def fixture():
         "END:STANDARD",
         "END:VTIMEZONE",
     ]
-    for index, sequence in enumerate([4, 1, 1, 2, 1]):
+    for index, sequence in enumerate(sequences):
         date = ["20260929", "20261006", "20261013", "20261020", "20261027"][index]
         lines += [
             "BEGIN:VEVENT",
@@ -142,6 +142,17 @@ async def main():
         assert len({request[2] for request in google.session.requests}) == 1, (
             "Repeated conversion should produce the same outgoing bytes"
         )
+
+        # A master edit after Google already stored four exceptions at 4.
+        edited = fixture((5, 4, 4, 4, 4))
+        await google.update("/events/synthetic.ics", edited, '"fresh-etag"')
+        outgoing = Item(google.session.requests[-1][2].decode())
+        assert [
+            c.get("SEQUENCE")
+            for c in outgoing.parsed.subcomponents
+            if c.name == "VEVENT"
+        ] == ["5"] * 5
+        assert edited.raw == fixture((5, 4, 4, 4, 4)).raw
 
         plain = CalDAVStorage(url=RecordingSession.url, connector=connector)
         plain.session = RecordingSession(google=False)
