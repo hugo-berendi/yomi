@@ -195,8 +195,11 @@ The cases and evidence are in `evals/agent-reliability/README.md`; the shared
 policy is `home/features/cli/ai/instructions/reliability.md`.
 
 - Use `nix develop -c just …` when `just` is not on PATH. Inspect a missing
-  test wrapper's dependencies before retrying it. Keep heavy tests in the
-  managed environment and report when it is unavailable.
+  test wrapper's dependencies before retrying it. Keep heavy Ubuntu-level
+  tests (browsers, Docker, downloaded binaries) in the managed test VM and
+  report when it is unavailable. Run NixOS builds and VM tests here with
+  `nix build .#checks.x86_64-linux.<name>`, as CI does; the guest cannot
+  build them.
 - Flake inputs are not outputs: inspect them with `builtins.getFlake` or their
   metadata. `filterAttrs` is in `lib`, not `builtins`. Inspect real derivation
   attributes before overriding them.
