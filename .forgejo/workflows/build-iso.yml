@@ -1,0 +1,29 @@
+name: Build ISO
+on:
+  # Push CI builds only the ISO host's toplevel, never the image itself, so a
+  # broken squashfs or boot loader would surface only when the ISO is needed
+  # for a recovery. Weekly keeps the writes on inari's worn NVMe small; Sunday
+  # noon stays clear of the 18:00 updates and the 04:00 auto-upgrade.
+  schedule:
+    - cron: "0 12 * * 0"
+  workflow_dispatch:
+concurrency:
+  group: build-iso
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: native
+    env:
+      # flake.nix nixConfig carries the binary caches; see check-nixos-flake.yml.
+      NIX_CONFIG: accept-flake-config = true
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: https://data.forgejo.org/actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Build the ISO image
+        run: nix build --no-link --no-update-lock-file --print-out-paths '.#nixosConfigurations.iso.config.system.build.isoImage'

@@ -149,14 +149,15 @@ not differ; a list of derivations is exactly what a switch would change.
   0.32.0 dumped core on start once nodejs 24 arrived. When a service dies
   without an application error, compare the runtime across generations.
 - `nix.package` is lix; Hyprland follows nixpkgs-unstable; stylix is pinned to
-  release-26.05.
+  release-26.11.
 
 ## CI
 
 Forgejo Actions in `.forgejo/workflows/`:
 
-- `check-nixos-flake.yml` on every push and by hand: `just lint`, `just check`, and
-  builds of amaterasu, inari, tsukuyomi and wsl-work.
+- `check-nixos-flake.yml` runs `just lint` and `just check` on pushes and by hand.
+  Checks include all six toplevels. On main, `lib/ci-hosts.nix` selects which
+  closures go to the cache. `build-iso.yml` builds the image weekly and by hand.
 - `update-flake-inputs.yml`, daily 18:00 Berlin: `nix flake update` (all
   inputs Monday and Thursday, otherwise only `llm-agents` and `t3code-nix`)
   onto the rolling `update-flake-inputs` PR.
