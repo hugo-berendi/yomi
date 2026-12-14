@@ -67,16 +67,22 @@ def publish(api, body, push, branch=BRANCH, title=TITLE, announce=None):
         page += 1
 
     current = [pr for pr in candidates if pr["head"]["ref"] == branch]
+    legacy = [pr for pr in candidates if pr["head"]["ref"].startswith(branch + "/")]
     if any(protected(pr) for pr in current):
         raise RuntimeError(
             f"The rolling {branch} PR is assigned to welles; leaving it unchanged"
         )
+    # push() may delete only legacy refs that back an unprotected bot PR; any
+    # other ref under the prefix stops it before it changes anything.
+    allowed_legacy_refs = {pr["head"]["ref"] for pr in legacy if not protected(pr)} - {
+        pr["head"]["ref"] for pr in legacy if protected(pr)
+    }
 
     # A merge scheduled by an earlier run would otherwise apply to whatever
     # this push puts on the branch, without this run's checks.
     for pr in current:
         cancel_auto_merge(api, pr["number"])
-    push()
+    push(allowed_legacy_refs)
     payload = {"title": title, "body": body}
     if current:
         pr = min(current, key=lambda item: item["number"])
@@ -111,42 +117,71 @@ def publish(api, body, push, branch=BRANCH, title=TITLE, announce=None):
     return pr
 
 
-def push_branch(branch=BRANCH):
+def _remote_heads(pattern):
+    return {
+        name: sha
+        for sha, name in (
+            line.split()
+            for line in subprocess.check_output(
+                ["git", "ls-remote", "--heads", "origin", pattern], text=True
+            ).splitlines()
+        )
+    }
+
+
+def _only_automatic_commits(sha):
+    subprocess.run(["git", "fetch", "--no-tags", "origin", sha], check=True)
+    shallow = subprocess.check_output(
+        ["git", "rev-parse", "--is-shallow-repository"], text=True
+    ).strip()
+    if shallow == "true":
+        subprocess.run(["git", "fetch", "--unshallow", "origin"], check=True)
+    authors = subprocess.check_output(
+        ["git", "log", "--format=%an <%ae>", f"HEAD..{sha}"], text=True
+    ).splitlines()
+    return all(
+        author == "forgejo-actions <forgejo-actions@localhost>" for author in authors
+    )
+
+
+def push_branch(branch=BRANCH, allowed_legacy_refs=()):
     ref = f"refs/heads/{branch}"
-    # Git refuses refs/heads/update-packages while refs/heads/update-packages/<date>
-    # exists, and the old dated-branch scheme left those behind (the push failed
-    # with "refname conflict" on 2026-10-29). The PRs on them are closed by publish.
-    legacy = [
-        line.split()[1]
-        for line in subprocess.check_output(
-            ["git", "ls-remote", "--heads", "origin", f"{ref}/*"], text=True
-        ).splitlines()
-    ]
+    # Git refuses refs/heads/<branch> while refs/heads/<branch>/<x> exists.
+    # Delete only refs whose open PR publish() verified, and stop on any other.
+    legacy = _remote_heads(f"{ref}/*")
+    allowed = {f"refs/heads/{name}" for name in allowed_legacy_refs}
+    unexpected = set(legacy) - allowed
+    if unexpected:
+        raise RuntimeError(
+            "Unverified remote refs block the rolling branch; preserving "
+            + ", ".join(sorted(unexpected))
+        )
+    previous = _remote_heads(ref).get(ref, "")
+    # A repaired PR must survive tomorrow's rolling update. Only replace
+    # automatic commits; preserve every unmerged human or agent repair.
+    for name, sha in sorted(
+        {**legacy, **({ref: previous} if previous else {})}.items()
+    ):
+        if not _only_automatic_commits(sha):
+            raise RuntimeError(f"{name} contains an unmerged repair; preserving it")
+    # Every ref changed below carries a lease on the value checked above. The
+    # deletions need their own push: one ref transaction cannot remove
+    # <branch>/<x> and create <branch> together.
     if legacy:
         subprocess.run(
-            ["git", "push", "origin", *(f":{name}" for name in legacy)], check=True
+            [
+                "git",
+                "push",
+                "--atomic",
+                *(
+                    f"--force-with-lease={name}:{sha}"
+                    for name, sha in sorted(legacy.items())
+                ),
+                "origin",
+                *(f":{name}" for name in sorted(legacy)),
+            ],
+            check=True,
         )
-    remote = subprocess.check_output(["git", "ls-remote", "origin", ref], text=True)
-    previous = remote.split()[0] if remote.strip() else ""
-    if branch == BRANCH and previous:
-        # A repaired PR must survive tomorrow's rolling update. Only replace
-        # automatic commits; preserve every unmerged human or agent repair.
-        subprocess.run(["git", "fetch", "--no-tags", "origin", previous], check=True)
-        shallow = subprocess.check_output(
-            ["git", "rev-parse", "--is-shallow-repository"], text=True
-        ).strip()
-        if shallow == "true":
-            subprocess.run(["git", "fetch", "--unshallow", "origin"], check=True)
-        authors = subprocess.check_output(
-            ["git", "log", "--format=%an <%ae>", f"HEAD..{previous}"], text=True
-        ).splitlines()
-        if any(
-            author != "forgejo-actions <forgejo-actions@localhost>"
-            for author in authors
-        ):
-            raise RuntimeError(
-                "The rolling update PR contains an unmerged repair; preserving it"
-            )
     subprocess.run(
         [
             "git",
@@ -273,7 +308,7 @@ def main(argv=None):
     pr = publish(
         api,
         Path(args.body).read_text(),
-        lambda: push_branch(args.branch),
+        lambda allowed: push_branch(args.branch, allowed),
         branch=args.branch,
         title=args.title,
         announce=announce_new,

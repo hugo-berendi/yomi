@@ -3,6 +3,7 @@ import importlib.util
 import subprocess
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/ci/update-package-pr.py"
@@ -66,7 +67,9 @@ class PublishTests(unittest.TestCase):
         spec.loader.exec_module(publisher)
 
     def publish(self, api, body="version 2"):
-        return publisher.publish(api, body, lambda: api.events.append(("push",)))
+        return publisher.publish(
+            api, body, lambda _legacy: api.events.append(("push",))
+        )
 
     def test_repeated_runs_refresh_one_pr(self):
         api = Forgejo()
@@ -99,7 +102,7 @@ class PublishTests(unittest.TestCase):
     def test_failed_push_preserves_old_prs(self):
         api = Forgejo([pull(1, "update-packages/2026-10-19")])
 
-        def fail_push():
+        def fail_push(_legacy):
             raise RuntimeError("Push rejected")
 
         with self.assertRaises(RuntimeError):
@@ -167,9 +170,7 @@ class PublishTests(unittest.TestCase):
                     repair,
                 )
 
-    def test_push_clears_legacy_dated_branches(self):
-        # git cannot hold update-packages next to update-packages/<date>, and
-        # the old scheme left the dated branches behind on the remote.
+    def test_push_deletes_only_verified_legacy_refs(self):
         with tempfile.TemporaryDirectory() as directory, contextlib.chdir(directory):
 
             def git(*args):
@@ -184,10 +185,11 @@ class PublishTests(unittest.TestCase):
                 git("config", "user.email", "forgejo-actions@localhost")
                 git("remote", "add", "origin", "../remote.git")
                 git("commit", "--allow-empty", "-m", "version 2")
-                git("push", "origin", "HEAD:refs/heads/update-packages/2026-09-18")
                 git("push", "origin", "HEAD:refs/heads/update-packages/2026-10-23")
                 git("push", "origin", "HEAD:refs/heads/feature/update-packages")
-                publisher.push_branch()
+                publisher.push_branch(
+                    allowed_legacy_refs={"update-packages/2026-10-23"}
+                )
                 head = git("rev-parse", "HEAD")
                 self.assertEqual(
                     git("ls-remote", "--heads", "origin").splitlines(),
@@ -196,6 +198,155 @@ class PublishTests(unittest.TestCase):
                         f"{head}\trefs/heads/update-packages",
                     ],
                 )
+
+    def test_push_preserves_unverified_legacy_refs(self):
+        with tempfile.TemporaryDirectory() as directory, contextlib.chdir(directory):
+
+            def git(*args):
+                return subprocess.check_output(
+                    ["git", *args], text=True, stderr=subprocess.DEVNULL
+                ).strip()
+
+            git("init", "--bare", "remote.git")
+            git("init", "work")
+            with contextlib.chdir("work"):
+                git("config", "user.name", "forgejo-actions")
+                git("config", "user.email", "forgejo-actions@localhost")
+                git("remote", "add", "origin", "../remote.git")
+                git("commit", "--allow-empty", "-m", "version 2")
+                git("push", "origin", "HEAD:refs/heads/update-packages/unrelated")
+                with self.assertRaisesRegex(RuntimeError, "Unverified remote refs"):
+                    publisher.push_branch()
+                self.assertEqual(
+                    git("ls-remote", "--heads", "origin"),
+                    f"{git('rev-parse', 'HEAD')}\trefs/heads/update-packages/unrelated",
+                )
+                self.assertEqual(
+                    git("ls-remote", "--heads", "origin", "refs/heads/update-packages"),
+                    "",
+                )
+
+    def test_push_protects_unmerged_repairs_for_both_update_branches(self):
+        for branch in ("update-packages", "update-flake-inputs"):
+            with (
+                self.subTest(branch=branch),
+                tempfile.TemporaryDirectory() as directory,
+                contextlib.chdir(directory),
+            ):
+
+                def git(*args):
+                    return subprocess.check_output(
+                        ["git", *args], text=True, stderr=subprocess.DEVNULL
+                    ).strip()
+
+                git("init", "--bare", "remote.git")
+                git("init", "work")
+                with contextlib.chdir("work"):
+                    git("config", "user.name", "forgejo-actions")
+                    git("config", "user.email", "forgejo-actions@localhost")
+                    git("remote", "add", "origin", "../remote.git")
+                    git("commit", "--allow-empty", "-m", "base")
+                    base = git("rev-parse", "HEAD")
+                    git(
+                        "commit",
+                        "--allow-empty",
+                        "--author=Hugo <hugo@example.org>",
+                        "-m",
+                        "repair",
+                    )
+                    repair = git("rev-parse", "HEAD")
+                    git("push", "origin", f"HEAD:refs/heads/{branch}")
+                    git("reset", "--hard", base)
+                    git("commit", "--allow-empty", "-m", "next automatic update")
+                    with self.assertRaisesRegex(RuntimeError, "unmerged repair"):
+                        publisher.push_branch(branch)
+                    self.assertEqual(
+                        git("ls-remote", "origin", f"refs/heads/{branch}").split()[0],
+                        repair,
+                    )
+
+    @contextlib.contextmanager
+    def remote(self):
+        """A work clone of a bare origin, inside a temporary directory."""
+        with tempfile.TemporaryDirectory() as directory, contextlib.chdir(directory):
+
+            def git(*args):
+                return subprocess.check_output(
+                    ["git", *args], text=True, stderr=subprocess.DEVNULL
+                ).strip()
+
+            git("init", "--bare", "remote.git")
+            git("init", "work")
+            with contextlib.chdir("work"):
+                git("config", "user.name", "forgejo-actions")
+                git("config", "user.email", "forgejo-actions@localhost")
+                git("remote", "add", "origin", "../remote.git")
+                git("commit", "--allow-empty", "-m", "base")
+                yield git
+
+    def test_publish_never_allows_a_protected_legacy_ref(self):
+        api = Forgejo(
+            [
+                pull(1, "update-packages/2026-10-19", assignees=["welles"]),
+                pull(2, "update-packages/2026-10-19"),
+                pull(3, "update-packages/2026-10-20"),
+            ]
+        )
+        allowed = []
+        publisher.publish(api, "body", allowed.append)
+        self.assertEqual(allowed, [{"update-packages/2026-10-20"}])
+
+    def test_push_preserves_a_legacy_ref_holding_a_human_commit(self):
+        with self.remote() as git:
+            base = git("rev-parse", "HEAD")
+            git(
+                "commit",
+                "--allow-empty",
+                "--author=Hugo <hugo@example.org>",
+                "-m",
+                "fix",
+            )
+            repair = git("rev-parse", "HEAD")
+            git("push", "origin", "HEAD:refs/heads/update-packages/2026-10-23")
+            git("reset", "--hard", base)
+            with self.assertRaisesRegex(RuntimeError, "unmerged repair"):
+                publisher.push_branch(
+                    allowed_legacy_refs={"update-packages/2026-10-23"}
+                )
+            self.assertEqual(
+                git("ls-remote", "--heads", "origin"),
+                f"{repair}\trefs/heads/update-packages/2026-10-23",
+            )
+
+    def test_push_leases_refs_against_concurrent_changes(self):
+        with self.remote() as git:
+            git("push", "origin", "HEAD:refs/heads/update-packages/2026-10-23")
+            git("commit", "--allow-empty", "-m", "racing automatic push")
+            moved = git("rev-parse", "HEAD")
+            git("reset", "--hard", "HEAD~")
+            check = publisher._only_automatic_commits
+
+            def race(sha):
+                # The ref moves after it was inspected and before the push.
+                git(
+                    "push",
+                    "-f",
+                    "origin",
+                    f"{moved}:refs/heads/update-packages/2026-10-23",
+                )
+                return check(sha)
+
+            with (
+                unittest.mock.patch.object(publisher, "_only_automatic_commits", race),
+                self.assertRaises(subprocess.CalledProcessError),
+            ):
+                publisher.push_branch(
+                    allowed_legacy_refs={"update-packages/2026-10-23"}
+                )
+            self.assertEqual(
+                git("ls-remote", "--heads", "origin"),
+                f"{moved}\trefs/heads/update-packages/2026-10-23",
+            )
 
     def test_cleanup_checks_all_pages_and_ignores_other_work(self):
         unrelated = [pull(n, "feature/test") for n in range(1, 52)]
@@ -272,15 +423,19 @@ class DecideTests(unittest.TestCase):
     def test_announces_only_a_newly_opened_pr(self):
         announced = []
         fresh = Forgejo()
-        publisher.publish(fresh, "body", lambda: None, announce=announced.append)
+        publisher.publish(
+            fresh, "body", lambda _legacy: None, announce=announced.append
+        )
         self.assertEqual(len(announced), 1)
         existing = Forgejo([pull(1, "update-packages")])
-        publisher.publish(existing, "body", lambda: None, announce=announced.append)
+        publisher.publish(
+            existing, "body", lambda _legacy: None, announce=announced.append
+        )
         self.assertEqual(len(announced), 1)
 
     def test_push_cancels_a_scheduled_merge_first(self):
         api = Forgejo([pull(1, "update-packages")])
-        publisher.publish(api, "body", lambda: api.events.append(("push",)))
+        publisher.publish(api, "body", lambda _legacy: api.events.append(("push",)))
         cancel = api.events.index(("DELETE", "/pulls/1/merge", None))
         self.assertLess(cancel, api.events.index(("push",)))
 
