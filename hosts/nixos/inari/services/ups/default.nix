@@ -26,8 +26,9 @@ in {
       driver = "usbhid-ups";
       port = "auto";
       description = "APC Back-UPS BE650G2-GR";
-      # APC's USB vendor ID; keeps the driver off any other HID device.
-      directives = ["vendorid = 051d"];
+      # The APC disconnects during interrupt reads. Keep polling OB/LB
+      # explicitly without relying on the interrupt pipe.
+      directives = ["vendorid = 051d" "pollonly"];
     };
     users.upsmon = {
       passwordFile = config.sops.secrets.nut_upsmon_password.path;
@@ -36,6 +37,33 @@ in {
     upsmon.monitor.apc = {
       user = "upsmon";
       type = "primary";
+    };
+  };
+
+  # After USB reconnects both units can stay active while upsd's listen
+  # queue is full. Leave upsmon and intentionally stopped units alone.
+  systemd.services.ups-recover = {
+    description = "Recover an unresponsive NUT connection to the APC";
+    path = [pkgs.nut pkgs.coreutils pkgs.systemd];
+    serviceConfig = {
+      Type = "oneshot";
+      TimeoutStartSec = "1min";
+    };
+    script = ''
+      for unit in upsd upsdrv; do
+        systemctl is-active --quiet "$unit" || exit 0
+      done
+      timeout 8s upsc apc ups.status >/dev/null && exit 0
+      sleep 20
+      timeout 8s upsc apc ups.status >/dev/null && exit 0
+      systemctl --no-block try-restart upsdrv.service upsd.service
+    '';
+  };
+  systemd.timers.ups-recover = {
+    wantedBy = ["timers.target"];
+    timerConfig = {
+      OnBootSec = "5min";
+      OnUnitInactiveSec = "5min";
     };
   };
 
