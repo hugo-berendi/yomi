@@ -5,9 +5,36 @@
   alerts = builtins.concatMap (group: group.rules) rules.groups;
   expression = uid: (builtins.head (builtins.filter (rule: rule.uid == uid) alerts)).data;
   query = uid: (builtins.head (expression uid)).model.expr;
+  situation = import ../hosts/nixos/inari/services/grafana/situation-checks.nix pkgs.lib;
+  dashboard = (pkgs.lib.findFirst (rule: rule.labels.area == "backups") null (builtins.head situation.rules.groups).rules).expr;
+  dashboardTest = missing: expected: {
+    name = "Backup dashboard with ${missing} missing";
+    interval = "1h";
+    input_series = builtins.concatMap (host:
+      map (backup: {
+        series = ''yomi_restic_last_success_timestamp_seconds{host="${host}",backup="${backup}"}'';
+        values = "1+0x2";
+      }) (builtins.filter (backup: "${host}/${backup}" != missing)
+        (["data" "state"] ++ pkgs.lib.optional (host == "inari") "offsite"))) ["inari" "amaterasu"];
+    promql_expr_test = [
+      {
+        expr = dashboard;
+        eval_time = "1h";
+        exp_samples = [
+          {
+            labels = "{}";
+            value = expected;
+          }
+        ];
+      }
+    ];
+  };
   testFile = pkgs.writeText "backup-alert-tests.json" (builtins.toJSON {
     evaluation_interval = "1h";
     tests = [
+      (dashboardTest "nothing" 0)
+      (dashboardTest "inari/state" 2)
+      (dashboardTest "amaterasu/data" 1)
       {
         name = "The target-down check distinguishes healthy and down targets";
         interval = "1m";

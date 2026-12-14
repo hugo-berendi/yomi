@@ -7,6 +7,11 @@
 # with equal (empty) label sets.
 lib: let
   worst = checks: "max(${lib.concatStringsSep " or " (lib.imap0 (i: check: ''label_replace(${check}, "check", "${toString i}", "", "")'') checks)})";
+  # A max over the remaining series can hide a missing backup. Use the same
+  # per-set lookback as the alert rules, including a sleeping laptop.
+  backupCheck = host: lookback: age: level: backup: let
+    metric = ''yomi_restic_last_success_timestamp_seconds{host="${host}",backup="${backup}"}[${lookback}]'';
+  in "(((time() - max(last_over_time(${metric}))) > bool ${toString age}) or absent_over_time(${metric})) * ${toString level}";
   areas = [
     {
       area = "power";
@@ -35,11 +40,10 @@ lib: let
     {
       area = "backups";
       title = "Backups";
-      description = "Störung: eine Sicherung von inari (data, state, offsite) ist älter als 30 Stunden. Achtung: amaterasu seit über 7 Tagen nicht gesichert.";
-      checks = [
-        ''(max(time() - yomi_restic_last_success_timestamp_seconds{host="inari", backup=~"data|state|offsite"}) > bool 108000) * 2''
-        ''max(time() - max by (backup) (last_over_time(yomi_restic_last_success_timestamp_seconds{host="amaterasu"}[8d]))) > bool 604800''
-      ];
+      description = "Störung: Eine Sicherung von inari (data, state, offsite) fehlt oder ist älter als 30 Stunden. Achtung: Eine Sicherung von amaterasu fehlt oder ist älter als 7 Tage.";
+      checks =
+        map (backupCheck "inari" "1h" (30 * 3600) 2) ["data" "state" "offsite"]
+        ++ map (backupCheck "amaterasu" "8d" (7 * 86400) 1) ["data" "state"];
     }
     {
       area = "services";
