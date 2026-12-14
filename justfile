@@ -509,6 +509,31 @@ where option host=hostname:
 explain service host=hostname:
   nix develop -c python3 scripts/ops/introspect.py explain {{service}} --host {{host}}
 
+[doc("List enabled web endpoints, declared authentication and generated gateway or proxy settings")]
+[group("nix")]
+web-auth host="inari":
+  #!/usr/bin/env bash
+  set -euo pipefail
+  host={{quote(host)}}
+  # shellcheck disable=SC2016 # The attribute names use Nix interpolation.
+  nix eval --no-update-lock-file --json ".#nixosConfigurations.$host.config" --apply '
+    c: builtins.mapAttrs (name: e:
+      if !e.enable then null else let
+        vhost = c.services.nginx.virtualHosts.${e.host} or {};
+        locs = vhost.locations or {};
+        bypass = path: !(builtins.elem path ["/oauth2/" "= /oauth2/auth" "@oauth2_sign_in"])
+          && builtins.match ".*auth_request off;.*" locs.${path}.extraConfig != null;
+      in {
+        inherit (e) url transport authentication publicReason;
+        proxy = builtins.match ".*auth_request /oauth2/auth;.*" (vhost.extraConfig or "") != null;
+        exceptions = builtins.filter bypass (builtins.attrNames locs);
+        gateway = c.yomi.expose.enable && (c.yomi.expose.at.${name}.sso or false);
+      }) c.yomi.web.at' | jq -r '
+      ["URL", "Transport", "Declared", "Generated auth", "Proxy exceptions", "Public reason"],
+      (.[] | select(. != null) | [.url, .transport, .authentication,
+        (if .proxy then "oauth2-proxy" elif .gateway then "Pangolin SSO" else "-" end),
+        (.exceptions | join(", ")), (.publicReason // "")]) | @tsv'
+
 [doc("Show what each agent harness gets on a host: instruction blocks, skills, models")]
 [group("ai")]
 ai-explain host=hostname:
