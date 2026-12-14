@@ -433,10 +433,24 @@ dns-clear zoneid bearerfile="/run/secrets/cloudflare_dns_api_token":
           "Authorization": f"Bearer {bearer}",
           "Content-Type": "application/json"
       }
-      response = requests.get(url, headers=headers)
+      response = requests.get(url, headers=headers, timeout=30)
       response.raise_for_status()
       records = response.json().get("result", [])
       return [record["id"] for record in records]
+
+  def describe(error, bearer: str) -> str:
+      """One short line without the token, control characters or a raw body."""
+      response = getattr(error, "response", None)
+      detail = str(error)
+      if response is not None:
+          try:
+              messages = [e.get("message", "") for e in response.json().get("errors", [])]
+          except ValueError:
+              messages = []
+          detail = f"HTTP {response.status_code} " + ("; ".join(messages) or response.reason or "")
+      if bearer:
+          detail = detail.replace(bearer, "<redacted>")
+      return "".join(c if c.isprintable() else " " for c in detail)[:200]
 
   def delete_dns_record(zone_id: str, record_id: str, bearer: str):
       url = f"https://api.cloudflare.com/client/v4/zones/{zone_id}/dns_records/{record_id}"
@@ -444,11 +458,8 @@ dns-clear zoneid bearerfile="/run/secrets/cloudflare_dns_api_token":
           "Authorization": f"Bearer {bearer}",
           "Content-Type": "application/json"
       }
-      response = requests.delete(url, headers=headers)
-      if response.ok:
-          print(f"🧹 Deleted record '{record_id}'")
-      else:
-          print(f"⚠️ Failed to delete record '{record_id}': {response.status_code} {response.text}")
+      requests.delete(url, headers=headers, timeout=30).raise_for_status()
+      print(f"🧹 Deleted record '{record_id}'")
 
   if os.geteuid() != 0:
     sudo_bin = "/run/wrappers/bin/sudo" if os.path.exists("/run/wrappers/bin/sudo") else "sudo"
@@ -459,11 +470,21 @@ dns-clear zoneid bearerfile="/run/secrets/cloudflare_dns_api_token":
   try:
       record_ids = get_dns_record_ids(zoneid, bearer)
   except Exception as e:
-      print(f"❌ Failed to fetch records: {e}")
+      print(f"❌ Failed to fetch records: {describe(e, bearer)}")
       sys.exit(1)
 
+  # Try every record, then report all failures at once.
+  failed = []
   for record_id in record_ids:
-      delete_dns_record(zoneid, record_id, bearer)
+      try:
+          delete_dns_record(zoneid, record_id, bearer)
+      except Exception as e:
+          failed.append(f"{record_id}: {describe(e, bearer)}")
+  if failed:
+      print(f"❌ {len(failed)} of {len(record_ids)} records were not deleted:")
+      for line in failed:
+          print(f"   {line}")
+      sys.exit(1)
 
   print("🚀 All done!")
 # }}}
