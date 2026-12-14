@@ -30,6 +30,10 @@ in
     };
   }) ["amaterasu" "inari"]))
   // {
+    docker-networks = import ../tests/docker-networks.nix {
+      inherit pkgs;
+      config = self.nixosConfigurations.inari.config;
+    };
     firewall-reload = import ../tests/firewall-reload.nix {
       inherit pkgs;
       config = self.nixosConfigurations.inari.config;

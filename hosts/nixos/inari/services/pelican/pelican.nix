@@ -94,6 +94,8 @@ in {
   };
 
   systemd.services."docker-network-pelican_default" = {
+    after = ["docker.service"];
+    requires = ["docker.service"];
     path = [pkgs.docker];
     serviceConfig = {
       Type = "oneshot";

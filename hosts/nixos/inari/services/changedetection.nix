@@ -76,6 +76,8 @@ in {
   # }}}
   # {{{ Network
   systemd.services."docker-network-changedetection_default" = {
+    after = ["docker.service"];
+    requires = ["docker.service"];
     path = [pkgs.docker];
     serviceConfig = {
       Type = "oneshot";
@@ -136,10 +138,6 @@ in {
   # }}}
   # {{{ Service ordering
   systemd.services.docker-changedetection-browser = {
-    path = [pkgs.docker];
-    preStart = ''
-      docker network inspect ${networkName} >/dev/null 2>&1 || docker network create ${networkName}
-    '';
     after = ["docker-network-changedetection_default.service"];
     requires = ["docker-network-changedetection_default.service"];
   };
