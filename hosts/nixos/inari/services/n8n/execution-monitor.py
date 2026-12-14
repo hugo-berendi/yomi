@@ -7,7 +7,7 @@ import json
 import os
 import sqlite3
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.error import URLError
 from urllib.parse import quote
@@ -15,20 +15,29 @@ from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
 FAILED = {"error", "crashed"}
+# How long a failed run of a workflow that keeps no successful runs is
+# reported. The router remembers an event for seven days after its last
+# report, so a shorter window can never page the same run twice.
+FAILURE_WINDOW = timedelta(days=1)
 
 
-def collect_events(database, editor_url):
+def collect_events(database, editor_url, now=None):
     """Return one generic failure or recovery event per workflow.
 
     A workflow deactivated after a failure gets a recovery event, so its alert
     closes instead of repeating every day.
     """
+    cutoff = (now or utcnow()) - FAILURE_WINDOW
     uri = f"file:{database}?mode=ro"
     with sqlite3.connect(uri, uri=True, timeout=5) as db:
         db.row_factory = sqlite3.Row
         rows = db.execute(
             """SELECT w.id AS workflow_id, w.name AS workflow_name, w.active,
-                      e.status, e.mode, e.id AS execution_id
+                      e.status, e.mode, e.id AS execution_id,
+                      CASE WHEN json_valid(w.settings)
+                        THEN json_extract(w.settings, '$.saveDataSuccessExecution')
+                      END = 'none' AS drops_success,
+                      julianday(e.stoppedAt) >= julianday(?) AS recent
                FROM workflow_entity AS w
                JOIN execution_entity AS e ON e.workflowId = w.id
                WHERE e.deletedAt IS NULL
@@ -39,11 +48,42 @@ def collect_events(database, editor_url):
                    WHERE e2.workflowId = w.id AND e2.deletedAt IS NULL
                      AND e2.stoppedAt IS NOT NULL AND e2.status IN ('success', 'error', 'crashed')
                      AND e2.mode NOT IN ('manual', 'error')
-                 )"""
+                 )""",
+            (cutoff.strftime("%Y-%m-%d %H:%M:%S"),),
         ).fetchall()
     events = []
     for row in rows:
         failed = row["status"] in FAILED
+        name = row["workflow_name"] or "Workflow"
+        link = f"{editor_url.rstrip('/')}/workflow/{row['workflow_id']}"
+        base = {"source": "automation", "host": "inari", "service": "n8n"}
+        if row["active"] and row["drops_success"]:
+            # n8n 2.39 stores no successful run for these, so the newest stored
+            # run is the last failure however long ago it was. Close any state
+            # alert and report each recent failed run once, as an event.
+            events.append(
+                {
+                    **base,
+                    "severity": "warning",
+                    "title": f"n8n workflow failed: {name}",
+                    "message": f"n8n keeps no successful runs of {name}, so its failures are now reported per run.",
+                    "fingerprint": f"workflow:{row['workflow_id']}",
+                    "resolved": True,
+                }
+            )
+            if failed and row["recent"]:
+                events.append(
+                    {
+                        **base,
+                        "severity": "warning",
+                        "title": f"n8n workflow failed: {name}",
+                        "message": f"A run of the scheduled workflow {name} failed. Review it in n8n: {link}/executions/{row['execution_id']}",
+                        "fingerprint": f"workflow:{row['workflow_id']}:execution:{row['execution_id']}",
+                        "event": True,
+                        "resolved": False,
+                    }
+                )
+            continue
         if not row["active"]:
             if not failed:
                 continue
@@ -53,15 +93,12 @@ def collect_events(database, editor_url):
             outcome = ("failed", "failed")
         else:
             outcome = ("recovered", "completed successfully after a failure")
-        name = row["workflow_name"] or "Workflow"
         events.append(
             {
-                "source": "automation",
-                "host": "inari",
-                "service": "n8n",
+                **base,
                 "severity": "warning",
                 "title": f"n8n workflow {outcome[0]}: {name}",
-                "message": f"The scheduled workflow {name} {outcome[1]}. Review its execution in n8n: {editor_url.rstrip('/')}/workflow/{row['workflow_id']}",
+                "message": f"The scheduled workflow {name} {outcome[1]}. Review its execution in n8n: {link}",
                 "fingerprint": f"workflow:{row['workflow_id']}",
                 "resolved": not failed,
             }
@@ -208,6 +245,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     now = utcnow()
     try:
+        events = collect_events(args.database, args.editor_url, now)
         post_event(
             args.webhook,
             {
@@ -219,7 +257,7 @@ def main(argv=None):
                 "resolved": True,
             },
         )
-        for event in collect_events(args.database, args.editor_url):
+        for event in events:
             post_event(args.webhook, event)
         handle_recovery(args.state, now, args.webhook)
     except (OSError, sqlite3.Error, URLError, RuntimeError, KeyError, ValueError):

@@ -4,7 +4,9 @@
 // (Grafana, Gatus via n8n, n8n workflows, the watchdog) post loosely shaped
 // alerts; this normalizes them, decides per target whether to deliver, and
 // keeps a delivery ledger in one state file that survives restarts. ntfy is
-// the only target and is handled inside the request.
+// the only target. A receipt is persisted and acknowledged at once; ntfy is
+// published by one background drain, so a slow ntfy (15 s timeout) never
+// holds up producers or the watchdog's /status check (8 s timeout).
 
 const crypto = require('node:crypto');
 const fs = require('node:fs/promises');
@@ -139,6 +141,13 @@ function createRouter({
   if (!statePath) throw new TypeError('statePath is required');
   let state = migrate(null);
   let queue = Promise.resolve();
+  // What is on disk, so an idle drain writes nothing.
+  let saved = null;
+  // Fingerprints whose publish is in flight: a resolution arriving meanwhile
+  // must keep the entry so its all-clear follows.
+  const inflight = new Set();
+  let draining = null;
+  let again = false;
 
   const clock = () => {
     const instant = now();
@@ -148,19 +157,23 @@ function createRouter({
   const ready = (async () => {
     try {
       state = migrate(JSON.parse(await fs.readFile(statePath, 'utf8')));
+      saved = JSON.stringify({version: 2, ...state});
     } catch (error) {
       if (error.code !== 'ENOENT') throw error;
     }
   })();
 
   async function save() {
+    const content = JSON.stringify({version: 2, ...state});
+    if (content === saved) return;
     const directory = path.dirname(statePath);
     await fs.mkdir(directory, {recursive: true, mode: 0o700});
     const temporary = `${statePath}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
     try {
-      await fs.writeFile(temporary, JSON.stringify({version: 2, ...state}), {mode: 0o600, flag: 'wx'});
+      await fs.writeFile(temporary, content, {mode: 0o600, flag: 'wx'});
       await fs.rename(temporary, statePath);
       await fs.chmod(statePath, 0o600);
+      saved = content;
     } catch (error) {
       await fs.rm(temporary, {force: true}).catch(() => {});
       throw error;
@@ -209,7 +222,7 @@ function createRouter({
         if (previous) previous.lastSeen = timestamp;
         return;
       }
-      const pushed = Boolean(previous.ntfy.lastSent);
+      const pushed = Boolean(previous.ntfy.lastSent) || inflight.has(fingerprint);
       if (!pushed) {
         delete alerts[fingerprint];
         return;
@@ -288,10 +301,10 @@ function createRouter({
     if (response?.status >= 400 || response?.ok === false) throw new Error(`Publish failed with status ${response.status}`);
   }
 
-  async function drainNtfy(alerts, timestamp) {
+  // Picks what is due under the lock; the publishes run outside it so
+  // receipts and /status are never queued behind ntfy.
+  function dueEntries(alerts, timestamp) {
     const quiet = isQuiet(timestamp);
-    let sent = 0;
-    let failed = 0;
     // The incident they rode along with is over while these persist. The most
     // severe of them pages; the rest ride along with that one instead.
     const orphans = Object.entries(alerts)
@@ -304,87 +317,166 @@ function createRouter({
       if (by) entry.ntfy.absorbedBy = by;
       else entry.ntfy.pending = true;
     }
+    const due = [];
     for (const [fingerprint, entry] of Object.entries(alerts)) {
       const alert = entry.alert;
       const ntfy = entry.ntfy;
       const resolved = alert.status === 'resolved';
-      const due = ntfy.pending || (alert.kind !== 'event' && !resolved && !ntfy.absorbedBy
-        && ntfy.lastSent && timestamp - ntfy.lastSent >= DAY);
-      if (!due) continue;
+      const reminder = alert.kind !== 'event' && !resolved && !ntfy.absorbedBy
+        && ntfy.lastSent && timestamp - ntfy.lastSent >= DAY;
+      if (!(ntfy.pending || reminder) || inflight.has(fingerprint)) continue;
       if (quiet && (resolved || alert.severity !== 'critical')) continue;
       if (ntfy.retryAt && timestamp < ntfy.retryAt) continue;
-      ntfy.lastAttempt = timestamp;
+      due.push(fingerprint);
+    }
+    return due;
+  }
+
+  // Applies one publish result to the entry as it is now: a receipt may have
+  // escalated or resolved it while the publish was in flight.
+  function settle(fingerprint, published, timestamp, error) {
+    inflight.delete(fingerprint);
+    const entry = state.alerts[fingerprint];
+    if (!entry) return;
+    const ntfy = entry.ntfy;
+    ntfy.lastAttempt = timestamp;
+    if (error) {
+      ntfy.failures = (ntfy.failures ?? 0) + 1;
+      ntfy.lastError = clean(error?.message ?? error, 300);
+      if (ntfy.failures >= MAX_ATTEMPTS) ntfy.retryAt = timestamp + HOUR;
+      recordTarget('ntfy', timestamp, ntfy.lastError);
+      console.error(`alert-router: ntfy ${JSON.stringify(fingerprint)} failed (attempt ${ntfy.failures}${ntfy.retryAt ? ', deferred one hour' : ''}): ${ntfy.lastError}`);
+      // Resolved before its first push ever reached ntfy: nothing to clear.
+      if (entry.alert.status === 'resolved' && !ntfy.lastSent) delete state.alerts[fingerprint];
+      return;
+    }
+    recordTarget('ntfy', timestamp);
+    Object.assign(ntfy, {failures: 0, retryAt: null, lastError: null});
+    if (published.alert.status === 'resolved') ntfy.lastResolvedSent = timestamp;
+    else ntfy.lastSent = timestamp;
+    ntfy.pending = entry.alert.status !== published.alert.status || entry.alert.severity !== published.alert.severity;
+  }
+
+  async function drainOnce() {
+    const timestamp = clock();
+    const due = await serialized(async () => {
+      const picked = dueEntries(state.alerts, timestamp);
+      await save();
+      return picked;
+    });
+    let sent = 0;
+    let failed = 0;
+    for (const fingerprint of due) {
+      // Earlier publishes may have taken seconds. Skip alerts already cleared
+      // and pick up any escalation before starting this particular request.
+      const entry = await serialized(() => {
+        const current = state.alerts[fingerprint];
+        if (!current) return null;
+        inflight.add(fingerprint);
+        return structuredClone(current);
+      });
+      if (!entry) continue;
+      let error = null;
       try {
         await publish(entry, timestamp);
-      } catch (error) {
+        sent += 1;
+      } catch (caught) {
         // One entry ntfy rejects must not hold back the others behind it.
+        error = caught ?? new Error('publish failed');
         failed += 1;
-        ntfy.failures = (ntfy.failures ?? 0) + 1;
-        ntfy.lastError = clean(error?.message ?? error, 300);
-        if (ntfy.failures >= MAX_ATTEMPTS) ntfy.retryAt = timestamp + HOUR;
-        recordTarget('ntfy', timestamp, ntfy.lastError);
-        console.error(`alert-router: ntfy ${JSON.stringify(fingerprint)} failed (attempt ${ntfy.failures}${ntfy.retryAt ? ', deferred one hour' : ''}): ${ntfy.lastError}`);
-        continue;
       }
-      sent += 1;
-      recordTarget('ntfy', timestamp);
-      Object.assign(ntfy, {pending: false, failures: 0, retryAt: null, lastError: null});
-      if (resolved) ntfy.lastResolvedSent = timestamp;
-      else ntfy.lastSent = timestamp;
+      // Saved per entry, so a crash after this push does not repeat it.
+      await serialized(async () => {
+        settle(fingerprint, entry, timestamp, error);
+        await save();
+      }).catch((saveError) => console.error(`alert-router: saving ntfy result failed: ${saveError?.message ?? saveError}`));
     }
+    await serialized(async () => {
+      prune(state.alerts);
+      await save();
+    });
     return {sent, failed};
+  }
+
+  // One drain at a time. A request arriving mid-drain asks for one more pass
+  // instead of starting a second, concurrent one.
+  function drain() {
+    if (draining) {
+      again = true;
+      return draining;
+    }
+    draining = (async () => {
+      const total = {sent: 0, failed: 0};
+      try {
+        do {
+          again = false;
+          const pass = await drainOnce();
+          total.sent += pass.sent;
+          total.failed += pass.failed;
+        } while (again);
+      } finally {
+        draining = null;
+      }
+      return total;
+    })();
+    return draining;
   }
   // }}}
 
-  function prune(alerts, timestamp) {
+  function prune(alerts) {
+    const timestamp = clock();
     for (const [fingerprint, entry] of Object.entries(alerts)) {
-      if (entry.ntfy.pending) continue;
+      if (entry.ntfy.pending || inflight.has(fingerprint)) continue;
       if (entry.alert.status === 'resolved') delete alerts[fingerprint];
-      else if (entry.alert.kind === 'event' && timestamp - (entry.ntfy.lastSent ?? entry.lastSeen) > 7 * DAY) {
+      // From the last report, so an event its producer still reports is not
+      // forgotten and pushed again.
+      else if (entry.alert.kind === 'event' && timestamp - Math.max(entry.ntfy.lastSent ?? 0, entry.lastSeen) > 7 * DAY) {
         delete alerts[fingerprint];
       }
     }
   }
 
-  async function route(alertArray) {
-    const timestamp = clock();
-    const alerts = Object.assign(Object.create(null), structuredClone({...state.alerts}));
-    for (const raw of alertArray) receive(alerts, raw, timestamp);
-    // Persist receipts before publishing anything: a failed publish must not
-    // lose the alerts that arrived with this call. A failed write leaves the
-    // previous state in place, so the caller's retry is not half-applied.
-    const before = state.alerts;
-    state.alerts = alerts;
-    try {
-      await save();
-    } catch (error) {
-      state.alerts = before;
-      throw error;
-    }
-    const {sent, failed} = await drainNtfy(alerts, timestamp);
-    prune(alerts, timestamp);
-    await save();
-    return {sent, failed, queued: Object.values(alerts).filter((entry) => entry.ntfy.pending).length};
-  }
+  const queued = () => Object.values(state.alerts).filter((entry) => entry.ntfy.pending).length;
 
-
-  function submit(alertArray) {
+  // Persists receipts and returns; delivery happens in the drain.
+  function receiveAll(alertArray) {
     if (!Array.isArray(alertArray)) return Promise.reject(new TypeError('Alerts must be an array'));
-    return serialized(() => route(alertArray));
-  }
-
-  function status() {
     return serialized(async () => {
-      const entries = Object.values(state.alerts);
-      return {
-        open: entries.filter((entry) => entry.alert.status === 'firing').length,
-        ntfy: {pending: entries.filter((entry) => entry.ntfy.pending).length,
-          failing: entries.filter((entry) => entry.ntfy.failures > 0).length, ...state.targets.ntfy},
-      };
+      const timestamp = clock();
+      const alerts = Object.assign(Object.create(null), structuredClone({...state.alerts}));
+      for (const raw of alertArray) receive(alerts, raw, timestamp);
+      // A failed write leaves the previous state in place, so the caller's
+      // retry is not half-applied.
+      const before = state.alerts;
+      state.alerts = alerts;
+      try {
+        await save();
+      } catch (error) {
+        state.alerts = before;
+        throw error;
+      }
+      return {queued: queued()};
     });
   }
 
-  return {submit, status};
+  // Receipt plus the drain it triggers, for the periodic tick and tests.
+  async function submit(alertArray) {
+    await receiveAll(alertArray);
+    const {sent, failed} = await drain();
+    return {sent, failed, queued: queued()};
+  }
+
+  async function status() {
+    await ready;
+    const entries = Object.values(state.alerts);
+    return {
+      open: entries.filter((entry) => entry.alert.status === 'firing').length,
+      ntfy: {pending: entries.filter((entry) => entry.ntfy.pending).length,
+        failing: entries.filter((entry) => entry.ntfy.failures > 0).length, ...state.targets.ntfy},
+    };
+  }
+
+  return {submit, receive: receiveAll, drain, status};
 }
 
 async function defaultPublish({url, headers, body, timeout}) {
@@ -424,8 +516,9 @@ async function startServer() {
       }
       const parsed = JSON.parse(body || '[]');
       const alerts = Array.isArray(parsed) ? parsed : [parsed];
-      const result = await router.submit(alerts);
+      const result = await router.receive(alerts);
       response.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify(result));
+      router.drain().catch((error) => console.error(`alert-router: drain failed: ${error?.message ?? error}`));
     } catch (error) {
       console.error(`alert-router: request failed: ${error?.message ?? error}`);
       response.writeHead(503, {'content-type': 'application/json'}).end('{"error":"alert routing failed"}');
@@ -433,7 +526,7 @@ async function startServer() {
   });
   server.listen(port, '127.0.0.1');
   const drain = setInterval(() => {
-    router.submit([])
+    router.drain()
       .catch((error) => console.error(`alert-router: drain failed: ${error?.message ?? error}`));
   }, 60_000);
   drain.unref();

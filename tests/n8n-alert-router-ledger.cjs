@@ -125,6 +125,19 @@ async function harness(start) {
   assert.equal((await ctx.state()).alerts['service:nextcloud'], undefined, 'and the entry is pruned');
   // }}}
 
+  // {{{ An event its producer keeps reporting is not forgotten and re-pushed
+  ctx = await harness('2026-01-05T10:00:00Z');
+  const run = {source: 'automation', service: 'n8n', title: 'n8n workflow failed: Mail', fingerprint: 'workflow:mail:execution:7', event: true};
+  for (let day = 0; day <= 9; day++) {
+    ctx.at(day * 24 * 60);
+    await ctx.router.submit([run]);
+  }
+  assert.equal(ctx.pushes.length, 1, 'one failed run pages once however long it is reported');
+  ctx.at(17 * 24 * 60);
+  await ctx.router.submit([]);
+  assert.equal((await ctx.state()).alerts[run.fingerprint], undefined, 'and is pruned a week after the last report');
+  // }}}
+
   console.log('alert router ledger: normalization, all-clear, quiet flap, duplicates and old state passed');
 })().catch((error) => {
   console.error(error);

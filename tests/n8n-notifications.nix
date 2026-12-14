@@ -8,6 +8,7 @@ in
     node ${./n8n-alert-router.cjs} ${router}
     node ${./n8n-alert-router-http.cjs} ${router}
     node ${./n8n-alert-router-ledger.cjs} ${router}
+    node ${./n8n-alert-router-drain.cjs} ${router}
     node ${./n8n-disk-recovery.cjs} ${workflows}/disk-health.json
     node ${./n8n-paperless-reminders.cjs} ${workflows}/paperless-dates.json
     node ${./n8n-webuntis-write.cjs} ${workflows}/webuntis-radicale.json

@@ -79,7 +79,8 @@ async function setup(now, options = {}) {
     ctx.router.submit([alert({fingerprint:'backup',title:'Backup'})]),
     ctx.router.submit([alert({fingerprint:'__proto__',title:'Prototype key'})]),
   ]);
-  assert.equal(disk.sent + backup.sent + proto.sent, 3, 'concurrent submits both publish');
+  assert.deepEqual([disk.queued, backup.queued, proto.queued], [0, 0, 0], 'concurrent submits share one drain');
+  assert.equal(ctx.sent.length, 3, 'concurrent submits all publish, once each');
   const persisted = JSON.parse(await fs.readFile(ctx.statePath, 'utf8'));
   assert.deepEqual(Object.keys(persisted.alerts).sort(), ['__proto__', 'backup', 'disk'], 'concurrent submits persist all independent alerts');
   assert.equal(Object.hasOwn(persisted.alerts, '__proto__'), true, 'prototype-like fingerprints remain ordinary keys');

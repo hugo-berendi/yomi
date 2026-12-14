@@ -38,6 +38,8 @@ const modulePath = process.argv[2] || path.join(__dirname, '../hosts/nixos/inari
     const post = body => fetch(url, {method:'POST',body,headers:{'content-type':'application/json'}});
     const replies = await Promise.all(['a','b'].map(fingerprint => post(JSON.stringify({source:'test',title:fingerprint,fingerprint,severity:'critical'}))));
     assert(replies.every(reply => reply.status === 200));
+    // ntfy is published after the acknowledgement, by the background drain.
+    for (let tries = 0; tries < 100 && published.length < 2; tries++) await new Promise(resolve => setTimeout(resolve, 25));
     assert.equal(published.length, 2);
     assert.equal(Object.keys(JSON.parse(await fs.readFile(state)).alerts).length, 2, 'both requests persist before acknowledgement');
     assert.equal((await fs.stat(state)).mode & 0o777, 0o600);

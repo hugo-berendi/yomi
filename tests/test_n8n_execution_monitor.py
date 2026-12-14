@@ -26,7 +26,9 @@ class ExecutionMonitorTests(unittest.TestCase):
         self.path = Path(self.temp.name) / "db.sqlite"
         db = sqlite3.connect(self.path)
         db.executescript("""
-          CREATE TABLE workflow_entity (id TEXT PRIMARY KEY, name TEXT, active BOOLEAN);
+          CREATE TABLE workflow_entity (
+            id TEXT PRIMARY KEY, name TEXT, active BOOLEAN, settings TEXT
+          );
           CREATE TABLE execution_entity (
             id INTEGER PRIMARY KEY, workflowId TEXT, finished BOOLEAN, mode TEXT,
             status TEXT, createdAt TEXT, stoppedAt TEXT, deletedAt TEXT
@@ -38,13 +40,22 @@ class ExecutionMonitorTests(unittest.TestCase):
         self.db.close()
         self.temp.cleanup()
 
-    def workflow(self, ident, name, active=1):
+    def workflow(self, ident, name, active=1, settings=None):
         self.db.execute(
-            "INSERT INTO workflow_entity VALUES (?, ?, ?)", (ident, name, active)
+            "INSERT INTO workflow_entity VALUES (?, ?, ?, ?)",
+            (ident, name, active, settings and json.dumps(settings)),
         )
 
     def execution(
-        self, ident, workflow, status, *, finished=1, mode="trigger", deleted=None
+        self,
+        ident,
+        workflow,
+        status,
+        *,
+        finished=1,
+        mode="trigger",
+        deleted=None,
+        stopped=None,
     ):
         self.db.execute(
             "INSERT INTO execution_entity VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -55,7 +66,7 @@ class ExecutionMonitorTests(unittest.TestCase):
                 mode,
                 status,
                 str(ident),
-                str(ident) if status != "running" else None,
+                stopped or (str(ident) if status != "running" else None),
                 deleted,
             ),
         )
@@ -85,6 +96,55 @@ class ExecutionMonitorTests(unittest.TestCase):
         self.assertFalse(events[0]["resolved"])
         self.assertIn("Payment workflow", events[0]["title"] + events[0]["message"])
         self.assertNotIn("error", json.dumps(events[0]).lower())
+
+    NOW = datetime(2026, 10, 26, 10, tzinfo=timezone.utc)
+    NO_SUCCESS = {"saveDataSuccessExecution": "none"}
+
+    def unsaved_events(self):
+        self.db.commit()
+        return monitor.collect_events(
+            str(self.path), "https://n8n.example/", now=self.NOW
+        )
+
+    def test_failure_of_workflow_without_saved_successes_is_an_event(self):
+        # n8n stores no successful runs for these, so the last error stays
+        # the newest execution forever and says nothing about the present.
+        self.workflow("mail", "Mail sorter", settings=self.NO_SUCCESS)
+        self.execution(1, "mail", "error", stopped="2026-10-26 09:00:00.000")
+        self.execution(2, "mail", "error", stopped="2026-10-26 09:55:00.000")
+        clear, failure = self.unsaved_events()
+        self.assertEqual(clear["fingerprint"], "workflow:mail")
+        self.assertTrue(clear["resolved"], "any earlier stateful alert closes")
+        self.assertEqual(failure["fingerprint"], "workflow:mail:execution:2")
+        self.assertTrue(failure["event"], "one notice per failed run, no reminders")
+        self.assertFalse(failure["resolved"])
+        self.assertIn("Mail sorter", failure["title"])
+        self.assertNotIn("error", json.dumps(failure).lower())
+        self.assertEqual(
+            self.unsaved_events(), [clear, failure], "same fingerprint every run"
+        )
+
+    def test_old_failure_of_workflow_without_saved_successes_is_not_repeated(self):
+        self.workflow("weekly", "Weekly report", settings=self.NO_SUCCESS)
+        self.execution(1, "weekly", "error", stopped="2026-10-24 09:00:00.000")
+        (event,) = self.unsaved_events()
+        self.assertEqual(event["fingerprint"], "workflow:weekly")
+        self.assertTrue(event["resolved"])
+
+    def test_deactivated_workflow_without_saved_successes_still_closes(self):
+        self.workflow("off", "Paused sorter", active=0, settings=self.NO_SUCCESS)
+        self.execution(1, "off", "error", stopped="2026-10-26 09:55:00.000")
+        (event,) = self.unsaved_events()
+        self.assertEqual(event["fingerprint"], "workflow:off")
+        self.assertTrue(event["resolved"])
+
+    def test_workflow_saving_successes_keeps_state_alert(self):
+        self.workflow("kept", "Backup check", settings={"timezone": "Europe/Berlin"})
+        self.execution(1, "kept", "error", stopped="2026-10-20 09:00:00.000")
+        (event,) = self.unsaved_events()
+        self.assertEqual(event["fingerprint"], "workflow:kept")
+        self.assertFalse(event["resolved"])
+        self.assertNotIn("event", event)
 
     def test_inactive_workflow_without_failure_emits_nothing(self):
         self.workflow("paused", "Paused", active=0)
@@ -230,6 +290,9 @@ class ExecutionMonitorTests(unittest.TestCase):
             self.assertEqual(monitor.main(good), 0)
         outages = [e for e in posted if e["fingerprint"] == "monitor:unavailable"]
         self.assertEqual([e["resolved"] for e in outages], [False, True])
+        self.assertEqual(
+            sum(e["fingerprint"] == "monitor:heartbeat" for e in posted), 1
+        )
 
     def test_recovery_after_unnotified_outage_sends_nothing_and_resets_count(self):
         state = self.path.with_name("receipt.json")
