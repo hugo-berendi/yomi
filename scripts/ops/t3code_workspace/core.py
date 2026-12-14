@@ -6,6 +6,7 @@ import json
 import os
 import posixpath
 import re
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -20,6 +21,15 @@ def _lock(path):
     handle = path.open("a+")
     fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
     return contextlib.closing(handle)
+
+
+def _remove(workspace):
+    try:
+        shutil.rmtree(workspace)
+    except PermissionError:
+        # Tests run with sudo (Nix builds, Docker) leave root-owned files, which
+        # stranded four workspaces; the guest's agent account may use sudo.
+        subprocess.run(["sudo", "-n", "rm", "-rf", "--", str(workspace)], check=True)
 
 
 _SECRET = re.compile(
@@ -398,8 +408,6 @@ def receive(archive, root, run_id):
                 }
                 # Remove checkout content before overlay: existing Git symlinks must
                 # never redirect archive writes or conflict with snapshot symlinks.
-                import shutil
-
                 for child in repo.iterdir():
                     if child.name == ".git":
                         continue

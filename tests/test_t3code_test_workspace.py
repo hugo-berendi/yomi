@@ -7,9 +7,11 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "scripts/ops"))
 import t3code_workspace as workspace
+from t3code_workspace import core
 
 
 def git(directory, *args):
@@ -250,6 +252,18 @@ class WorkspaceTests(unittest.TestCase):
                 workspace.cleanup(work_root, "../run-1")
             workspace.cleanup(work_root, "run-1")
             self.assertFalse((work_root / "run-1").exists())
+
+    def test_cleanup_falls_back_to_sudo_for_root_owned_files(self):
+        with (
+            mock.patch.object(core.shutil, "rmtree", side_effect=PermissionError),
+            mock.patch.object(core.subprocess, "run") as run,
+        ):
+            core._remove(Path("/home/agent/test-workspaces/run-1"))
+        self.assertEqual(
+            run.call_args.args[0],
+            ["sudo", "-n", "rm", "-rf", "--", "/home/agent/test-workspaces/run-1"],
+        )
+        self.assertTrue(run.call_args.kwargs["check"])
 
 
 if __name__ == "__main__":

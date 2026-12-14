@@ -2,12 +2,11 @@ import contextlib
 import json
 import os
 import re
-import shutil
 import signal
 import subprocess
 from pathlib import Path
 
-from .core import WorkspaceError, _lock
+from .core import WorkspaceError, _lock, _remove
 
 
 def _workspace(root, run_id):
@@ -94,4 +93,4 @@ def status(root):
 def cleanup(root, run_id):
     workspace = _workspace(root, run_id)
     with _lock(Path(root) / ".workspace.lock"):
-        shutil.rmtree(workspace)
+        _remove(workspace)
