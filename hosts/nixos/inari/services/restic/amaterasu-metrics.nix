@@ -20,7 +20,7 @@
       for backup in data state; do
         # The writer lives on the laptop. Listing snapshots needs no lock
         # and does not modify the repository received over SFTP.
-        snapshot=$(restic --no-lock --repo "${repository}/$backup" \
+        snapshot=$(restic --no-lock --no-cache --repo "${repository}/$backup" \
           --password-file "${config.sops.secrets.backup_password.path}" \
           snapshots --host amaterasu --path "/persist/$backup" --latest 1 --json |
           jq -er '.[0].time')
