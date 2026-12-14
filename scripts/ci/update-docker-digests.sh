@@ -3,8 +3,14 @@
 # to whatever digest the registry currently serves for that tag. Digests are
 # pinned (not the bare tag) for reproducibility/security, so nothing moves
 # until this runs; there is no runtime auto-update.
+#
+# Usage: update-docker-digests.sh [failures-file]
+# A tag whose digest cannot be resolved keeps its pin, is appended to
+# failures-file (the update workflow's failure summary) and fails the run,
+# after every other image was still refreshed.
 set -euo pipefail
 
+failures_file="${1:-}"
 repo_root=$(git rev-parse --show-toplevel)
 cd "$repo_root"
 
@@ -51,14 +57,16 @@ replace_ref() {
 	mv -- "$tmp" "$file"
 }
 
+# grep exits 1 when no inline pin exists; images.nix is still read.
 mapfile -t files < <(
 	{
-		grep -rlE 'image = "[^"]+@sha256:[a-f0-9]{64}"' --include='*.nix' hosts modules
+		grep -rlE 'image = "[^"]+@sha256:[a-f0-9]{64}"' --include='*.nix' hosts modules || true
 		echo hosts/nixos/inari/images.nix
 	} | sort -u
 )
 
 any_changed=0
+unresolved=()
 for file in "${files[@]}"; do
 	file_changed=0
 	mapfile -t refs < <(grep -ohE '"[^"]+@sha256:[a-f0-9]{64}"' "$file" | tr -d '"' | sort -u)
@@ -88,7 +96,8 @@ for file in "${files[@]}"; do
 		newDigest="${newDigest#sha256:}"
 
 		if [[ -z "$newDigest" ]]; then
-			echo "warn: could not resolve digest for ${repo}:${tag}, leaving as is" >&2
+			echo "error: could not resolve digest for ${registry}/${repo}:${tag}, leaving as is" >&2
+			unresolved+=("${registry}/${repo}:${tag}")
 			continue
 		fi
 
@@ -110,6 +119,15 @@ if [[ "$any_changed" == 1 ]]; then
 		echo "eval failed after digest updates, run 'git diff -- hosts modules' and revert what's broken" >&2
 		exit_code=1
 	fi
+fi
+
+if ((${#unresolved[@]})); then
+	summary="Docker digest lookup failed for: ${unresolved[*]}"
+	echo "$summary" >&2
+	if [[ -n "$failures_file" ]]; then
+		echo "$summary" >>"$failures_file"
+	fi
+	exit_code=1
 fi
 
 exit "$exit_code"

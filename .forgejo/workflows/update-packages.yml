@@ -140,7 +140,8 @@ jobs:
       - name: Update pinned docker image digests
         run: |
           echo "::group::update-docker-digests"
-          if ! nix develop -c bash scripts/ci/update-docker-digests.sh; then
+          # The script names unresolved images in the failure summary itself.
+          if ! nix develop -c bash scripts/ci/update-docker-digests.sh "${{ steps.trusted.outputs.dir }}/failures"; then
             echo "Docker digest update failed" >> "${{ steps.trusted.outputs.dir }}/failures"
           fi
           echo "::endgroup::"
