@@ -161,6 +161,9 @@ def install_tools(key, known_hosts, package):
         known_hosts,
         ["sudo", "ln", "-sfn", package, "/nix/var/nix/gcroots/t3code-tools"],
     )
+    # The previous bundle just lost its root. Without a collection every update
+    # stayed behind: the guest held 13 bundles and filled 98% of its disk.
+    run_remote(key, known_hosts, ["sudo", "nix-store", "--gc"])
     return True
 
 
