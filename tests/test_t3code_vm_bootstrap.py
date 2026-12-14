@@ -1,7 +1,6 @@
 import importlib.util
 import json
 import shlex
-import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -61,36 +60,6 @@ class BootstrapTests(unittest.TestCase):
         self.assertIn("StrictHostKeyChecking=yes", args)
         self.assertEqual(shlex.split(args[-1]), command)
         self.assertEqual(args[-3:-1], ["--", "agent@10.231.0.2"])
-
-    def test_credentials_are_allowlisted_and_missing_files_are_skipped(self):
-        with tempfile.TemporaryDirectory() as directory:
-            source = Path(directory) / "auth.json"
-            source.write_text("secret")
-            pairs = bootstrap.credential_pairs(
-                [str(source), str(source) + ".missing"], "/home/agent"
-            )
-            self.assertEqual(pairs, [(source, Path("/home/agent") / "auth.json")])
-
-    def test_state_write_is_atomic_and_link_revocation_is_sticky(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "state.json"
-            bootstrap.atomic_json(path, {"linked": True, "environmentId": "guest"})
-            self.assertEqual(json.loads(path.read_text())["environmentId"], "guest")
-        self.assertEqual(
-            bootstrap.state_for_link({"linked": True, "environmentId": "guest"}, []),
-            {"linked": False, "environmentId": "guest", "revoked": True},
-        )
-
-    def test_install_file_does_not_put_credentials_in_argv(self):
-        with tempfile.TemporaryDirectory() as directory:
-            source = Path(directory) / "auth.json"
-            source.write_text("secret")
-            with mock.patch.object(bootstrap.subprocess, "run") as run:
-                bootstrap.install_file(
-                    Path("/key"), Path("/known"), source, Path("/remote/auth.json")
-                )
-            self.assertNotIn("secret", " ".join(run.call_args.args[0]))
-            self.assertTrue(run.call_args.kwargs["check"])
 
 
 if __name__ == "__main__":

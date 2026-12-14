@@ -4456,26 +4456,6 @@ true
 *Declared by:*
  - [hosts/nixos/inari/services/t3code/vm](../hosts/nixos/inari/services/t3code/vm)
 
-## yomi\.t3codeVm\.credentialFiles
-
-Allowlisted pilot credential files copied independently when present\.
-
-*Type:*
-list of string
-
-*Default:*
-
-```nix
-[
-  "~/.codex/auth.json"
-  "~/.claude/.credentials.json"
-  "~/.local/share/opencode/auth.json"
-]
-```
-
-*Declared by:*
- - [hosts/nixos/inari/services/t3code/vm/bootstrap\.nix](../hosts/nixos/inari/services/t3code/vm/bootstrap.nix)
-
 ## yomi\.t3codeVm\.guestHostKeyFile
 
 Persistent guest host ed25519 private key consumed by the parent seed provisioner\.
@@ -4556,22 +4536,6 @@ string
 *Declared by:*
  - [hosts/nixos/inari/services/t3code/vm](../hosts/nixos/inari/services/t3code/vm)
 
-## yomi\.t3codeVm\.localUrl
-
-Local T3 server URL used for host-side linking\.
-
-*Type:*
-string
-
-*Default:*
-
-```nix
-"http://127.0.0.1:8501"
-```
-
-*Declared by:*
- - [hosts/nixos/inari/services/t3code/vm/bootstrap\.nix](../hosts/nixos/inari/services/t3code/vm/bootstrap.nix)
-
 ## yomi\.t3codeVm\.managementKeyFile
 
 Runtime path to the host management public key\.
@@ -4590,7 +4554,7 @@ absolute path
 
 ## yomi\.t3codeVm\.pilot
 
-Local pilot account that owns the host T3 link\.
+Local pilot account that gets the VM’s SSH key for t3code-test\.
 
 *Type:*
 string
@@ -4599,22 +4563,6 @@ string
 
 ```nix
 "hugob"
-```
-
-*Declared by:*
- - [hosts/nixos/inari/services/t3code/vm/bootstrap\.nix](../hosts/nixos/inari/services/t3code/vm/bootstrap.nix)
-
-## yomi\.t3codeVm\.providerInstances
-
-Verified T3 provider-instance settings applied through server\.updateSettings\.
-
-*Type:*
-attribute set of anything
-
-*Default:*
-
-```nix
-{ }
 ```
 
 *Declared by:*
@@ -4654,7 +4602,7 @@ list of string
 
 ## yomi\.t3codeVm\.toolingPackage
 
-Optional shared tooling package made available to guest setup\.
+Test tools the bootstrap installs in the guest at /opt/t3code-tools\.
 
 *Type:*
 null or package

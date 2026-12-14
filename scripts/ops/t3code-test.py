@@ -2,10 +2,8 @@
 
 import argparse
 import json
-import os
 import re
 import shlex
-import socket
 import subprocess
 import tempfile
 from pathlib import Path
@@ -54,34 +52,14 @@ def main():
     cleanup.add_argument("--run-id", required=True)
     args = parser.parse_args()
     if args.action == "status":
-        if socket.gethostname() == "t3code-vm":
-            os.execvp("t3code-test-status", ["t3code-test-status"])
-        guest = ssh(
-            ["/opt/t3code-tools/bin/t3code-test", "status"],
-            capture_output=True,
-            text=True,
-        )
-        links = subprocess.run(
-            ["t3", "environment", "list", "--json"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        state = Path.home() / ".local/state/t3code-vm/bootstrap.json"
+        guest = ssh([TOOL, "status"], capture_output=True, text=True)
+        reachable = guest.returncode == 0
         print(
             json.dumps(
                 {
-                    "role": "host",
-                    "bootstrap": json.loads(state.read_text())
-                    if state.exists()
-                    else None,
-                    "guest_reachable": guest.returncode == 0,
-                    "guest": json.loads(guest.stdout)
-                    if guest.returncode == 0
-                    else None,
-                    "links": json.loads(links.stdout)
-                    if links.returncode == 0
-                    else None,
+                    "guest_reachable": reachable,
+                    "workspaces": json.loads(guest.stdout) if reachable else None,
+                    "error": None if reachable else guest.stderr.strip()[-500:],
                 }
             )
         )
@@ -125,26 +103,10 @@ def main():
         )
         return
     if args.action == "cleanup":
-        if socket.gethostname() == "t3code-vm":
-            os.execvp(TOOL, [TOOL, "cleanup", "--run-id", args.run_id])
         raise SystemExit(ssh([TOOL, "cleanup", "--run-id", args.run_id]).returncode)
     command = args.command[1:] if args.command[:1] == ["--"] else args.command
     if not command:
         parser.error("run requires -- COMMAND")
-    if socket.gethostname() == "t3code-vm":
-        os.execvp(
-            TOOL,
-            [
-                TOOL,
-                "run",
-                "--run-id",
-                args.run_id,
-                "--timeout",
-                str(args.timeout),
-                "--",
-                *command,
-            ],
-        )
     raise SystemExit(
         ssh(
             [

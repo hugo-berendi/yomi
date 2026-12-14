@@ -3,9 +3,7 @@ import json
 import os
 import shlex
 import shutil
-import socket
 import subprocess
-import tempfile
 import time
 from pathlib import Path
 
@@ -29,36 +27,6 @@ def ssh_args(key, known_hosts, command):
         "agent@10.231.0.2",
         shlex.join(command),
     ]
-
-
-def atomic_json(path, value):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as handle:
-        json.dump(value, handle, sort_keys=True)
-        handle.write("\n")
-        temporary = Path(handle.name)
-    os.chmod(temporary, 0o600)
-    os.replace(temporary, path)
-
-
-def credential_pairs(source_files, home="/home/agent"):
-    pairs = []
-    for entry in source_files:
-        source = Path(home) / entry[2:] if entry.startswith("~/") else Path(entry)
-        if not source.is_file():
-            continue
-        try:
-            relative = source.relative_to(home)
-        except ValueError:
-            relative = Path(source.name)
-        pairs.append((source, Path("/home/agent") / relative))
-    return pairs
-
-
-def install_file(key, known_hosts, source, destination):
-    remote = ["install", "-D", "-m", "600", "/dev/stdin", str(destination)]
-    with source.open("rb") as handle:
-        subprocess.run(ssh_args(key, known_hosts, remote), stdin=handle, check=True)
 
 
 def run_remote(key, known_hosts, command, *, input=None, check=True):
@@ -167,36 +135,20 @@ def install_tools(key, known_hosts, package):
     return True
 
 
-def state_for_link(state, listed):
-    if not state.get("linked"):
-        return state
-    environment_id = state.get("environmentId")
-    if any(link.get("environmentId") == environment_id for link in listed):
-        return state
-    return {**state, "revoked": True, "linked": False}
-
-
 def parse_args():
     parser = argparse.ArgumentParser()
     parser.add_argument("--key", type=Path, required=True)
     parser.add_argument("--known-hosts", type=Path, required=True)
     parser.add_argument("--package", required=True)
-    parser.add_argument("--state", type=Path, required=True)
-    parser.add_argument("--rpc", type=Path, required=True)
-    parser.add_argument("--pilot", required=True)
-    parser.add_argument("--local-url", default="http://127.0.0.1:3773")
-    parser.add_argument("--peer-url", default="http://127.0.0.1:8511")
-    parser.add_argument("--credential-home", default="/home/agent")
-    parser.add_argument("--provider-instances", default="")
-    parser.add_argument("--credentials", action="append", default=[])
+    parser.add_argument("--home", type=Path, required=True)
     return parser.parse_args()
 
 
 def main():
     global PHASE
     args = parse_args()
-    state = json.loads(args.state.read_text()) if args.state.exists() else {}
-    connection = Path(args.credential_home) / ".local/state/t3code-vm"
+    # t3code-test runs as the pilot and reads the key from here.
+    connection = args.home / ".local/state/t3code-vm"
     connection.mkdir(parents=True, exist_ok=True, mode=0o700)
     for source, name in [(args.key, "ssh_key"), (args.known_hosts, "known_hosts")]:
         temporary = connection / (name + ".new")
@@ -214,164 +166,22 @@ def main():
     PHASE = "cloud-init"
     wait_cloud_init(args.key, args.known_hosts)
     PHASE = "tooling-import"
-    tools_changed = install_tools(args.key, args.known_hosts, args.package)
-    run_remote(args.key, args.known_hosts, ["/opt/t3code-tools/bin/t3", "--version"])
-    from guest_setup import configure_guest
-
-    PHASE = "guest-service"
-    configure_guest(args.key, args.known_hosts, tools_changed)
-    for _attempt in range(60):
-        try:
-            with socket.create_connection(("10.231.0.2", 3773), timeout=2):
-                break
-        except OSError:
-            time.sleep(2)
-    else:
-        raise RuntimeError("Guest T3 did not start")
-
-    PHASE = "credential-seeding"
-    for source, destination in credential_pairs(args.credentials, args.credential_home):
-        exists = run_remote(
-            args.key, args.known_hosts, ["test", "-s", str(destination)], check=False
-        )
-        if exists.returncode != 0:
-            install_file(args.key, args.known_hosts, source, destination)
-    PHASE = "provider-configuration"
-    if args.provider_instances:
-        guest_token = run_remote(
-            args.key,
-            args.known_hosts,
-            [
-                "/opt/t3code-tools/bin/t3",
-                "auth",
-                "session",
-                "issue",
-                "--token-only",
-                "--ttl",
-                "5m",
-                "--scope",
-                "settings:write",
-                "--scope",
-                "providers:manage",
-            ],
-        ).stdout.strip()
-        call_rpc(
-            args,
-            guest_token,
-            "server.updateSettings",
-            {"patch": {"providerInstances": json.loads(args.provider_instances)}},
-            base_url="http://10.231.0.2:3773",
-        )
-
-    PHASE = "host-auth"
-    token = subprocess.check_output(
-        [
-            "t3",
-            "auth",
-            "session",
-            "issue",
-            "--token-only",
-            "--ttl",
-            "5m",
-            "--scope",
-            "access:write",
-            "--scope",
-            "access:read",
-            "--scope",
-            "settings:write",
-        ],
-        text=True,
-    ).strip()
-    listed = json.loads(call_rpc(args, token, "peerLinks.list", {}))
-    state = state_for_link(state, listed.get("links", []))
-    if state.get("revoked"):
-        atomic_json(args.state, state)
-        return
-    if state.get("linked"):
-        return
-    PHASE = "environment-linking"
-    call_rpc(
-        args,
-        token,
-        "server.updateSettings",
-        {"patch": {"linkedEnvironmentsEnabled": True}},
-    )
-    guest_token = run_remote(
+    install_tools(args.key, args.known_hosts, args.package)
+    run_remote(
         args.key,
         args.known_hosts,
-        [
-            "/opt/t3code-tools/bin/t3",
-            "auth",
-            "session",
-            "issue",
-            "--token-only",
-            "--ttl",
-            "5m",
-            "--scope",
-            "settings:write",
-        ],
-    ).stdout.strip()
-    call_rpc(
-        args,
-        guest_token,
-        "server.updateSettings",
-        {"patch": {"linkedEnvironmentsEnabled": True}},
-        base_url="http://10.231.0.2:3773",
-    )
-    pairing = run_remote(
-        args.key,
-        args.known_hosts,
-        [
-            "/opt/t3code-tools/bin/t3",
-            "auth",
-            "pairing",
-            "create",
-            "--json",
-            "--ttl",
-            "5m",
-        ],
-    )
-    credential = json.loads(pairing.stdout)["credential"]
-    linked = call_rpc(
-        args,
-        token,
-        "peerLinks.link",
-        {
-            "url": args.peer_url,
-            "pairingCode": credential,
-            "access": "full-access",
-        },
-    )
-    linked_data = json.loads(linked)
-    state.update(
-        {
-            "environmentId": linked_data["environmentId"],
-            "linked": True,
-            "revoked": False,
-        }
-    )
-    atomic_json(args.state, state)
-
-
-def call_rpc(args, token, operation, payload, *, base_url=None):
-    return subprocess.check_output(
-        ["node", str(args.rpc)],
-        input=json.dumps(
-            {
-                "baseUrl": base_url or args.local_url,
-                "token": token,
-                "operation": operation,
-                "input": payload,
-            }
-        ),
-        text=True,
+        ["/opt/t3code-tools/bin/t3code-test-workspace", "status"],
     )
 
 
 if __name__ == "__main__":
     try:
         main()
-    except (subprocess.SubprocessError, OSError, ValueError, KeyError, RuntimeError):
-        raise SystemExit(
-            f"T3 VM bootstrap failed during {PHASE}; captured credential output suppressed"
-        ) from None
+    except (
+        subprocess.SubprocessError,
+        OSError,
+        ValueError,
+        KeyError,
+        RuntimeError,
+    ) as error:
+        raise SystemExit(f"T3 VM bootstrap failed during {PHASE}: {error}") from None

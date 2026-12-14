@@ -44,7 +44,7 @@ in {
     toolingPackage = lib.mkOption {
       type = lib.types.nullOr lib.types.package;
       default = null;
-      description = "Optional shared tooling package made available to guest setup.";
+      description = "Test tools the bootstrap installs in the guest at /opt/t3code-tools.";
     };
 
     guestSetupScript = lib.mkOption {

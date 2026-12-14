@@ -39,31 +39,7 @@ in {
   };
   yomi.t3codeVm = {
     enable = true;
-    toolingPackage = package;
-    providerInstances = {
-      codex = {
-        driver = "codex";
-        enabled = true;
-      };
-      claudeAgent = {
-        driver = "claudeAgent";
-        enabled = true;
-      };
-      opencode = {
-        driver = "opencode";
-        enabled = true;
-        config.binaryPath = "/opt/t3code-tools/bin/opencode2";
-      };
-      acpRegistry_copilot = {
-        driver = "acpRegistry";
-        enabled = true;
-        config = {
-          source = "local";
-          commandPath = "/opt/t3code-tools/bin/copilot";
-          commandArgs = ["--acp"];
-        };
-      };
-    };
+    toolingPackage = package.testTools;
   };
   # T3 Code signs users in through Pocket ID (services.t3code.oidc).
   yomi.web.at.t3code = {
