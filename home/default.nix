@@ -55,8 +55,9 @@ in {
   xdg.mimeApps.enable = true;
   xdg.portal.xdgOpenUsePortal = true;
 
-  # Tell sops-nix to use ssh keys for decrypting secrets
-  sops.age.sshKeyPaths = ["/persist/state/etc/ssh/ssh_host_ed25519_key"];
+  # Provision this user-owned identity before enabling fleet credentials.
+  # The host SSH key belongs to root and must never be readable by the pilot.
+  sops.age.keyFile = "${config.xdg.configHome}/sops/age/keys.txt";
 
   # By default the paths given by sops contain annoying %r sections
   sops.defaultSymlinkPath = "${config.home.homeDirectory}/.nix-sops";

@@ -211,16 +211,20 @@ ssh-to-age:
   set -euo pipefail
 
   dest=~/.config/sops/age/keys.txt
+  if [[ -e "$dest" || -L "$dest" ]]; then
+    echo "Refusing to overwrite an existing age identity." >&2
+    exit 1
+  fi
 
   echo "📁 Creating sops directory" >&2
-  mkdir -p ~/.config/sops/age
+  mkdir -p -m 700 ~/.config/sops/age
 
   # The pilot's ssh key is passphrase-protected, and ssh-to-age has no flag for
   # that -- it reads SSH_TO_AGE_PASSPHRASE from the environment. Writing
   # straight to $dest with `>` truncated it before the conversion could fail,
   # which destroyed a working key file on every unattended run.
   echo "🔑 Converting ssh key to age" >&2
-  tmp=$(mktemp)
+  tmp=$(mktemp "$dest.XXXXXXXX")
   chmod 600 "$tmp"
   trap 'rm -f "$tmp"' EXIT
 
@@ -231,12 +235,13 @@ ssh-to-age:
     exit 1
   fi
 
-  install -m 600 "$tmp" "$dest"
+  # Publish only if the destination is still absent after conversion.
+  ln -T "$tmp" "$dest"
   echo "🚀 Wrote $dest" >&2
 
 [doc("Print the public age key used by sops on this machine")]
 [group("secrets")]
-age-public-key: ssh-to-age
+age-public-key:
   @echo "🔑 Printing public age key" >&2
   age-keygen -y ~/.config/sops/age/keys.txt
 
@@ -282,10 +287,12 @@ n8n-export:
 [group("secrets")]
 sops-rekey:
   #!/usr/bin/env python3
-  import glob
   import subprocess
 
-  paths = glob.glob("./**/secrets.yaml", recursive=True)
+  tracked = subprocess.check_output(["git", "ls-files", "-z", "*/secrets.yaml"], text=True)
+  paths = [path for path in tracked.split("\0") if path]
+  if not paths:
+    raise SystemExit("No tracked secret files found")
   for file in paths:
     print(f"🔑 Rekeying {file}")
     subprocess.run(["sops", "updatekeys", "--yes", file], check=True)

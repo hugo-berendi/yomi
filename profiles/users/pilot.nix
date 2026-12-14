@@ -66,18 +66,18 @@ in {
     user = config.users.users.${config.yomi.pilot.name};
     root =
       if config.yomi.persistence.enable
-      then "/persist/state/${user.home}/ssh"
+      then "/persist/state/ssh${user.home}"
       else user.home;
     rootMode =
       if config.yomi.persistence.enable
-      then "0755"
+      then "0700"
       else user.homeMode;
   in [
     "d ${root}                 ${rootMode} ${user.name} ${user.group}"
-    "d ${root}/.ssh            0755 ${user.name} ${user.group}"
-    "z ${root}/.ssh/id_*.pub   0755 ${user.name} ${user.group}"
-    "z ${root}/.ssh/id_rsa     0700 ${user.name} ${user.group}"
-    "z ${root}/.ssh/id_ed25519 0700 ${user.name} ${user.group}"
+    "d ${root}/.ssh            0700 ${user.name} ${user.group}"
+    "z ${root}/.ssh/id_*.pub   0644 ${user.name} ${user.group}"
+    "z ${root}/.ssh/id_rsa     0600 ${user.name} ${user.group}"
+    "z ${root}/.ssh/id_ed25519 0600 ${user.name} ${user.group}"
   ];
   # }}}
 }

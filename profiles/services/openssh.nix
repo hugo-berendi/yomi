@@ -123,9 +123,10 @@ in {
     # By default, this will ban failed ssh attempts
     services.fail2ban.enable = true;
 
-    # Makes it easy to copy host keys at install time without messing up permissions
+    # Correct ownership as well as mode on restored keys. The Ed25519 key
+    # also decrypts system secrets. Home Manager uses its own age identity.
     systemd.tmpfiles.rules =
-      (map (path: "d ${path}") (lib.unique (map (key: dirOf key.path) config.services.openssh.hostKeys)))
-      ++ (lib.lists.forEach config.services.openssh.hostKeys (key: "e ${key.path} 0700"));
+      (map (path: "d ${path} 0755 root root -") (lib.unique (map (key: dirOf key.path) config.services.openssh.hostKeys)))
+      ++ (lib.lists.forEach config.services.openssh.hostKeys (key: "z ${key.path} 0600 root root -"));
   };
 }

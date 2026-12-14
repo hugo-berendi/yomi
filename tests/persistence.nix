@@ -99,6 +99,23 @@
         assertion = c.sops.secrets ? pilot_password && c.services.beszel.agent.enable && home.sops.secrets ? GITHUB_TOKEN;
       }
       {
+        name = "${host} separates host and pilot decryption keys";
+        assertion =
+          home.sops.age.sshKeyPaths
+          == []
+          && home.sops.age.keyFile == "${home.xdg.configHome}/sops/age/keys.txt"
+          && lib.all (key: lib.elem "z ${key.path} 0600 root root -" c.systemd.tmpfiles.rules) c.services.openssh.hostKeys;
+      }
+      {
+        name = "${host} mounts the credential directories populated by the installers";
+        assertion = let
+          sources = map (d: d.persistentStoragePath + d.dirPath) (directories home);
+          userHome = home.home.homeDirectory;
+        in
+          lib.elem "/persist/state/ssh${userHome}/.ssh" sources
+          && lib.elem "/persist/state/sops${userHome}/.config/sops/age" sources;
+      }
+      {
         name = "${host} retains system and home persistence";
         assertion = c.environment.persistence != {} && home.home.persistence != {};
       }
