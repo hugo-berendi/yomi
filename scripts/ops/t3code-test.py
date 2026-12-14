@@ -52,7 +52,14 @@ def main():
     cleanup.add_argument("--run-id", required=True)
     args = parser.parse_args()
     if args.action == "status":
-        guest = ssh([TOOL, "status"], capture_output=True, text=True)
+        # When raid5pool hung on 2026-11-18, SSH still connected but the guest
+        # never answered, so status hung with it while systemd said "active".
+        try:
+            guest = ssh([TOOL, "status"], capture_output=True, text=True, timeout=20)
+        except subprocess.TimeoutExpired:
+            guest = subprocess.CompletedProcess(
+                [], 124, "", "guest did not answer in 20s"
+            )
         reachable = guest.returncode == 0
         print(
             json.dumps(
