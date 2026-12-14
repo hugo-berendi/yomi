@@ -54,6 +54,11 @@
           ${config.yomi.inari.rootDataset}.secretFile = "/boot/zroot-key.jwe";
         };
       };
+      # Clevis 24 needs both commands for PCR-bound TPM sessions.
+      systemd.storePaths = lib.mkIf config.yomi.inari.tpmUnlock [
+        "${pkgs.tpm2-tools}/bin/tpm2_startauthsession"
+        "${pkgs.tpm2-tools}/bin/tpm2_policypcr"
+      ];
       network = {
         enable = true;
         ssh = {
