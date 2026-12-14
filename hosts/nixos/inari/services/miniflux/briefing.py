@@ -18,6 +18,7 @@ from feeds import GROUPS, SOURCES, deduplicate, fetch_feed, parse_feed, read_url
 
 MAX_STATE = 8_000_000
 MODEL = "qwen4-35b-a3b"
+MODEL_TIMEOUT_SECONDS = 180
 AI_URL = os.environ.get("NEWS_AI_URL", "http://127.0.0.1:8496/v1/chat/completions")
 
 
@@ -124,7 +125,14 @@ def summarize(articles):
         ],
     }
     return completion_content(
-        json.loads(read_url(AI_URL, 50000, 100, json.dumps(payload).encode()))
+        json.loads(
+            read_url(
+                AI_URL,
+                50000,
+                MODEL_TIMEOUT_SECONDS,
+                json.dumps(payload).encode(),
+            )
+        )
     )
 
 

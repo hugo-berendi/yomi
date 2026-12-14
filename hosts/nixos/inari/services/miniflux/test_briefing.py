@@ -170,6 +170,20 @@ class BriefingTests(unittest.TestCase):
             self.assertEqual(path.read_bytes(), original)
             self.assertEqual(list(path.parent.glob(".edition-*")), [])
 
+    def test_summarize_allows_slow_local_model_responses(self):
+        articles = b.parse_feed(feed(1), b.SOURCES[0], NOW)
+        choice = {
+            "message": {"content": json.dumps(answer(articles))},
+            "finish_reason": "stop",
+        }
+        response = json.dumps({"choices": [choice]}).encode()
+        with (
+            patch.dict(b.os.environ, {"NEWS_ALLOW_MODEL_WAKE": "1"}),
+            patch.object(b, "read_url", return_value=response) as read,
+        ):
+            self.assertEqual(len(b.summarize(articles)), 1)
+        self.assertEqual(read.call_args.args[2], 180)
+
     def test_summarize_refuses_external_endpoint_and_sleeping_model(self):
         with (
             patch.object(b, "AI_URL", "https://external.test/v1/chat/completions"),
