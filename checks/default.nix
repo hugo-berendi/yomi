@@ -61,6 +61,16 @@ in
       config = self.nixosConfigurations.inari.config;
     };
     claude-settings = import ../tests/claude-settings.nix {inherit pkgs;};
+    sops-recipients =
+      pkgs.runCommand "sops-recipient-migration" {
+        nativeBuildInputs = [pkgs.age (pkgs.python3.withPackages (ps: [ps.pyyaml]))];
+        SOPS_POLICY = ../.sops.yaml;
+        SOPS_POLICY_TOOL = ../scripts/ops/sops-recipients.py;
+      } ''
+        cp ${../tests/test_sops_recipients.py} test_sops_recipients.py
+        python3 -m unittest test_sops_recipients
+        touch "$out"
+      '';
     firewall-reload = import ../tests/firewall-reload.nix {
       inherit pkgs;
       config = self.nixosConfigurations.inari.config;

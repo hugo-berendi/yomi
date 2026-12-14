@@ -7,6 +7,7 @@ pkgs.mkShell {
       
       (pypkgs: [
         pypkgs.requests
+        pypkgs.pyyaml
       ])
     )
     pkgs.sops # just sops-rekey
