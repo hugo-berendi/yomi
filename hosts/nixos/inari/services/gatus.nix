@@ -113,6 +113,13 @@ in {
       endpoints =
         (map mkEndpoint monitored)
         ++ [
+          {
+            name = "ebisu";
+            group = "Infrastructure";
+            url = "tcp://${(import ../../../../profiles/inventory.nix).ebisu.ipv4}:443";
+            interval = "30s";
+            conditions = ["[CONNECTED] == true"];
+          }
           # {{{ Local-only services (probe via 127.0.0.1 for tight SLA)
           (mkInternalHttp "loki" config.yomi.ports.loki "/ready")
           (mkInternalHttp "forgejo" config.yomi.ports.forgejo "")

@@ -90,11 +90,11 @@ in {
         }
         {
           uid = "inari-ebisu-unreachable";
-          title = "ebisu unreachable";
-          expr = ''yomi:network_loss_ratio{target="ebisu"} > bool 0.5'';
+          title = "ebisu HTTPS port unreachable";
+          expr = ''gatus_results_endpoint_success{group="Infrastructure",name="ebisu"} == bool 0'';
           for = "5m";
           severity = "critical";
-          summary = "ebisu stopped answering pings. The public sites and NetBird run there.";
+          summary = "Inari cannot open a TCP connection to port 443 on ebisu.";
         }
         {
           uid = "inari-internet-loss";

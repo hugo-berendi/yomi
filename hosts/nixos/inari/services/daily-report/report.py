@@ -45,7 +45,11 @@ PROMETHEUS = {
     ),
     "endpoints_down": ("gatus_results_endpoint_success == 0", "name"),
     "failed_units": ('systemd_unit_state{state="failed"} == 1', "name"),
-    "loss_avg_24h": ("avg_over_time(yomi:network_loss_ratio[24h])", "target"),
+    "ping_loss_avg_24h": ("avg_over_time(yomi:network_loss_ratio[24h])", "target"),
+    "ebisu_tcp_443_reachable": (
+        'gatus_results_endpoint_success{group="Infrastructure",name="ebisu"}',
+        None,
+    ),
     "latency_max_24h_seconds": (
         "max_over_time(yomi:network_latency_seconds[24h])",
         "target",
@@ -81,11 +85,14 @@ PROMETHEUS = {
 }
 LOKI = {
     "error_log_lines_24h_top": (
-        'topk(5, sum by (unit) (count_over_time({level="error"}[24h])))',
+        # Docker maps stderr to error even for Loguru INFO and PostgreSQL LOG.
+        'topk(5, sum by (unit) (count_over_time({level="error"} '
+        r"!~ `^(\[INFO\]-|[0-9-]+ [0-9:.]+ (\| INFO +\||[^ ]+ \[[0-9]+\] LOG:  checkpoint (starting|complete):))` [24h])))",
         "unit",
     ),
     "switches_24h": (
-        'sum(count_over_time({unit=~".+"} |= "finished switching to system configuration" [24h]))',
+        'sum(count_over_time({unit="nixos-rebuild-switch-to-configuration.service"} '
+        '|= "finished switching to system configuration" [24h])) or vector(0)',
         None,
     ),
 }
@@ -102,7 +109,9 @@ Last mit Stromverbrauch, Paketverlust nur ins Internet und nicht zur Fritzbox,
 wachsenden RAM eines Dienstes mit seinen Fehlerzeilen. Nenne konkrete Zahlen
 und, wenn etwas zu tun ist, den nächsten Schritt. Behaupte nichts, was nicht
 in den Daten steht; fehlende Werte heißen nur, dass es keine Daten gibt. Ist
-alles in Ordnung, sag das in einem Satz und nenne Verbrauch und Kosten."""
+alles in Ordnung, sag das in einem Satz und nenne Verbrauch und Kosten.
+Ping-Verlust allein belegt keinen Ausfall von ebisu. Beachte den TCP-Test.
+Bei ausgefallenem amaterasu-backup-metrics sind die Backup-Zeitstempel veraltet."""
 
 
 def get_json(url: str, timeout: float = 30) -> dict:

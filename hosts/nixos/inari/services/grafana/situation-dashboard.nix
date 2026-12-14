@@ -263,7 +263,7 @@
       iconColor = "blue";
       target = {
         refId = "Anno";
-        expr = ''{unit=~".+"} |= "finished switching to system configuration"'';
+        expr = ''{unit="nixos-rebuild-switch-to-configuration.service"} |= "finished switching to system configuration"'';
       };
     }
     {

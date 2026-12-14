@@ -71,7 +71,7 @@ lib: let
       description = "Störung: inari unter 5 % freiem RAM oder ebisu nicht erreichbar. Achtung: unter 10 % freiem RAM, Prozesse warten auf Speicher oder ein Sensor über 85 °C.";
       checks = [
         "(min(node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) < bool 0.05) * 2"
-        ''(max(yomi:network_loss_ratio{target="ebisu"}) > bool 0.5) * 2''
+        ''(min(gatus_results_endpoint_success{group="Infrastructure",name="ebisu"}) == bool 0) * 2''
         "min(node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) < bool 0.1"
         "max(rate(node_pressure_memory_waiting_seconds_total[5m])) > bool 0.1"
         "max(node_hwmon_temp_celsius) > bool 85"
