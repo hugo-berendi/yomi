@@ -16,25 +16,19 @@
   # would leave every scan in both places. nextcloud owns the files, so the
   # job runs as nextcloud and writes into the paperless consume directory
   # through the paperless group; the follow-up scan drops the now-missing rows
-  # from Nextcloud's file cache.
+  # from Nextcloud's file cache. The owed-scan markers sit in nextcloud's
+  # persisted home, so a reboot does not forget them.
   paperlessHandoff = pkgs.writeShellApplication {
     name = "nextcloud-to-paperless";
     runtimeInputs = [pkgs.coreutils pkgs.findutils];
-    text = ''
-      shopt -s nullglob
-      for inbox in ${cfg.datadir}/data/*/files/${paperlessInbox}; do
-        user=$(basename "$(dirname "$(dirname "$inbox")")")
-        moved=0
-        for f in "$inbox"/*; do
-          [ -f "$f" ] || continue
-          # Skip files a sync client is still uploading.
-          [ -n "$(find "$f" -mmin -1 -print -quit)" ] && continue
-          mv -n -- "$f" "${consumeDir}/nextcloud-$user-$(basename "$f")" && moved=1
-        done
-        [ "$moved" = 1 ] && { ${occ} files:scan --path="$user/files/${paperlessInbox}" --quiet || true; }
-      done
-      exit 0
-    '';
+    runtimeEnv = {
+      NEXTCLOUD_DATA = "${cfg.datadir}/data";
+      INBOX = paperlessInbox;
+      CONSUME_DIR = consumeDir;
+      STATE_DIR = "${cfg.home}/paperless-handoff";
+      OCC = occ;
+    };
+    text = builtins.readFile ./paperless-handoff.sh;
   };
 in {
   users.users.nextcloud.extraGroups = ["paperless"];

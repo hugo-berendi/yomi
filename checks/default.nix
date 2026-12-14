@@ -7,6 +7,32 @@
   optionsDoc,
 }: let
   hosts = builtins.attrNames self.nixosConfigurations;
+  testSource = paths:
+    pkgs.lib.fileset.toSource {
+      root = ../.;
+      fileset = pkgs.lib.fileset.unions paths;
+    };
+  pythonSource = testSource [
+    ../tests/test_package_repair_request.py
+    ../tests/test_t3code_package_repair.py
+    ../tests/test_t3code_test_workspace.py
+    ../tests/test_t3code_test_transport.py
+    ../tests/test_t3code_vm_bootstrap.py
+    ../tests/test_t3code_vm_provision.py
+    ../scripts/ci/request-package-repair.py
+    ../scripts/ops/t3code-test.py
+    ../scripts/ops/t3code_workspace
+    ../hosts/nixos/inari/services/t3code/repair/launch.py
+    ../hosts/nixos/inari/services/t3code/vm/bootstrap.py
+    ../hosts/nixos/inari/services/t3code/vm/provision.py
+  ];
+  jobsSource = testSource [
+    ../tests/test_service_jobs.py
+    ../hosts/nixos/inari/services/daily-report/report.py
+    ../hosts/nixos/inari/services/media/jellyfin-port.sh
+    ../hosts/nixos/inari/services/media/spotify-sync/tag.sh
+    ../hosts/nixos/inari/services/nextcloud/paperless-handoff.sh
+  ];
   # Scenario tests must be able to select network and unlock options
   # even when the recovery wizard's machine-specific overrides exist.
   inariTestConfiguration = self.nixosConfigurations.inari.extendModules {
@@ -71,15 +97,18 @@ in
       '';
     # Unit tests that load their script from the repository by path.
     python-units = pkgs.runCommand "python-unit-tests" {nativeBuildInputs = [pkgs.python3 pkgs.gitMinimal];} ''
-      cd ${self}
-      PYTHONDONTWRITEBYTECODE=1 python3 -m unittest \
-        tests.test_package_repair_request \
-        tests.test_t3code_package_repair \
-        tests.test_t3code_test_workspace \
-        tests.test_t3code_vm_bootstrap \
-        tests.test_t3code_vm_provision
+      cd ${pythonSource}
+      PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests
       touch "$out"
     '';
+    service-jobs =
+      pkgs.runCommand "inari-service-jobs" {
+        nativeBuildInputs = with pkgs; [python3 bash coreutils findutils gnugrep gnused jq util-linux];
+      } ''
+        cd ${jobsSource}
+        PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tests.test_service_jobs
+        touch "$out"
+      '';
     expose = import ../tests/expose.nix {inherit pkgs self;};
     expose-backup =
       pkgs.runCommand "expose-backup-tests" {
@@ -134,18 +163,25 @@ in
     # Glooko's login and export against intercepted pages in real Chromium,
     # and the n8n workflows run by the installed n8n against local fakes.
     # The scripts find the workflows and the diabetes app beside them in the
-    # repository, so they run from the flake source.
+    # repository. Keep those relative paths without depending on every host.
   }
   // (let
     inherit (myPkgs.diabetes-app) python;
     n8n = self.nixosConfigurations.inari.config.services.n8n.package;
-    script = name: argument:
+    script = name: argument: let
+      source = testSource (
+        [(../tests + "/${name}.py")]
+        ++ pkgs.lib.optional (name != "n8n-webuntis") ../hosts/nixos/inari/services/diabetes
+        ++ pkgs.lib.optional (name == "n8n-diabetes") ../hosts/nixos/inari/services/n8n/workflows/diabetes-weekly.json
+        ++ pkgs.lib.optional (name == "n8n-webuntis") ../hosts/nixos/inari/services/n8n/workflows/webuntis-radicale.json
+      );
+    in
       pkgs.runCommand name {
         # Without a font, text has no size and Playwright calls it invisible.
         FONTCONFIG_FILE = pkgs.makeFontsConf {fontDirectories = [pkgs.dejavu_fonts];};
       } ''
         export HOME=$TMPDIR PYTHONDONTWRITEBYTECODE=1 MPLCONFIGDIR=$TMPDIR/matplotlib
-        ${python}/bin/python ${self}/tests/${name}.py ${argument}
+        ${python}/bin/python ${source}/tests/${name}.py ${argument}
         touch $out
       '';
   in {

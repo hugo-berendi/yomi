@@ -20,13 +20,16 @@ queue=$STATE_DIR/beets-queue
 # the attempts: appending them to the queue tries them again.
 failed=$STATE_DIR/beets-failed
 work=$STATE_DIR/beets-queue.work
+# How many lines of $work are done, so a stopped run resumes after them.
+progress=$STATE_DIR/beets-queue.progress
 lock=$STATE_DIR/beets-queue.lock
 playlist_dir=$MUSIC_DIR/playlists
 mkdir -p "$BEETSDIR"
 
-# An entry beets failed on is retried on the next runs, and then listed in
-# $failed: MusicBrainz answers 503 when busy, and a file dropped from the
-# queue keeps its old tags, often without a cover, while the unit succeeds.
+# An entry that failed, in beets or in fixing its metadata afterwards, is
+# retried on the next runs, and then listed in $failed: MusicBrainz answers
+# 503 when busy, and a file dropped from the queue keeps its old tags, often
+# without a cover, while the unit succeeds.
 max_attempts=3
 
 beet() { command beet -c "$BEETS_CONFIG" "$@"; }
@@ -59,13 +62,12 @@ if [[ ! -e $STATE_DIR/beets-backfilled ]]; then
 fi
 # }}}
 
-# tag CONFIG TIME-LIMIT ATTEMPTS IMPORT-ARGS... PATH
+# tag CONFIG TIME-LIMIT IMPORT-ARGS... PATH
 # Returns 1 when beets or a source failed, so the caller can queue the entry
-# again, and 2 when that was the last attempt.
-# Sets timed_out when the import ran over its time.
+# again. Sets timed_out when the import ran over its time.
 tag() {
-	local cfg=$1 limit=$2 attempts=$3 path=${*: -1} out status=0 retry=0
-	shift 3
+	local cfg=$1 limit=$2 path=${*: -1} out status=0 retry=0
+	shift 2
 	timed_out=0
 	out=$(timeout --kill-after=1m "$limit" \
 		beet -c "$cfg" import -q "$@" 2>&1) || status=$?
@@ -85,28 +87,26 @@ tag() {
 		echo "could not write tags of $path" >&2
 		retry=1
 	fi
-	if ((retry)); then
-		return $((attempts < max_attempts ? 1 : 2))
-	fi
+	return "$retry"
 }
 
-# tag_track ATTEMPTS SPOTIFY-ID PATH
+# tag_track SPOTIFY-ID PATH
 # The exact Spotify track while Spotify answers; otherwise like any song.
 tag_track() {
-	local attempts=$1 id=$2 path=$3 status=0
+	local id=$1 path=$2 status=0
 	if ((spotify_ok)); then
-		tag "$BEETS_SPOTIFY_CONFIG" "$spotify_timeout" "$attempts" \
+		tag "$BEETS_SPOTIFY_CONFIG" "$spotify_timeout" \
 			-s --search-id "$id" "$path" || status=$?
 		if ((! timed_out)); then
 			if ((status == 0)); then
-				drop_stale_ids "$path"
+				drop_stale_ids "$path" || return 1
 			fi
 			return "$status"
 		fi
 		echo "Spotify is not answering; the rest of this run goes without it" >&2
 		spotify_ok=0
 	fi
-	tag "$BEETS_CONFIG" "$import_timeout" "$attempts" -s "$path"
+	tag "$BEETS_CONFIG" "$import_timeout" -s "$path"
 }
 
 # Spotify knows the song, not the release an uploader ripped it from: a hit
@@ -114,11 +114,14 @@ tag_track() {
 # and Navidrome groups albums by those IDs before anything else.
 # shellcheck disable=SC2016 # $data_source and $albumartist are beets templates
 drop_stale_ids() {
-	[[ $(beet ls -f '$data_source' "path:$1") == Spotify ]] || return 0
+	local source artist
+	source=$(beet ls -f '$data_source' "path:$1") || return 1
+	[[ $source == Spotify ]] || return 0
 	local fields=(mb_albumid= mb_releasegroupid= mb_releasetrackid= mb_trackid= mb_albumartistid= comp=false)
 	# "Various Artists" from a compilation rip; Navidrome falls back to the
 	# track artist.
-	[[ $(beet ls -f '$albumartist' "path:$1") != *[Vv]arious* ]] || fields+=(albumartist=)
+	artist=$(beet ls -f '$albumartist' "path:$1") || return 1
+	[[ $artist != *[Vv]arious* ]] || fields+=(albumartist=)
 	beet modify -y "path:$1" "${fields[@]}" >/dev/null
 }
 
@@ -176,25 +179,28 @@ deezer_fix() {
 	fi
 } 9>"$lock"
 touch "$work"
+done_lines=$(cat "$progress" 2>/dev/null || echo 0)
+line=0
 
 # fd 3: beets must not read the work list from stdin.
-# shellcheck disable=SC2094 # sed -i writes a new file; fd 3 keeps the old one
 while IFS=$'\t' read -r -u 3 kind uri path attempts; do
+	line=$((line + 1))
+	((line > done_lines)) || continue
 	attempts=$((${attempts:-0} + 1))
 	# Files inside an album download have no URI of their own; the album
 	# entry tags them together.
 	if [[ -e $path && ($kind != track || $uri == spotify:track:*) ]]; then
 		status=0
 		case $kind in
-		album) tag "$BEETS_CONFIG" "$import_timeout" "$attempts" "$path" ;;
-		single) tag "$BEETS_CONFIG" "$import_timeout" "$attempts" -s "$path" ;;
-		track) tag_track "$attempts" "${uri##*:}" "$path" ;;
+		album) tag "$BEETS_CONFIG" "$import_timeout" "$path" ;;
+		single) tag "$BEETS_CONFIG" "$import_timeout" -s "$path" ;;
+		track) tag_track "${uri##*:}" "$path" ;;
 		deezer)
-			tag "$BEETS_CONFIG" "$import_timeout" "$attempts" -s --search-id "$uri" "$path" &&
+			tag "$BEETS_CONFIG" "$import_timeout" -s --search-id "$uri" "$path" &&
 				deezer_fix "$uri" "$path"
 			;;
 		esac || status=$?
-		if ((status == 1)); then
+		if ((status != 0 && attempts < max_attempts)); then
 			printf '%s\t%s\t%s\t%s\n' "$kind" "$uri" "$path" "$attempts" |
 				flock "$lock" tee -a "$queue" >/dev/null
 		elif ((status != 0)); then
@@ -203,10 +209,12 @@ while IFS=$'\t' read -r -u 3 kind uri path attempts; do
 		fi
 	fi
 	# Done with this entry: a stopped run resumes after it, not from the top.
-	# fd 3 still reads the old file, which sed replaces rather than edits.
-	sed -i 1d "$work"
+	# Counting instead of deleting the line keeps each step constant; new
+	# entries only ever go to the end of $work.
+	echo "$line" >"$progress.tmp" && mv "$progress.tmp" "$progress"
 done 3<"$work"
-rm -f "$work"
+# The count first: left alone, it would skip entries of the next work list.
+rm -f "$progress" "$work"
 
 # {{{ Playlists
 # Songs sockseek listed as failed may be in the library after all; see

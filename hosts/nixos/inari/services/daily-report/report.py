@@ -11,7 +11,9 @@ With --print the report goes to stdout instead of ntfy.
 
 import json
 import os
+import signal
 import sys
+import time
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
@@ -24,6 +26,15 @@ AREAS = {
     "hosts": "Hosts",
 }
 MARKS = {0: "✓", 1: "!", 2: "✗"}
+
+# systemd stops the unit after TimeoutStartSec=5m, and then nothing is sent.
+# Every request gets what is left of TIME_LIMIT, which keeps a margin for
+# Python's start; queries and summary stop DELIVERY_SECONDS early so the push
+# still goes out. The summary is optional: with less than MIN_SUMMARY_SECONDS
+# left the report goes without it.
+TIME_LIMIT = 280
+DELIVERY_SECONDS = 30
+MIN_SUMMARY_SECONDS = 15
 
 # name -> (query, label that names each series, or None for a single value)
 PROMETHEUS = {
@@ -114,18 +125,48 @@ Ping-Verlust allein belegt keinen Ausfall von ebisu. Beachte den TCP-Test.
 Bei ausgefallenem amaterasu-backup-metrics sind die Backup-Zeitstempel veraltet."""
 
 
-def get_json(url: str, timeout: float = 30) -> dict:
+class Deadline:
+    def __init__(self, seconds: float, clock=time.monotonic):
+        self.clock = clock
+        self.end = clock() + seconds
+
+    def left(self, reserve: float = 0) -> float:
+        return self.end - reserve - self.clock()
+
+
+def _expire(_signum, _frame):
+    raise TimeoutError("Zeitlimit erreicht")
+
+
+def bounded(seconds: float, function, *args):
+    """function(*args, timeout=seconds), stopped after seconds in total.
+
+    urlopen's timeout applies to each read, so a server that answers slowly
+    but steadily would outlast it on its own.
+    """
+    signal.signal(signal.SIGALRM, _expire)
+    signal.setitimer(signal.ITIMER_REAL, seconds)
+    try:
+        return function(*args, timeout=seconds)
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+
+
+def get_json(url: str, timeout: float) -> dict:
     with urlopen(url, timeout=timeout) as response:
         return json.load(response)
 
 
-def collect(base: str, queries: dict) -> dict:
+def collect(base: str, queries: dict, deadline: Deadline) -> dict:
     facts = {}
     for name, (query, by) in queries.items():
+        seconds = min(30, deadline.left(DELIVERY_SECONDS))
+        if seconds < 1:
+            facts[name] = "Abfrage übersprungen: Zeitlimit"
+            continue
         try:
-            result = get_json(f"{base}/query?{urlencode({'query': query})}")["data"][
-                "result"
-            ]
+            url = f"{base}/query?{urlencode({'query': query})}"
+            result = bounded(seconds, get_json, url)["data"]["result"]
         except (OSError, ValueError, KeyError) as error:
             facts[name] = f"Abfrage fehlgeschlagen: {error}"
             continue
@@ -150,7 +191,7 @@ def lights(facts: dict) -> str:
     )
 
 
-def summarize(facts: dict, env: dict) -> str:
+def summarize(facts: dict, env: dict, timeout: float) -> str:
     with open(env["PROXY_KEY_FILE"], encoding="utf-8") as handle:
         key = handle.read().strip()
     body = {
@@ -166,11 +207,11 @@ def summarize(facts: dict, env: dict) -> str:
         headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
         method="POST",
     )
-    with urlopen(request, timeout=180) as response:
+    with urlopen(request, timeout=timeout) as response:
         return json.load(response)["choices"][0]["message"]["content"].strip()
 
 
-def publish(env: dict, title: str, message: str, priority: int) -> None:
+def publish(env: dict, title: str, message: str, priority: int, timeout: float) -> None:
     headers = {"Title": title, "Priority": str(priority), "Tags": "bar_chart"}
     if env.get("NTFY_TOKEN"):
         headers["Authorization"] = f"Bearer {env['NTFY_TOKEN']}"
@@ -180,18 +221,23 @@ def publish(env: dict, title: str, message: str, priority: int) -> None:
         headers=headers,
         method="POST",
     )
-    with urlopen(request, timeout=30):
+    with urlopen(request, timeout=timeout):
         pass
 
 
-def main() -> None:
+def main(deadline: Deadline | None = None) -> None:
     env = os.environ
-    facts = collect(f"{env['PROMETHEUS_URL']}/api/v1", PROMETHEUS)
-    facts |= collect(f"{env['LOKI_URL']}/loki/api/v1", LOKI)
-    try:
-        summary = summarize(facts, env)
-    except (OSError, ValueError, KeyError, IndexError) as error:
-        summary = f"Keine KI-Zusammenfassung ({error}). Details im Lagebild."
+    deadline = deadline or Deadline(TIME_LIMIT)
+    facts = collect(f"{env['PROMETHEUS_URL']}/api/v1", PROMETHEUS, deadline)
+    facts |= collect(f"{env['LOKI_URL']}/loki/api/v1", LOKI, deadline)
+    seconds = min(180, deadline.left(DELIVERY_SECONDS))
+    if seconds < MIN_SUMMARY_SECONDS:
+        summary = "Keine KI-Zusammenfassung (Zeitlimit). Details im Lagebild."
+    else:
+        try:
+            summary = bounded(seconds, summarize, facts, env)
+        except (OSError, ValueError, KeyError, IndexError) as error:
+            summary = f"Keine KI-Zusammenfassung ({error}). Details im Lagebild."
     message = f"{lights(facts)}\n{summary}"
     status = facts.get("area_status")
     worst = max(status.values(), default=0) if isinstance(status, dict) else 0
@@ -199,7 +245,9 @@ def main() -> None:
         print(message)
         return
     # Low priority unless something is red; alerts carry the urgent news.
-    publish(env, "Lagebericht inari", message, 3 if worst >= 2 else 2)
+    seconds = max(1, min(DELIVERY_SECONDS, deadline.left()))
+    priority = 3 if worst >= 2 else 2
+    bounded(seconds, publish, env, "Lagebericht inari", message, priority)
 
 
 if __name__ == "__main__":

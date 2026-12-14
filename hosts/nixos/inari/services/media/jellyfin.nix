@@ -55,12 +55,13 @@
   };
   systemd.services.jellyfin = lib.mkIf config.services.jellyfin.enable {
     preStart = let
-      port = toString config.yomi.ports.jellyfin;
-      networkXml = "${config.services.jellyfin.configDir}/network.xml";
+      setPort = pkgs.writeShellApplication {
+        name = "jellyfin-port";
+        runtimeInputs = [pkgs.coreutils pkgs.gnugrep pkgs.gnused];
+        text = builtins.readFile ./jellyfin-port.sh;
+      };
     in ''
-      if [ -f "${networkXml}" ]; then
-        ${lib.getExe pkgs.gnused} -i 's|<InternalHttpPort>[0-9]*</InternalHttpPort>|<InternalHttpPort>${port}</InternalHttpPort>|' "${networkXml}"
-      fi
+      ${lib.getExe setPort} ${config.services.jellyfin.configDir}/network.xml ${toString config.yomi.ports.jellyfin}
     '';
   };
   # }}}
