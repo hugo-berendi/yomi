@@ -208,9 +208,15 @@ def decide(manifest, digest, state, current):
         raise Rejected(
             f"Two different manifests claim sequence {manifest['sequence']}; investigate the publisher"
         )
-    if current != manifest["toplevel"] and state["status"] == "ready":
+    # Once a switch completed, any other running system was chosen by hand.
+    # Only "activating" means our own switch was interrupted.
+    if current != manifest["toplevel"] and state["status"] in {
+        "ready",
+        "activated",
+        "unready",
+    }:
         raise Held(
-            "The running system differs from the last ready release, so someone "
+            "The running system differs from the accepted release, so someone "
             "switched by hand. Publish a newer release instead of fighting it."
         )
     # An interrupted switch may have moved /run/current-system already.

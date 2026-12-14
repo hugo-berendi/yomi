@@ -192,6 +192,32 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(retry, [f"readiness {self.new.name}"])
         self.assertEqual(self.f.state()["status"], "ready")
 
+    def test_manual_rollback_after_unready_release_is_held(self):
+        self.f.publish(self.new)
+        (self.f.root / "unready").touch()
+        self.assertEqual(self.f.apply(), release.EXIT_UNREADY)
+        os.unlink(self.f.current)
+        self.f.current.symlink_to(self.f.old)
+
+        with self.assertRaisesRegex(release.Held, "differs from the accepted release"):
+            self.f.apply()
+        self.assertEqual(os.path.realpath(self.f.current), str(self.f.old))
+
+    def test_manual_rollback_after_completed_switch_is_held(self):
+        # Readiness never ran (the unit was killed), so the state stays
+        # "activated"; a later manual rollback must still win.
+        self.f.publish(self.new)
+        self.assertEqual(self.f.apply(), 0)
+        path = Path(self.f.config["stateDir"]) / "state.json"
+        path.write_text(json.dumps(self.f.state() | {"status": "activated"}))
+        os.unlink(self.f.current)
+        self.f.current.symlink_to(self.f.old)
+        before = len(self.f.calls())
+        with self.assertRaises(release.Held):
+            self.f.apply()
+        self.assertEqual(self.f.calls()[before:], [])
+        self.assertEqual(os.path.realpath(self.f.current), str(self.f.old))
+
     def test_interrupted_switch_is_activated_again(self):
         self.f.publish(self.new)
         (self.f.root / "switch-fails").touch()
