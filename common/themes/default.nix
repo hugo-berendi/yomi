@@ -31,7 +31,7 @@
   currentTheme =
     if isDesktop
     then themes.${desktopStyle.theme}
-    else themes.cloudcore;
+    else themes.rosepine-moon;
 in {
   _module.args.desktopStyle =
     if isDesktop
