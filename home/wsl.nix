@@ -5,7 +5,7 @@
 }: {
   home = {
     sessionVariables = {
-      BROWSER = "wslview";
+      BROWSER = lib.getExe pkgs.wsl-open;
     };
     packages = with pkgs; [
       # {{{ Nix tooling

@@ -79,7 +79,8 @@
       {
         map = ["index"];
         key = "S";
-        action = "<shell-escape>mbsync -a<enter><shell-escape>notmuch new<enter>";
+        # notmuch's preNew hook runs mbsync.
+        action = "<shell-escape>notmuch new<enter>";
       }
       # }}}
       # # {{{ show only messages matching a notmuch pattern
