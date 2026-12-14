@@ -36,6 +36,11 @@
   skipsSignIn = vhost: path: lib.hasInfix "auth_request off;" (vhost.locations.${path}.extraConfig or "");
   beszel = live.services.nginx.virtualHosts.${live.yomi.web.at.monitoring.host};
   checks = [
+    (live.yomi.web.at.paperless.authentication == "application"
+      && !(live.services.paperless.settings ? PAPERLESS_AUTO_LOGIN_USERNAME))
+    (!(live.yomi.web.at ? loki)
+      && live.services.loki.configuration.server.http_listen_address == "127.0.0.1")
+    (signsIn live "code")
     (valid nginx && nginx.yomi.nginx.at.web-fixture.port == 19250 && !(nginx.yomi.expose.at ? web-fixture))
     (valid pangolin && pangolin.yomi.expose.at.web-fixture.port == 19250 && !(pangolin.yomi.nginx.at ? web-fixture))
     (!valid missingGatewayAuth)

@@ -13,6 +13,9 @@
     enable = true;
     configuration = {
       server.http_listen_port = config.yomi.ports.loki;
+      # Alloy, Grafana and the watchdog all run locally. Loki has no login.
+      server.http_listen_address = "127.0.0.1";
+      server.grpc_listen_address = "127.0.0.1";
       auth_enabled = false;
 
       ingester = {
@@ -73,14 +76,7 @@
   };
 
   # }}}
-  # {{{ Networking & persistence
-  # auth_enabled = false above: Loki itself checks nobody.
-  yomi.web.at.loki = {
-    port = config.services.loki.configuration.server.http_listen_port;
-    transport = "nginx";
-    authentication = "none";
-  };
-
+  # {{{ Persistence
   yomi.persistence.at.state.apps.loki.directories = [
     {
       directory = config.services.loki.dataDir;

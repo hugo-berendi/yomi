@@ -2,12 +2,11 @@
   port = config.yomi.ports.opencode;
   pilot = config.yomi.pilot.name;
 in {
-  # opencode runs without a server password: anyone on the LAN can drive an
-  # agent session as the pilot.
+  # The local T3 pairing file is optional. Require Pocket ID at the LAN proxy.
   yomi.web.at.code = {
     inherit port;
     transport = "nginx";
-    authentication = "none";
+    authentication = "proxy";
     homepage = {
       group = "Tooling";
       name = "OpenCode";
