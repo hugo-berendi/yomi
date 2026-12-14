@@ -63,5 +63,18 @@ pkgs.testers.runNixOSTest {
     machine.succeed("zpool import -N -d /dev/vdb2 zroot")
     machine.fail("zfs list zroot/recovered")
     machine.succeed("zpool export zroot")
+    manifest_root = "python3 -c 'import sys; sys.path.insert(0, \"/etc\"); import recover; print(recover.load_manifest(sys.argv[1], \"/run/identity\")[\"root\"])'"
+    machine.succeed(f"test $({manifest_root} /backup) = zroot")
+    # A second migration starts from the restored layout: a plain zroot with the
+    # encrypted installation in zroot/recovered. It must not nest a second time.
+    machine.succeed("mkdir -p /backup2; python3 -c 'import sys; sys.path.insert(0, \"/etc\"); import recover; from pathlib import Path; recover.atomic_json(Path(\"/backup2/work.json\"), {\"format\": 1, \"complete\": False, \"image\": [], \"artifacts\": {}, \"recipient\": recover.recipient(\"/run/identity\")})'")
+    machine.succeed("yomi-recover backup --source /dev/vdc --bundle /backup2 --identity /run/identity --confirm vdc", timeout=900)
+    machine.succeed(f"test $({manifest_root} /backup2) = zroot/recovered")
+    machine.succeed("yomi-recover restore-zfs --target /dev/vdb --bundle /backup2 --identity /run/identity --confirm vdb --no-install", timeout=900)
+    machine.succeed("set -e; grep -qx 'persisted sentinel' /mnt/persist/data/sentinel; grep -qx 'state sentinel' /mnt/persist/state/sentinel")
+    machine.succeed("zfs list -t snapshot zroot/recovered@blank; test $(zfs get -H -o value encryptionroot zroot/recovered/root/persist/state) = zroot/recovered")
+    machine.fail("zfs list zroot/recovered/recovered")
+    machine.succeed("test -s /mnt/boot/zroot-recovery-key.age")
+    machine.succeed("yomi-recover release-target --target /dev/vdb --confirm vdb")
   '';
 }

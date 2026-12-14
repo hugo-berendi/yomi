@@ -7,6 +7,8 @@ pkgs.mkShell {
     nix
     home-manager
     git
+    age
+    openssh
     python3
   ];
 }

@@ -337,17 +337,39 @@ export-keys:
   #!/usr/bin/env bash
   set -euo pipefail
 
-  sudo scripts/recovery/kagutsuchi.sh open
+  helper=scripts/recovery/kagutsuchi.sh
+  # Lock the stick afterwards, also after a failure, but only if this recipe
+  # unlocked it.
+  release=""
+  if ! mountpoint -q /kagutsuchi; then
+    release=close
+    if [[ -e /dev/mapper/kagutsuchi ]]; then release=unmount; fi
+  fi
+  cleanup() {
+    status=$?
+    if [[ -n $release ]]; then sudo "$helper" "$release" || status=1; fi
+    exit "$status"
+  }
+  trap cleanup EXIT
+  # open refuses a mount or mapper not backed by the stick's LUKS UUID, so the
+  # private keys below cannot land on another disk.
+  sudo "$helper" open
 
-  dir=/kagutsuchi/secrets/{{hostname}}/
-  sudo mkdir -p $dir
+  dir=/kagutsuchi/secrets/{{hostname}}
+  sudo install -d -m 700 "$dir"
+  sudo install -m 600 "$HOME/.config/sops/age/keys.txt" "$dir/pilot.age"
+  # The pilot's identities only; the installers give every id* to the pilot.
+  for key in /persist/state/etc/ssh/ssh_host_* "$HOME"/.ssh/id*; do
+    case "$key" in
+    *.pub) sudo install -m 644 "$key" "$dir/" ;;
+    *) sudo install -m 600 "$key" "$dir/" ;;
+    esac
+  done
 
-  sudo cp /persist/state/etc/ssh/ssh* $dir
-  sudo cp /home/*/.ssh/id* $dir
-
-  sudo touch $dir/disk.key
-  sudo scripts/recovery/kagutsuchi.sh close
-  echo "💫 Don't forget to provide a disk encryption key!"
+  # The installers refuse an empty or malformed disk.key before erasing anything.
+  if ! sudo test -s "$dir/disk.key"; then
+    echo "💫 Don't forget to provide a disk encryption key at $dir/disk.key"
+  fi
 # }}}
 # {{{ DNS
 [doc("Prints the differences between the current and desired DNS records")]

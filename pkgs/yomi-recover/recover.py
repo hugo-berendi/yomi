@@ -23,7 +23,18 @@ FORMAT = 1
 MIB = 1024 * 1024
 CHUNK = 1024 * MIB
 KEY = "/kagutsuchi/age/yomi-recovery.txt"
+KEYS = Path("/kagutsuchi/secrets/inari")
+# The LUKS header UUID of kagutsuchi; scripts/recovery/kagutsuchi.sh uses the same.
+KEY_DEVICE = "/dev/disk/by-uuid/40ed3eaf-4232-4961-b87b-88b2f998ec10"
 ROOT = "zroot/recovered"
+# Datasets below the encrypted root and where the installation mounts them.
+LAYOUT = {
+    "": "/",
+    "/root/local/nix": "/nix",
+    "/root/local/cache": "/persist/local/cache",
+    "/root/persist/data": "/persist/data",
+    "/root/persist/state": "/persist/state",
+}
 # Read by scripts/ops/release-upgrade.py on the recovered host; keep the format in step.
 RELEASE_HOLD = "persist/state/var/lib/yomi-release/hold.json"
 
@@ -99,7 +110,25 @@ def disk_info(device):
     require(len(matches) == 1, f"Cannot identify {device} unambiguously.")
     info = matches[0]
     require(info["type"] in ("disk", "loop"), "Select a whole disk.")
+    info["rdev"] = os.stat(device).st_rdev
     return info
+
+
+def same_disk(path, info, bundle=None, idle=True):
+    """Re-read the disk after confirmation, right before writing to it.
+
+    A replugged or renumbered disk can appear under the confirmed path while
+    the operator types the serial.
+    """
+    current = disk_info(path)
+    require(
+        current["name"] == info["name"]
+        and current["rdev"] == info["rdev"]
+        and current.get("model") == info.get("model")
+        and fingerprint(current) == fingerprint(info),
+        "The selected disk changed after confirmation. Nothing was written.",
+    )
+    return idle_disk(current, bundle) if idle else current
 
 
 def descendants(info):
@@ -358,14 +387,132 @@ def command_artifact(bundle, name, public_key, *args):
         process.wait()
 
 
-def check_recovery_key(identity, encrypted_key, root):
-    with tempfile.TemporaryDirectory(prefix="yomi-key-check-", dir="/run") as directory:
+def check_passphrase(data, name):
+    # ZFS reads one line from a passphrase keyfile and needs 8 to 512 bytes of it.
+    line = data.split(b"\n", 1)[0]
+    require(
+        8 <= len(line) <= 512,
+        f"{name} is not a usable ZFS passphrase (its first line must be 8 to 512 bytes).",
+    )
+
+
+def check_ssh_key(path, host=False):
+    path = Path(path)
+    require(path.is_file(), f"Missing install-time key: {path}")
+    with path.open("rb") as handle:
+        header = handle.readline()
+        # -l reads only the public half, so it would also accept a public key file.
+        require(b"PRIVATE KEY-----" in header, f"{path} is not a private key.")
+        handle.seek(0)
+        # sshd needs a host key without a passphrase; -y proves it opens with none.
+        # Pilot keys may have one. -l on a path would read the neighbouring .pub
+        # instead; on /dev/stdin it parses this file, passphrase or not.
+        command = (
+            ["ssh-keygen", "-y", "-P", "", "-f", str(path)]
+            if host
+            else ["ssh-keygen", "-l", "-f", "/dev/stdin"]
+        )
+        checked = subprocess.run(
+            command, stdin=handle, capture_output=True, text=True, check=False
+        )
+    require(
+        checked.returncode == 0
+        and (not host or checked.stdout.startswith("ssh-ed25519 ")),
+        f"{path} is not a valid "
+        + ("unencrypted Ed25519 host key." if host else "SSH private key."),
+    )
+
+
+def check_install_keys(keys, identities):
+    """Reject unusable key material before anything is erased."""
+    disk_key = Path(keys) / "disk.key"
+    require(disk_key.is_file(), f"Missing install-time key: {disk_key}")
+    check_passphrase(disk_key.read_bytes(), str(disk_key))
+    age_key = Path(keys) / "pilot.age"
+    require(
+        age_key.is_file()
+        and subprocess.run(
+            ["age-keygen", "-y", age_key], capture_output=True, check=False
+        ).returncode
+        == 0,
+        "Missing or invalid Home Manager age identity on the key stick.",
+    )
+    check_ssh_key(Path(keys) / "ssh_host_ed25519_key", host=True)
+    for name in identities:
+        check_ssh_key(Path(keys) / name)
+
+
+@contextlib.contextmanager
+def recovery_keyfile(identity, encrypted_key):
+    # Decrypted disk keys live only on the ISO's tmpfs, never on raid5pool.
+    with tempfile.TemporaryDirectory(prefix="yomi-key-", dir="/run") as directory:
         key = Path(directory) / "disk.key"
         with key.open("wb") as handle:
             run("age", "-d", "-i", identity, encrypted_key, stdout=handle)
-        require(key.stat().st_size > 0, "The recovered disk key is empty.")
+        check_passphrase(key.read_bytes(), "The recovered disk key")
+        yield key
+
+
+def check_recovery_passphrase(identity, encrypted_key):
+    with recovery_keyfile(identity, encrypted_key):
+        pass
+
+
+def check_recovery_key(identity, encrypted_key, root):
+    with recovery_keyfile(identity, encrypted_key) as key:
         # -n validates the supplied key without changing the pool's loaded key.
         run("zfs", "load-key", "-n", "-L", "file://" + str(key), root)
+
+
+RECOVERY_TREES = ["boot", "persist/state/etc/ssh", "persist/state/etc/secrets/initrd"]
+SECRETS = ["backup_password", "rendered/restic-b2.env", "rendered/restic-b2-repository"]
+
+
+def recovery_archive(root="/"):
+    """tar arguments for the recovery material, stored under its logical paths.
+
+    /run/secrets links to the current sops generation. Entering it with -C
+    follows that one link; -h would also follow every link inside the trees.
+    """
+    root = Path(root)
+    for name in RECOVERY_TREES + [f"run/secrets/{n}" for n in SECRETS]:
+        require((root / name).exists(), f"Recovery material missing: /{name}")
+    names = "\\|".join(re.escape(n) for n in SECRETS)
+    return [
+        "tar",
+        f"--transform=s,^\\({names}\\)$,run/secrets/\\1,",
+        "-cf",
+        "-",
+        "-C",
+        root,
+        *RECOVERY_TREES,
+        "-C",
+        root / "run/secrets",
+        *SECRETS,
+    ]
+
+
+def flake_archive(repo, *flags):
+    return json.loads(
+        output(
+            "nix",
+            "flake",
+            "archive",
+            "--json",
+            *flags,
+            "--no-write-lock-file",
+            "--accept-flake-config",
+            str(repo),
+        )
+    )
+
+
+def make_writable(tree):
+    """Store paths are read-only; the recovery checkout gains generated files."""
+    for directory, _, files in os.walk(tree):
+        for path in [directory, *(os.path.join(directory, f) for f in files)]:
+            if not os.path.islink(path):
+                os.chmod(path, os.stat(path).st_mode | stat.S_IWUSR)
 
 
 def prepare(args):
@@ -383,17 +530,7 @@ def prepare(args):
             not (bundle / "manifest.json.age").exists(),
             "A completed bundle already exists. Use a new directory.",
         )
-        archive = json.loads(
-            output(
-                "nix",
-                "flake",
-                "archive",
-                "--json",
-                "--no-write-lock-file",
-                "--accept-flake-config",
-                str(repo),
-            )
-        )
+        archive = flake_archive(repo)
         paths = set()
 
         def collect(node):
@@ -410,6 +547,9 @@ def prepare(args):
             "recipient": public_key,
             "created": datetime.datetime.now(datetime.UTC).isoformat(),
             "revision": output("git", "-C", repo, "rev-parse", "HEAD"),
+            # Restores rebuild this store path from the config artifact and compare.
+            "flake": archive["path"],
+            "root": root,
         }
         manifest["artifacts"]["inputs"] = command_artifact(
             bundle,
@@ -419,41 +559,24 @@ def prepare(args):
             "--export",
             *sorted(paths),
         )
+        # The flake source holds tracked files only: no untracked notes, keys or
+        # result links from the working tree. The store deduplicates identical
+        # files and symlinks as hard links; extracting those as links would
+        # point every CLAUDE.md at whichever file tar archived first.
         manifest["artifacts"]["config"] = command_artifact(
             bundle,
             "config.tar.zst.age",
             public_key,
             "tar",
-            "--exclude=.git",
-            "--exclude=result",
-            "--exclude=result-*",
+            "--hard-dereference",
             "-C",
-            repo,
+            archive["path"],
             "-cf",
             "-",
             ".",
         )
-        recovery = [
-            "boot",
-            "persist/state/etc/ssh",
-            "persist/state/etc/secrets/initrd",
-            "run/secrets/backup_password",
-            "run/secrets/rendered/restic-b2.env",
-            "run/secrets/rendered/restic-b2-repository",
-        ]
-        for name in recovery:
-            require((Path("/") / name).exists(), f"Recovery material missing: /{name}")
         manifest["artifacts"]["recovery"] = command_artifact(
-            bundle,
-            "recovery.tar.zst.age",
-            public_key,
-            "tar",
-            "-h",
-            "-C",
-            "/",
-            "-cf",
-            "-",
-            *recovery,
+            bundle, "recovery.tar.zst.age", public_key, *recovery_archive()
         )
         for entry in manifest["artifacts"].values():
             check_artifact(bundle, entry, args.identity)
@@ -461,6 +584,20 @@ def prepare(args):
         print(
             "Prepared and decrypted the recovery material. Shut down cleanly and take the final backup from the ISO."
         )
+
+
+def encrypted_root(pool):
+    """The dataset that holds the installation: the pool, or zroot/recovered."""
+    suffix = "/root/persist/state"
+    names = output("zfs", "list", "-H", "-o", "name", "-r", pool).splitlines()
+    roots = [n.removesuffix(suffix) for n in names if n.endswith(suffix)]
+    require(len(roots) == 1, f"Cannot identify the installation root in {pool}.")
+    root = roots[0]
+    require(
+        output("zfs", "get", "-H", "-o", "value", "encryptionroot", root) == root,
+        f"{root} is not its own encryption root.",
+    )
+    return root
 
 
 @contextlib.contextmanager
@@ -578,7 +715,15 @@ def backup(args):
         manifest["image_captured"] = True
         atomic_json(bundle / "work.json", manifest)
         with source_pool(info, args.pool):
-            snap = f"{args.pool}@{manifest['snapshot']}"
+            # After one ZFS migration the installation lives in zroot/recovered
+            # below a plain pool; sending the pool would nest it a second time.
+            root = encrypted_root(args.pool)
+            require(
+                manifest.setdefault("root", root) == root,
+                f"Prepare recorded root {manifest['root']}, but the SSD holds {root}.",
+            )
+            atomic_json(bundle / "work.json", manifest)
+            snap = f"{root}@{manifest['snapshot']}"
             if subprocess.run(
                 ["zfs", "list", "-H", "-t", "snapshot", snap],
                 stdout=subprocess.DEVNULL,
@@ -588,7 +733,7 @@ def backup(args):
                 run("zfs", "snapshot", "-r", snap)
             require(
                 subprocess.run(
-                    ["zfs", "list", "-H", "-t", "snapshot", f"{args.pool}@blank"],
+                    ["zfs", "list", "-H", "-t", "snapshot", f"{root}@blank"],
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                     check=False,
@@ -661,6 +806,20 @@ def backup(args):
         )
 
 
+def open_target(info):
+    # O_EXCL makes the kernel refuse a block device that is mounted or claimed.
+    fd = os.open(info["name"], os.O_RDWR | os.O_EXCL)
+    try:
+        require(
+            os.fstat(fd).st_rdev == info["rdev"],
+            "The opened device is not the confirmed disk. Nothing was written.",
+        )
+        return os.fdopen(fd, "r+b", buffering=0)
+    except BaseException:
+        os.close(fd)
+        raise
+
+
 def restore_image(args):
     bundle = Path(args.bundle).resolve()
     with lock(bundle):
@@ -679,6 +838,7 @@ def restore_image(args):
             "ERASE the selected disk and restore every byte of the original SSD",
             args.confirm,
         )
+        info = same_disk(args.target, info, bundle)
         # Keep journal outside the target. Always validate already-written chunks.
         state_path = bundle / "image-restore.json"
         state = {
@@ -694,7 +854,7 @@ def restore_image(args):
                 "Restore journal belongs to a different disk or backup.",
             )
             state = previous
-        with open(info["name"], "r+b", buffering=0) as target:
+        with open_target(info) as target:
             for entry in manifest["image"]:
                 target.seek(entry["offset"])
                 if entry["file"] in state["chunks"]:
@@ -747,22 +907,25 @@ def unpack_artifact(bundle, entry, identity, directory):
 def checkout(args, manifest, directory):
     repo = Path(directory) / "config"
     unpack_artifact(args.bundle, manifest["artifacts"]["config"], args.identity, repo)
+    make_writable(repo)
     with decrypt_stream(
         artifact_path(args.bundle, manifest["artifacts"]["inputs"]), args.identity
     ) as reader:
         run("nix-store", "--import", stdin=reader)
-    run("git", "-C", repo, "init", "-q")
-    run("git", "-C", repo, "add", "--all")
-    run(
-        "nix",
-        "flake",
-        "archive",
-        "--offline",
-        "--no-write-lock-file",
-        "--accept-flake-config",
-        repo,
+    git_tree(repo)
+    path = flake_archive(repo, "--offline")["path"]
+    # Older bundles archived the working tree and recorded no flake path.
+    require(
+        manifest.get("flake") in (None, path),
+        "The unpacked configuration differs from the flake source that was archived.",
     )
     return repo
+
+
+def git_tree(repo):
+    # --force: a tracked file can match .gitignore and must stay in the flake.
+    run("git", "-C", repo, "init", "-q")
+    run("git", "-C", repo, "add", "--all", "--force")
 
 
 def stable_device(info):
@@ -832,52 +995,67 @@ def recovery_mountpoint(path, empty=False):
     return path
 
 
-def clear_stale_zfs_labels(info):
+def clear_stale_zfs_labels(path, info, bundle=None):
     # Disko's disk-deactivate helper destroys pools by label name. A stale label
     # on an idle disk must never make it destroy a retained pool on other disks.
-    idle_disk(info)
+    info = same_disk(path, info, bundle)
     for node in records([info]):
         if node.get("fstype") == "zfs_member":
             run("zpool", "labelclear", "-f", node["name"])
+    return info
+
+
+def mount_source(path):
+    mounted = subprocess.run(
+        ["findmnt", "-n", "-o", "SOURCE", "--mountpoint", str(path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return mounted.stdout.strip() if mounted.returncode == 0 else None
+
+
+def target_esp(info):
+    esp = [n for n in records([info]) if n.get("fstype") == "vfat"]
+    require(len(esp) == 1, "Cannot identify the target ESP.")
+    return esp[0]["name"]
+
+
+def check_mounts(mountpoint, root, esp):
+    """Every filesystem at or below the recovery root must be one this restore made."""
+    mountpoint = Path(mountpoint)
+    expected = {
+        mountpoint / location.lstrip("/"): root + suffix
+        for suffix, location in LAYOUT.items()
+    }
+    expected[mountpoint / "boot"] = str(Path(esp).resolve())
+    mounts = json.loads(output("findmnt", "--json", "--list", "-o", "TARGET,SOURCE"))
+    for mount in mounts["filesystems"]:
+        target = Path(mount["target"])
+        if not target.is_relative_to(mountpoint):
+            continue
+        source = mount["source"]
+        if source.startswith("/dev/"):
+            source = str(Path(source).resolve())
+        require(
+            expected.get(target) == source,
+            f"Unexpected filesystem at {target}: {mount['source']}",
+        )
 
 
 def mount_root(root, identity, boot, mountpoint):
     mountpoint = Path(mountpoint)
     mountpoint.mkdir(parents=True, exist_ok=True)
-    # Decrypted disk keys live only on the ISO's tmpfs, never on raid5pool.
     if output("zfs", "get", "-H", "-o", "value", "keystatus", root) != "available":
-        with tempfile.TemporaryDirectory(prefix="yomi-key-", dir="/run") as directory:
-            keyfile = Path(directory) / "disk.key"
-            with keyfile.open("wb") as handle:
-                run(
-                    "age",
-                    "-d",
-                    "-i",
-                    identity,
-                    Path(boot) / "zroot-recovery-key.age",
-                    stdout=handle,
-                )
-            run("zfs", "load-key", "-L", f"file://{keyfile}", root)
-    locations = {
-        root: "/",
-        root + "/root/local/nix": "/nix",
-        root + "/root/local/cache": "/persist/local/cache",
-        root + "/root/persist/data": "/persist/data",
-        root + "/root/persist/state": "/persist/state",
-    }
-    for dataset, location in locations.items():
+        with recovery_keyfile(identity, Path(boot) / "zroot-recovery-key.age") as key:
+            run("zfs", "load-key", "-L", f"file://{key}", root)
+    for suffix, location in LAYOUT.items():
+        dataset = root + suffix
         target = mountpoint / location.lstrip("/")
         target.mkdir(parents=True, exist_ok=True)
-        mounted = subprocess.run(
-            ["findmnt", "-n", "-o", "SOURCE", "--mountpoint", target],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if mounted.returncode == 0:
-            require(
-                mounted.stdout.strip() == dataset, f"Unexpected filesystem at {target}."
-            )
+        source = mount_source(target)
+        if source is not None:
+            require(source == dataset, f"Unexpected filesystem at {target}.")
         else:
             run("mount", "-t", "zfs", "-o", "zfsutil", dataset, target)
     (mountpoint / "boot").mkdir(exist_ok=True)
@@ -946,7 +1124,36 @@ def hold_releases(mountpoint, reason):
     return hold
 
 
-def adapt_install(args, repo, info, root, mountpoint):
+def build_config(repo, info, root, args):
+    """Write this disk's overrides and hardware, then build the whole system.
+
+    Runs before any confirmation, so a key, input or build failure stops the
+    workflow while the target is still untouched.
+    """
+    require(
+        not args.tpm or Path("/dev/tpmrm0").exists(),
+        "No TPM available. Choose manual unlocking.",
+    )
+    overrides(repo, info, root, args)
+    # Without filesystems, detection reads only this machine's hardware, so the
+    # target need not be mounted yet.
+    generated = output(
+        "nixos-generate-config", "--no-filesystems", "--show-hardware-config"
+    )
+    require(bool(generated), "Hardware generation produced nothing.")
+    (repo / "hosts/nixos/inari/hardware/generated.nix").write_text(generated + "\n")
+    run("git", "-C", repo, "add", "hosts/nixos/inari/hardware/generated.nix")
+    return output(
+        "nix",
+        "build",
+        "--no-link",
+        "--print-out-paths",
+        "--accept-flake-config",
+        f"{repo}#nixosConfigurations.inari.config.system.build.toplevel",
+    )
+
+
+def adapt_install(args, repo, mountpoint, system):
     mountpoint = Path(mountpoint)
     hold_releases(
         mountpoint,
@@ -959,20 +1166,9 @@ def adapt_install(args, repo, info, root, mountpoint):
         "Missing independently encrypted ZFS recovery key.",
     )
     if args.tpm:
-        require(
-            Path("/dev/tpmrm0").exists(), "No TPM available. Choose manual unlocking."
-        )
-        with tempfile.TemporaryDirectory(prefix="yomi-tpm-", dir="/run") as directory:
-            keyfile = Path(directory) / "disk.key"
-            with keyfile.open("wb") as handle:
-                run(
-                    "age",
-                    "-d",
-                    "-i",
-                    args.identity,
-                    boot / "zroot-recovery-key.age",
-                    stdout=handle,
-                )
+        with recovery_keyfile(
+            args.identity, boot / "zroot-recovery-key.age"
+        ) as keyfile:
             partial = boot / "zroot-key.jwe.partial"
             with keyfile.open("rb") as source, partial.open("wb") as destination:
                 run(
@@ -990,32 +1186,14 @@ def adapt_install(args, repo, info, root, mountpoint):
                 hashlib.sha256(recovered).hexdigest() == digest(keyfile),
                 "New TPM enrollment did not decrypt to the recovered disk key.",
             )
-    overrides(repo, info, root, args)
-    generated = output(
-        "nixos-generate-config",
-        "--root",
-        mountpoint,
-        "--no-filesystems",
-        "--show-hardware-config",
-    )
-    require(bool(generated), "Hardware generation produced nothing.")
-    (repo / "hosts/nixos/inari/hardware/generated.nix").write_text(generated + "\n")
-    run("git", "-C", repo, "add", "hosts/nixos/inari/hardware/generated.nix")
-    run(
-        "nix",
-        "eval",
-        "--raw",
-        "--accept-flake-config",
-        f"{repo}#nixosConfigurations.inari.config.system.build.toplevel.drvPath",
-    )
+    # Install the closure build_config produced, not a fresh evaluation.
     run(
         "nixos-install",
         "--root",
         mountpoint,
-        "--flake",
-        f"{repo}#inari",
+        "--system",
+        system,
         "--no-root-passwd",
-        "--accept-flake-config",
     )
     config_path = mountpoint / "persist/state/etc/yomi"
     config_path.mkdir(parents=True, exist_ok=True)
@@ -1046,15 +1224,11 @@ def restore_zfs(args):
             "Export existing zroot before starting a new ZFS restore.",
         )
         repo = checkout(args, manifest, temporary) if not args.no_install else None
-        if repo:
-            overrides(repo, info, ROOT, args)
-            run(
-                "nix",
-                "eval",
-                "--raw",
-                "--accept-flake-config",
-                f"{repo}#nixosConfigurations.inari.config.system.build.toplevel.drvPath",
-            )
+        system = build_config(repo, info, ROOT, args) if repo else None
+        boot = Path(temporary) / "boot"
+        # The authenticated boot artifact holds the disk key the restore needs.
+        unpack_artifact(bundle, manifest["artifacts"]["boot"], args.identity, boot)
+        check_recovery_passphrase(args.identity, boot / "zroot-recovery-key.age")
         journal = bundle / "zfs-restore.json"
         require(
             not journal.exists(),
@@ -1073,9 +1247,8 @@ def restore_zfs(args):
             "ERASE the target, partition with Disko, restore ZFS, and install NixOS",
             args.confirm,
         )
-        idle_disk(disk_info(args.target), bundle)
         atomic_json(journal, state)
-        clear_stale_zfs_labels(disk_info(args.target))
+        info = clear_stale_zfs_labels(args.target, info, bundle)
         for script in scripts:
             # The wizard already required the exact disk identity.
             run(script, "--yes-wipe-all-disks")
@@ -1085,6 +1258,8 @@ def restore_zfs(args):
         )
         state["stage"] = "receiving"
         atomic_json(journal, state)
+        # Old bundles sent the whole pool, newer ones its encrypted root
+        # (zroot/recovered after an earlier migration). Both land as ROOT.
         with decrypt_stream(
             artifact_path(bundle, manifest["artifacts"]["zfs"]), args.identity
         ) as reader:
@@ -1093,14 +1268,10 @@ def restore_zfs(args):
         state["stage"] = "received"
         atomic_json(journal, state)
         run("zfs", "list", "-H", "-t", "snapshot", ROOT + "@blank")
-        esp = [
-            n for n in records([disk_info(args.target)]) if n.get("fstype") == "vfat"
-        ]
-        require(len(esp) == 1, "Cannot identify the target ESP.")
-        with tempfile.TemporaryDirectory(prefix="yomi-boot-", dir="/run") as boot:
-            unpack_artifact(bundle, manifest["artifacts"]["boot"], args.identity, boot)
-            mount_root(ROOT, args.identity, boot, args.mountpoint)
-        run("mount", esp[0]["name"], Path(args.mountpoint) / "boot")
+        esp = target_esp(disk_info(args.target))
+        mount_root(ROOT, args.identity, boot, args.mountpoint)
+        run("mount", esp, Path(args.mountpoint) / "boot")
+        check_mounts(args.mountpoint, ROOT, esp)
         unpack_artifact(
             bundle,
             manifest["artifacts"]["boot"],
@@ -1112,7 +1283,7 @@ def restore_zfs(args):
             "yomi-recover restored this system from a backup bundle onto a new disk",
         )
         if not args.no_install:
-            adapt_install(args, repo, info, ROOT, args.mountpoint)
+            adapt_install(args, repo, args.mountpoint, system)
         state["stage"] = "restored" if args.no_install else "installed"
         atomic_json(journal, state)
         print(
@@ -1134,7 +1305,6 @@ def continue_install(args):
         manifest = verify_bundle(bundle, args.identity)
         info = disk_info(args.target)
         journal = bundle / "zfs-restore.json"
-        root = "zroot"
         if journal.exists():
             state = json.loads(journal.read_text())
             require(
@@ -1146,7 +1316,6 @@ def continue_install(args):
                 state["stage"] in ("received", "restored", "installed"),
                 "Partitioning or receive was interrupted. Inspect the target in the rescue shell; no automatic reformat is allowed.",
             )
-            root = ROOT
         repo = checkout(args, manifest, temporary)
         # Only this target pool may already be imported. Protect every other disk.
         active = output("zpool", "list", "-H", "-o", "name").splitlines()
@@ -1174,24 +1343,20 @@ def continue_install(args):
             pool_devices("zroot") <= descendants(info),
             "Imported zroot is not the selected disk.",
         )
-        confirmation(
-            info,
-            "Adapt this installation for the selected hardware and reinstall its bootloader",
-            args.confirm,
+        # An exact image of a migrated server keeps its zroot/recovered root.
+        root = encrypted_root("zroot")
+        expected = ROOT if journal.exists() else manifest.get("root", root)
+        require(
+            root == expected, f"Expected root {expected} on the target, found {root}."
         )
-        esp = [n for n in records([info]) if n.get("fstype") == "vfat"]
-        require(len(esp) == 1, "Cannot identify the target ESP.")
-        mounted = subprocess.run(
-            ["findmnt", "-n", "-o", "SOURCE", "--mountpoint", args.mountpoint],
-            capture_output=True,
-            text=True,
-            check=False,
+        require(
+            output("findmnt", "-n", "-o", "SOURCE", "--mountpoint", "/")
+            not in (root, "zroot", ROOT),
+            "Cannot adapt the currently running system. Boot the ISO.",
         )
-        if mounted.returncode == 0:
-            require(
-                mounted.stdout.strip() == root,
-                "The selected mountpoint contains a different root filesystem.",
-            )
+        esp = target_esp(info)
+        # Mounts left by an interrupted run must be exactly this target's.
+        check_mounts(args.mountpoint, root, esp)
         target_mounts = [
             m for n in records([info]) for m in n.get("mountpoints") or [] if m
         ]
@@ -1199,20 +1364,36 @@ def continue_install(args):
             all(m == str(Path(args.mountpoint) / "boot") for m in target_mounts),
             "The selected disk is mounted outside the recovery mountpoint.",
         )
-        require(
-            output("findmnt", "-n", "-o", "SOURCE", "--mountpoint", "/")
-            not in (root, "zroot", ROOT),
-            "Cannot adapt the currently running system. Boot the ISO.",
+        system = build_config(repo, info, root, args)
+        confirmation(
+            info,
+            "Adapt this installation for the selected hardware and reinstall its bootloader",
+            args.confirm,
         )
-        if not Path(args.mountpoint, "boot/zroot-recovery-key.age").is_file():
-            with tempfile.TemporaryDirectory(prefix="yomi-boot-", dir="/run") as boot:
-                run("mount", "-o", "ro", esp[0]["name"], boot)
+        info = same_disk(args.target, info, idle=False)
+        boot = Path(args.mountpoint) / "boot"
+        with tempfile.TemporaryDirectory(prefix="yomi-boot-", dir="/run") as keys:
+            if journal.exists():
+                # The ESP of an interrupted ZFS restore may be empty or partial;
+                # only the authenticated artifact is trusted for the disk key.
+                unpack_artifact(
+                    bundle, manifest["artifacts"]["boot"], args.identity, keys
+                )
+                mount_root(root, args.identity, keys, args.mountpoint)
+            elif mount_source(boot) is not None:
+                mount_root(root, args.identity, boot, args.mountpoint)
+            else:
+                run("mount", "-o", "ro", esp, keys)
                 try:
-                    mount_root(root, args.identity, boot, args.mountpoint)
+                    mount_root(root, args.identity, keys, args.mountpoint)
                 finally:
-                    run("umount", boot)
-            run("mount", esp[0]["name"], Path(args.mountpoint) / "boot")
-        adapt_install(args, repo, info, root, args.mountpoint)
+                    run("umount", keys)
+        if mount_source(boot) is None:
+            run("mount", esp, boot)
+        check_mounts(args.mountpoint, root, esp)
+        if journal.exists() and state["stage"] == "received":
+            unpack_artifact(bundle, manifest["artifacts"]["boot"], args.identity, boot)
+        adapt_install(args, repo, args.mountpoint, system)
         if journal.exists():
             state["stage"] = "installed"
             atomic_json(journal, state)
@@ -1282,28 +1463,18 @@ def fresh_install(args):
         (source_repo / "flake.lock").is_file(),
         "Select a Yomi checkout, normally /iso/yomi on the ISO.",
     )
-    keys = Path("/kagutsuchi/secrets/inari")
-    for name in ("disk.key", "ssh_host_ed25519_key", "id_ed25519"):
-        require((keys / name).is_file(), f"Missing install-time key: {keys / name}")
+    check_key_mount()
     public_key = recipient(args.identity)
     with tempfile.TemporaryDirectory(prefix="yomi-fresh-", dir="/run") as temporary:
         repo = Path(temporary) / "config"
-        shutil.copytree(
-            source_repo,
-            repo,
-            ignore=shutil.ignore_patterns(".git", "result", "result-*"),
-        )
-        run("git", "-C", repo, "init", "-q")
-        run("git", "-C", repo, "add", "--all")
-        overrides(repo, info, "zroot", args)
-        run(
-            "nix",
-            "flake",
-            "archive",
-            "--no-write-lock-file",
-            "--accept-flake-config",
-            repo,
-        )
+        # Copy the flake source, not the directory: tracked files only, and
+        # symlinks stay links instead of pulling in what they point at.
+        shutil.copytree(flake_archive(source_repo)["path"], repo, symlinks=True)
+        make_writable(repo)
+        git_tree(repo)
+        pilot, identities = pilot_identities(repo)
+        check_install_keys(KEYS, identities)
+        system = build_config(repo, info, "zroot", args)
         script = output(
             "nix",
             "build",
@@ -1317,7 +1488,7 @@ def fresh_install(args):
             "ERASE this disk and install a fresh inari, without restoring user data",
             args.confirm,
         )
-        clear_stale_zfs_labels(disk_info(args.target))
+        info = clear_stale_zfs_labels(args.target, info)
         selected_script = Path(temporary) / "disko.sh"
         partition = zfs_partition(info)
         selected_script.write_text(scoped_disko(Path(script).read_text(), partition))
@@ -1328,15 +1499,16 @@ def fresh_install(args):
             "Disko imported a pool outside the selected target.",
         )
         mountpoint = Path(args.mountpoint)
-        user_keys = mountpoint / "persist/state/home/hugob/ssh/.ssh"
         host_keys = mountpoint / "persist/state/etc/ssh"
         initrd_keys = mountpoint / "persist/state/etc/secrets/initrd"
-        for directory in (user_keys, host_keys, initrd_keys):
-            directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-        for key in keys.glob("id*"):
-            shutil.copy2(key, user_keys / key.name)
-        for key in keys.glob("ssh_host_*"):
-            shutil.copy2(key, host_keys / key.name)
+        host_keys.mkdir(parents=True, exist_ok=True)
+        host_keys.parent.chmod(0o755)
+        host_keys.chmod(0o755)
+        initrd_keys.mkdir(parents=True, exist_ok=True, mode=0o700)
+        for key in KEYS.glob("ssh_host_*"):
+            install_file(
+                key, host_keys / key.name, 0o644 if key.suffix == ".pub" else 0o600
+            )
         run(
             "ssh-keygen",
             "-q",
@@ -1351,8 +1523,55 @@ def fresh_install(args):
         )
         boot = mountpoint / "boot"
         with (boot / "zroot-recovery-key.age").open("wb") as destination:
-            run("age", "-r", public_key, keys / "disk.key", stdout=destination)
-        adapt_install(args, repo, info, "zroot", mountpoint)
+            run("age", "-r", public_key, KEYS / "disk.key", stdout=destination)
+        adapt_install(args, repo, mountpoint, system)
+        # The pilot's uid exists only once nixos-install has written passwd.
+        install_pilot_keys(KEYS, mountpoint, pilot)
+
+
+def pilot_identities(repo):
+    """The pilot's name and the SSH identity files inari's configuration uses."""
+    value = json.loads(
+        output(
+            "nix",
+            "eval",
+            "--json",
+            "--accept-flake-config",
+            f"{repo}#nixosConfigurations.inari.config",
+            "--apply",
+            "c: let name = c.yomi.pilot.name; in {inherit name; identities = "
+            "map baseNameOf c.home-manager.users.${name}.yomi.pilot.sshIdentity;}",
+        )
+    )
+    return value["name"], value["identities"]
+
+
+def install_file(source, target, mode, owner=None):
+    shutil.copyfile(source, target)
+    if owner:
+        os.chown(target, *owner)
+    os.chmod(target, mode)
+
+
+def install_pilot_keys(keys, mountpoint, pilot):
+    """Install every id* key so the pilot, not root, owns and can read it."""
+    users = [
+        line.split(":")
+        for line in (Path(mountpoint) / "etc/passwd").read_text().splitlines()
+    ]
+    owner = [(int(u[2]), int(u[3])) for u in users if u[0] == pilot]
+    require(len(owner) == 1, f"The installed system has no user {pilot}.")
+    state = Path(mountpoint) / "persist/state"
+    ssh = state / "ssh/home" / pilot / ".ssh"
+    age = state / "sops/home" / pilot / ".config/sops/age"
+    for directory in (ssh.parent, ssh, age.parents[2], age.parents[1], age.parent, age):
+        directory.mkdir(parents=True, exist_ok=True)
+        os.chown(directory, *owner[0])
+        directory.chmod(0o700)
+    install_file(Path(keys) / "pilot.age", age / "keys.txt", 0o600, owner[0])
+    for key in sorted(Path(keys).glob("id*")):
+        mode = 0o644 if key.suffix == ".pub" else 0o600
+        install_file(key, ssh / key.name, mode, owner[0])
 
 
 def release_target(args):
@@ -1576,17 +1795,41 @@ def parse(argv=None):
     return parser.parse_args(argv)
 
 
-def unlock_keys():
-    if subprocess.run(["mountpoint", "-q", "/kagutsuchi"], check=False).returncode == 0:
-        return
-    run(
-        "cryptsetup",
-        "open",
-        "/dev/disk/by-uuid/40ed3eaf-4232-4961-b87b-88b2f998ec10",
-        "kagutsuchi",
+def check_key_mapper():
+    # The mapper name alone does not say which stick was opened under it.
+    status = subprocess.run(
+        ["cryptsetup", "status", "kagutsuchi"],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout
+    device = re.search(r"^\s*device:\s+(\S+)", status, re.M)
+    require(
+        device is not None
+        and Path(KEY_DEVICE).exists()
+        and Path(device[1]).resolve() == Path(KEY_DEVICE).resolve(),
+        "/dev/mapper/kagutsuchi is not the kagutsuchi key stick.",
     )
-    Path("/kagutsuchi").mkdir(exist_ok=True)
-    run("mount", "/dev/mapper/kagutsuchi", "/kagutsuchi")
+
+
+def check_key_mount():
+    check_key_mapper()
+    source = mount_source("/kagutsuchi")
+    require(
+        source is not None
+        and Path(source).resolve() == Path("/dev/mapper/kagutsuchi").resolve(),
+        "/kagutsuchi is not mounted from the kagutsuchi key stick. Unlock it first.",
+    )
+
+
+def unlock_keys():
+    if not Path("/dev/mapper/kagutsuchi").exists():
+        run("cryptsetup", "open", KEY_DEVICE, "kagutsuchi")
+    check_key_mapper()
+    if mount_source("/kagutsuchi") is None:
+        Path("/kagutsuchi").mkdir(exist_ok=True)
+        run("mount", "/dev/mapper/kagutsuchi", "/kagutsuchi")
+    check_key_mount()
 
 
 def dispatch(args):

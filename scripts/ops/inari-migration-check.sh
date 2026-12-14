@@ -10,11 +10,15 @@ cd "$(dirname "$(readlink -f "$0")")/../.."
 }
 if ((EUID != 0)); then
 	restic="$(nix eval --raw '.#nixosConfigurations.inari.config.services.restic.backups.data.package.outPath')/bin/restic"
+	# The flake source holds tracked files only. Resolve it as the checkout's
+	# owner; git refuses a repository owned by another user.
+	source=$(nix flake metadata --json --no-write-lock-file . | jq -er .path)
 	exec /run/wrappers/bin/sudo bash "$PWD/scripts/ops/inari-migration-check.sh" \
 		"$(command -v age)" "$(command -v ssh-to-age)" "$(command -v jq)" "$restic" \
-		"$(nix build --no-link --print-out-paths '.#nixosConfigurations.inari.pkgs.age-plugin-yubikey')/bin"
+		"$(nix build --no-link --print-out-paths '.#nixosConfigurations.inari.pkgs.age-plugin-yubikey')/bin" \
+		"$source"
 fi
-[[ $# == 5 ]] || {
+[[ $# == 6 ]] || {
 	echo 'Start with: nix develop -c bash scripts/ops/inari-migration-check.sh' >&2
 	exit 1
 }
@@ -24,7 +28,9 @@ jq=$3
 restic=$4
 # age calls age-plugin-yubikey from PATH to encrypt to the PIV recipient.
 export PATH="$5:$PATH"
+source=$6
 for tool in "$age" "$ssh_to_age" "$jq" "$restic"; do test -x "$tool"; done
+[[ $source == /nix/store/* && -f $source/flake.nix ]]
 [[ $(findmnt -n -o SOURCE -T /raid5pool/backups) == raid5pool/backups ]]
 for file in /boot/zroot-key.jwe /boot/zroot-recovery-key.age \
 	/persist/state/etc/ssh/ssh_host_ed25519_key /run/secrets/backup_password \
@@ -46,19 +52,23 @@ zpool status -P
 zpool get guid,compatibility raid5pool
 zfs get -t filesystem -r encryption,keylocation,keystatus,mountpoint raid5pool zroot
 
-# Encrypt to every recipient in .sops.yaml, so the archive opens with whatever
-# opens the secrets: the offline key on kagutsuchi and the YubiKey's PIV identity
-# as well as the old keys, which are retired after this migration.
-mapfile -t recipients < <(awk '$1 == "-" && $2 ~ /^&/ {print "-r"; print $3}' .sops.yaml)
-((${#recipients[@]} > 0))
-printf '%s\n' "${recipients[@]}" | grep -v '^-r$'
+# This archive includes Inari's private host keys. Never extend access just
+# because another machine or a Home Manager user joins the SOPS policy.
+policy="$source/.sops.yaml"
+grep -qE '^[[:space:]]+- &recovery_offline age1' "$policy"
+grep -qE '^[[:space:]]+- &(inari_host|shared_host_key) age1' "$policy"
+mapfile -t recipients < <(awk '$1 == "-" && $2 ~ /^&(inari_host|shared_host_key|pilot_yubikey|recovery_offline)$/ {print "-r"; print $3}' "$policy")
+((${#recipients[@]} >= 4))
 
 # Encrypt before writing to the unencrypted HDD pool. Include the checkout because
 # the regular local backup excludes projects and .git. Never log credential values.
-tar -C / -chf - boot persist/state/etc/ssh persist/state/etc/secrets/initrd \
-	run/secrets/backup_password run/secrets/rendered/restic-b2.env \
-	run/secrets/rendered/restic-b2-repository \
-	-C "$PWD" . |
+# /run/secrets links to the current sops generation: enter it with -C instead of
+# -h, which would also follow every link inside the trees and the checkout.
+# The store hard-links identical files; --hard-dereference archives each in full.
+tar --hard-dereference --transform='s,^\(backup_password\|rendered/restic-b2\.env\|rendered/restic-b2-repository\)$,run/secrets/\1,' \
+	-cf - -C / boot persist/state/etc/ssh persist/state/etc/secrets/initrd \
+	-C /run/secrets backup_password rendered/restic-b2.env rendered/restic-b2-repository \
+	-C "$source" . |
 	"$age" "${recipients[@]}" -o "$work/recovery.tar.age"
 "$ssh_to_age" -private-key -i /persist/state/etc/ssh/ssh_host_ed25519_key -o "$scratch/identity"
 "$age" -d -i "$scratch/identity" "$work/recovery.tar.age" | tar -tf - >/dev/null
