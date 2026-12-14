@@ -51,7 +51,8 @@
 
     # }}}
 
-    t3code-nix.url = "git+https://git.hugo-berendi.de/hugo-berendi/t3code-nix.git";
+    # Return to main once it includes the patched 0.1.16 release.
+    t3code-nix.url = "git+https://git.hugo-berendi.de/hugo-berendi/t3code-nix.git?ref=update-t3code-0.1.16";
 
     # Ciel on inari (hosts/nixos/inari/services/hermes). No nixpkgs follows:
     # its build patches the patchelf of its own pin, and that patch does not
