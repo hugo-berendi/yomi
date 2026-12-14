@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import time
 from pathlib import Path, PurePosixPath
 
 
@@ -30,6 +31,22 @@ def _remove(workspace):
         # Tests run with sudo (Nix builds, Docker) leave root-owned files, which
         # stranded four workspaces; the guest's agent account may use sudo.
         subprocess.run(["sudo", "-n", "rm", "-rf", "--", str(workspace)], check=True)
+
+
+def _prune(root, idle_days=7):
+    """Remove workspaces nobody received into or ran in for a week.
+
+    Agents rarely clean up: the guest held fourteen workspaces back to the
+    first week of use. Pruning when a new one arrives needs no timer.
+    """
+    cutoff = time.time() - idle_days * 86400
+    for child in root.iterdir():
+        metadata = child / ".git/t3-test"
+        if child.name.startswith(".") or child.is_symlink() or not metadata.is_dir():
+            continue
+        if max(p.stat().st_mtime for p in [metadata, *metadata.iterdir()]) < cutoff:
+            with contextlib.suppress(OSError, subprocess.CalledProcessError):
+                _remove(child)
 
 
 _SECRET = re.compile(
@@ -378,6 +395,7 @@ def receive(archive, root, run_id):
         raise WorkspaceError(f"workspace already exists: {run_id}")
     lock = _lock(root / ".workspace.lock")
     with lock:
+        _prune(root)
         manifest = _read_archive(archive)
         if destination.exists() or destination.is_symlink():
             raise WorkspaceError(f"workspace already exists: {run_id}")

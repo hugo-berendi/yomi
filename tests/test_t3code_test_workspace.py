@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 import tarfile
@@ -252,6 +253,25 @@ class WorkspaceTests(unittest.TestCase):
                 workspace.cleanup(work_root, "../run-1")
             workspace.cleanup(work_root, "run-1")
             self.assertFalse((work_root / "run-1").exists())
+
+    def test_receive_prunes_workspaces_idle_for_a_week(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            repo = self.make_repo(root)
+            archive = root / "snapshot.tar"
+            workspace.prepare(repo, "run-1", archive)
+            work_root = root / "workspaces"
+            workspace.receive(archive, work_root, "old")
+            workspace.receive(archive, work_root, "recent")
+            stale = time.time() - 8 * 86400
+            metadata = work_root / "old/.git/t3-test"
+            for path in [metadata, *metadata.iterdir()]:
+                os.utime(path, (stale, stale))
+            workspace.receive(archive, work_root, "new")
+            self.assertEqual(
+                sorted(p.name for p in work_root.iterdir() if p.name[0] != "."),
+                ["new", "recent"],
+            )
 
     def test_cleanup_falls_back_to_sudo_for_root_owned_files(self):
         with (
