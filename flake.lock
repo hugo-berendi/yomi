@@ -1854,16 +1854,16 @@
         "nixpkgs": "nixpkgs_5"
       },
       "locked": {
-        "lastModified": 1797259205,
-        "narHash": "sha256-01JsYjLNFDdBr52WEGpmgMqyEOPHepnyfVlIkXAl9Ls=",
-        "ref": "custom-frontend",
-        "rev": "329f2be8e7ef91aa730af78c7dfa79df7099cb89",
-        "revCount": 36,
+        "lastModified": 1797264288,
+        "narHash": "sha256-WEDgmw/GClWrTWf7spEC9DTob2byNBgIclj8kFSMmv4=",
+        "ref": "update-t3code-0.1.16",
+        "rev": "38f2bf48328c21218e686af7a0b05e681a41239c",
+        "revCount": 41,
         "type": "git",
         "url": "https://git.hugo-berendi.de/hugo-berendi/t3code-nix.git"
       },
       "original": {
-        "ref": "custom-frontend",
+        "ref": "update-t3code-0.1.16",
         "type": "git",
         "url": "https://git.hugo-berendi.de/hugo-berendi/t3code-nix.git"
       }
