@@ -136,6 +136,39 @@ class WorkspaceTests(unittest.TestCase):
                 include_paths=[".env"],
             )
 
+    def test_prepare_sends_ciphertext_and_certificates_but_not_keys(self):
+        certificate = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            repo = self.make_repo(root)
+            (repo / "secrets.yaml").write_text(
+                "token: ENC[AES256_GCM,data:abc,type:str]\n"
+                "sops:\n    age:\n        - recipient: age1example\n"
+                "    mac: ENC[AES256_GCM,data:def,type:str]\n"
+            )
+            (repo / "cert.pem").write_text(certificate)
+            git(repo, "add", "secrets.yaml", "cert.pem")
+            workspace.prepare(repo, "run-1", root / "snapshot.tar")
+            workspace.receive(root / "snapshot.tar", root / "workspaces", "run-1")
+            restored = root / "workspaces/run-1"
+            self.assertTrue((restored / "secrets.yaml").is_file())
+            self.assertTrue((restored / "cert.pem").is_file())
+            (repo / "plain").mkdir()
+            for name, text in (
+                ("plain/secrets.yaml", "token: hunter2\n"),
+                (
+                    "key.pem",
+                    certificate
+                    + "-----BEGIN PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----\n",
+                ),
+            ):
+                (repo / name).write_text(text)
+                git(repo, "add", name)
+                with self.assertRaises(workspace.WorkspaceError):
+                    workspace.prepare(repo, "run-2", root / "refused.tar")
+                git(repo, "rm", "-q", "--cached", name)
+                (repo / name).unlink()
+
     def test_prepare_rejects_symlink_chain_escape(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

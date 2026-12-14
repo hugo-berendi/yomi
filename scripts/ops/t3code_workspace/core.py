@@ -27,6 +27,18 @@ _SECRET = re.compile(
     r"id_(?:rsa|dsa|ecdsa|ed25519)|.*private.*key.*)$",
     re.IGNORECASE,
 )
+# sops writes its metadata, MAC included, after the encrypted values; a file
+# decrypted in place loses the block. Yomi tracks a dozen of these.
+_SOPS = re.compile(rb"^sops:\n(?:[ \t].*\n)*?[ \t]+mac: ENC\[", re.MULTILINE)
+_PEM = re.compile(rb"^-----BEGIN ([A-Z0-9 ]+)-----$", re.MULTILINE)
+
+
+def _harmless(path):
+    """sops ciphertext and bare certificates give the guest nothing it could use."""
+    if path.is_symlink() or not path.is_file():
+        return False
+    data = path.read_bytes()
+    return bool(_SOPS.search(data)) or set(_PEM.findall(data)) == {b"CERTIFICATE"}
 
 
 def _git(repo, *args, check=True):
@@ -106,8 +118,14 @@ def _paths(repo, include_paths):
         raise WorkspaceError(
             f"--include-path is not in the working tree: {', '.join(sorted(unknown))}"
         )
+
+    def withheld(path):
+        return (
+            _SECRET.search(path) and path not in selected and not _harmless(repo / path)
+        )
+
     for path in sorted(tracked):
-        if _SECRET.search(path) and path not in selected:
+        if withheld(path):
             raise WorkspaceError(
                 f"tracked likely-secret path requires --include-path: {path}"
             )
@@ -116,7 +134,7 @@ def _paths(repo, include_paths):
     )
     result = []
     for path in candidates:
-        if not path or (_SECRET.search(path) and path not in selected):
+        if not path or withheld(path):
             continue
         absolute = repo / path
         if absolute.exists() or absolute.is_symlink():
