@@ -13,7 +13,7 @@ in {
       };
   };
 
-  config = lib.mkIf cfg.enable {
+  config = lib.mkIf (cfg.enable && config.yomi.fleetSecrets.enable) {
     sops.secrets.beszel_agent_key.sopsFile = ../secrets.yaml;
     sops.secrets.beszel_agent_token.sopsFile = ../secrets.yaml;
     sops.templates."beszel-agent.env" = {

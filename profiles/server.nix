@@ -20,6 +20,7 @@
   ];
   # }}}
 
+  yomi.fleetSecrets.enable = true;
   yomi.acme = {
     sopsFile = ./secrets.yaml;
     email = "acme@hugo-berendi.de";

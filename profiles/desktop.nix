@@ -11,6 +11,7 @@
     ./services/restic.nix
   ];
 
+  yomi.fleetSecrets.enable = true;
   yomi.wireless.sopsFile = ./secrets.yaml;
 
   # Hyprland and, through it, the wayland and desktop applications.

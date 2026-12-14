@@ -1684,8 +1684,8 @@ derived from the other settings of the entry
 
 ## yomi\.externalHeartbeat\.enable
 
-Whether to enable an independent Healthchecks instance with SMTP alert delivery\.
-Provision ` secret-key ` and ` smtp-password ` under /var/lib/yomi/external-heartbeat, readable
+Whether to enable an independent Healthchecks instance for off-site heartbeat monitoring\.
+Provision ` secret-key ` under /var/lib/yomi-heartbeat, readable
 by the healthchecks group, before enabling it
 \.
 
@@ -1767,6 +1767,32 @@ list of string
 
 *Declared by:*
  - [modules/nixos/filesystems\.nix](../modules/nixos/filesystems.nix)
+
+## yomi\.fleetSecrets\.enable
+
+Whether to enable fleet passwords, Beszel and the pilot’s managed CLI credentials\.
+Enable only after provisioning the host and user SOPS identities\.
+On fresh WSL, set a local password from a Windows root session
+(` wsl -u root -- passwd hugob `) until enrollment
+\.
+
+*Type:*
+boolean
+
+*Default:*
+
+```nix
+false
+```
+
+*Example:*
+
+```nix
+true
+```
+
+*Declared by:*
+ - [profiles/fleet\.nix](../profiles/fleet.nix)
 
 ## yomi\.forgejo\.productionRunner\.enable
 

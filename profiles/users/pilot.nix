@@ -4,20 +4,22 @@
   config,
   lib,
   ...
-}: {
-  sops.secrets.pilot_password = {
+}: let
+  enrolled = config.yomi.fleetSecrets.enable;
+in {
+  sops.secrets.pilot_password = lib.mkIf enrolled {
     sopsFile = ../secrets.yaml;
     neededForUsers = true;
   };
 
   users = {
-    # Configure users through nix only
-    mutableUsers = false;
+    # Keep local passwords on systems without a provisioned SOPS identity.
+    mutableUsers = !enrolled;
 
     # Sync up root and `pilot` shell
     users.root = {
       shell = config.users.users.${config.yomi.pilot.name}.shell;
-      hashedPasswordFile = config.sops.secrets.pilot_password.path;
+      hashedPasswordFile = lib.mkIf enrolled config.sops.secrets.pilot_password.path;
     };
 
     users.${config.yomi.pilot.name} = {
@@ -47,7 +49,7 @@
         "systemd-journal"
       ];
 
-      hashedPasswordFile = config.sops.secrets.pilot_password.path;
+      hashedPasswordFile = lib.mkIf enrolled config.sops.secrets.pilot_password.path;
       shell = pkgs.fish;
 
       openssh.authorizedKeys.keyFiles =

@@ -77,11 +77,27 @@
         assertion = !lib.elem "/persist/state/plain/home/hugob/.fixture-kept" fixture.services.restic.backups.state.exclude;
       }
     ]
+    ++ map (host: let
+      c = configurations.${host}.config;
+    in {
+      name = "${host} starts before fleet enrollment";
+      assertion =
+        c.sops.secrets
+        == {}
+        && !c.services.beszel.agent.enable
+        && c.users.users.${c.yomi.pilot.name}.hashedPasswordFile == null
+        && !(c.system.activationScripts ? setupSecretsForUsers)
+        && (host == "iso" || ((homeOf c).sops.secrets == {} && (homeOf c).sops.templates == {}));
+    }) ["iso" "tsukuyomi" "wsl-work"]
     ++ lib.concatMap (host: let
       c = configurations.${host}.config;
       home = homeOf c;
       excludes = c.services.restic.backups.data.exclude ++ c.services.restic.backups.state.exclude;
     in [
+      {
+        name = "${host} retains fleet credentials";
+        assertion = c.sops.secrets ? pilot_password && c.services.beszel.agent.enable && home.sops.secrets ? GITHUB_TOKEN;
+      }
       {
         name = "${host} retains system and home persistence";
         assertion = c.environment.persistence != {} && home.home.persistence != {};

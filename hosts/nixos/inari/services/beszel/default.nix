@@ -10,8 +10,8 @@
   hub = config.services.beszel.hub;
 
   # {{{ Systems
-  # Every host that runs the agent (profiles/services/beszel-agent.nix),
-  # except the installer image, which runs it only while it is booted.
+  # Reserve WSL registrations even while fleet credentials are disabled.
+  # The installer image never needs a registration.
   # The hub syncs this list on every start: it creates a missing system and
   # deletes one that is not listed, history included. A system matches by
   # name, host and port, so changing any of them starts it from scratch.

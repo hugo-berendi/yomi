@@ -1,5 +1,6 @@
 {
   pkgs,
+  osConfig,
   lib,
   ...
 }: {
@@ -22,7 +23,7 @@
   ];
   # }}}
   # {{{ Secrets
-  sops.secrets = lib.mkIf (builtins.pathExists ./secrets.yaml) {
+  sops.secrets = lib.mkIf (osConfig.yomi.fleetSecrets.enable && builtins.pathExists ./secrets.yaml) {
     SEARXNG_URL = {
       sopsFile = ./secrets.yaml;
     };
