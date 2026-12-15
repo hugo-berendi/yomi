@@ -1,0 +1,56 @@
+{
+  "id": "CielOpenAINewsTpl",
+  "name": "Ciel · OpenAI news digest (template, not registered)",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": false
+  },
+  "nodes": [
+    {
+      "id": "8f0c1e52-6a3d-4c1e-9d65-0b7f3c2f1a01",
+      "name": "Run by hand",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [0, 0],
+      "parameters": {}
+    },
+    {
+      "id": "8f0c1e52-6a3d-4c1e-9d65-0b7f3c2f1a02",
+      "name": "Budget status",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [220, 0],
+      "parameters": {
+        "command": "ciel-openai status"
+      },
+      "notes": "Read-only. Refuses when the ledger is frozen."
+    },
+    {
+      "id": "8f0c1e52-6a3d-4c1e-9d65-0b7f3c2f1a03",
+      "name": "News digest",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [440, 0],
+      "parameters": {
+        "command": "ciel-openai news-digest --limit 10"
+      },
+      "notes": "Spends from the news allocation when live use is on; prints {\"refused\": ...} and exits 1 otherwise."
+    },
+    {
+      "id": "8f0c1e52-6a3d-4c1e-9d65-0b7f3c2f1a04",
+      "name": "Parse",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [660, 0],
+      "parameters": {
+        "jsCode": "const result = JSON.parse($json.stdout);\nif (result.refused) throw new Error(result.refused);\nreturn result.items.map((item) => ({ json: item }));"
+      }
+    }
+  ],
+  "connections": {
+    "Run by hand": { "main": [[{ "node": "Budget status", "type": "main", "index": 0 }]] },
+    "Budget status": { "main": [[{ "node": "News digest", "type": "main", "index": 0 }]] },
+    "News digest": { "main": [[{ "node": "Parse", "type": "main", "index": 0 }]] }
+  }
+}
