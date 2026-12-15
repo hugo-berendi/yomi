@@ -3,8 +3,10 @@
 import json
 import re
 import urllib.request
-from datetime import date
+from datetime import date, timedelta
 from urllib.parse import urlencode
+
+from .planning import fits
 
 
 def health(url):
@@ -37,7 +39,91 @@ def identifier(value):
     return value
 
 
-def tasks(params, api, approvals, session):
+def is_private(project):
+    # Todoist also issues public_key on restricted projects with public access off.
+    return (
+        project.get("is_shared") is False
+        and "workspace_id" not in project
+        and "inbox_project" in project
+        and project.get("public_access") is False
+        and (project.get("access") or {}).get("visibility") == "restricted"
+    )
+
+
+def undo(edit_id, api, store):
+    rows = store.rows(
+        "SELECT * FROM task_edits WHERE id=? AND undone_at IS NULL", edit_id
+    )
+    if not rows:
+        return "Keine offene Änderung mit dieser Nummer."
+    edit = rows[0]
+    path = "tasks/" + identifier(edit["task_id"])
+    task = api(path)
+    if (
+        task["id"] != edit["task_id"]
+        or task["project_id"] != edit["project_id"]
+        or task.get("updated_at") != edit["version"]
+        or task.get("checked")
+        or task.get("is_deleted")
+    ):
+        return "Aufgabe inzwischen geändert. Ich lasse sie wie sie ist."
+    project = api("projects/" + identifier(edit["project_id"]))
+    if project["id"] != edit["project_id"] or not is_private(project):
+        return "Projekt nicht mehr eindeutig privat. Ich ändere nichts."
+    restore = json.loads(edit["restore"])
+    if not restore or set(restore) - {"priority", "due_date", "due_string", "due_lang"}:
+        raise ValueError("Invalid undo fields")
+    if "due_string" in restore and restore["due_string"] != "no date":
+        raise ValueError("Invalid undo date")
+    updated = api(path, restore)
+    if updated["id"] != task["id"] or not matches(updated, restore):
+        return "Rücknahme in Todoist nicht bestätigt. Bitte prüfen."
+    store.mark_undone(edit_id)
+    return f"Todoist-Änderung {edit_id} rückgängig gemacht."
+
+
+def matches(task, body):
+    if "priority" in body and task.get("priority") != body["priority"]:
+        return False
+    if "due_date" in body:
+        return (task.get("due") or {}).get("date") == body["due_date"]
+    return "due_string" not in body or "due" in task and task["due"] is None
+
+
+def next_day(task, api, call_mcp, now):
+    due = task.get("due") or {}
+    if (
+        task.get("checked")
+        or task.get("is_deleted")
+        or task.get("deadline")
+        or not task.get("updated_at")
+        or due.get("is_recurring") is not False
+        or due.get("datetime")
+        or date.fromisoformat(due["date"]) > now.date()
+    ):
+        raise ValueError(
+            "Only unfinished flexible tasks due today or earlier without a deadline"
+        )
+    duration = task.get("duration") or {"amount": 30, "unit": "minute"}
+    if duration["unit"] != "minute":
+        raise ValueError("Cannot fit a multi-day task")
+    minutes = duration["amount"]
+    page = api("tasks/filter?" + urlencode({"query": "8 days", "limit": 100}))
+    if page.get("next_cursor"):
+        raise ValueError("Incomplete task list")
+    for offset in range(1, 8):
+        day = (now.date() + timedelta(days=offset)).isoformat()
+        planned = [
+            t
+            for t in page["results"]
+            if (t.get("due") or {}).get("date", "")[:10] == day
+        ]
+        if fits(call_mcp, now, offset, minutes, planned):
+            return day
+    raise ValueError("No verified opening in the next seven days")
+
+
+def tasks(params, api, approvals, session, call_mcp, now):
     action = params.get("action", "list")
     if action == "list":
         query = {"query": params.get("filter") or "today | overdue", "limit": 50}
@@ -54,6 +140,8 @@ def tasks(params, api, approvals, session):
                         "content",
                         "due",
                         "deadline",
+                        "duration",
+                        "labels",
                         "priority",
                     )
                 }
@@ -61,8 +149,8 @@ def tasks(params, api, approvals, session):
             ],
             "next_cursor": page.get("next_cursor"),
         }
-    if action not in ("capture", "organize"):
-        raise ValueError("Expected list, capture or organize")
+    if action not in ("capture", "organize", "reschedule"):
+        raise ValueError("Unknown Todoist action")
     body = {}
     if "priority" in params:
         priority = params["priority"]
@@ -77,7 +165,7 @@ def tasks(params, api, approvals, session):
             raise ValueError("Missing task title")
         # No project, parent, section or assignee: Todoist defaults to the Inbox.
         return api("tasks", {"content": title, **body})
-    if not body:
+    if not body and action != "reschedule":
         raise ValueError("Supply priority or due_date")
     path = "tasks/" + identifier(params["task_id"])
     task = api(path)
@@ -85,6 +173,14 @@ def tasks(params, api, approvals, session):
     project = api("projects/" + project_id)
     if task["id"] != params["task_id"] or project["id"] != project_id:
         raise ValueError("Todoist returned a different task or project")
+    if action == "reschedule":
+        if body or not is_private(project):
+            raise ValueError("Reschedule takes only a private task id")
+        body["due_date"] = next_day(task, api, call_mcp, now)
+        if api(path).get("updated_at") != task["updated_at"] or not is_private(
+            api("projects/" + project_id)
+        ):
+            raise ValueError("Task or project changed during planning")
     if "due_date" in body and task.get("due"):
         due = task["due"]
         if (
@@ -93,17 +189,32 @@ def tasks(params, api, approvals, session):
             or due.get("datetime")
         ):
             raise ValueError("Preserve recurring or timed due dates")
-    # Todoist also issues public_key on restricted projects with public access off.
-    if not (
-        project.get("is_shared") is False
-        and "workspace_id" not in project
-        and "inbox_project" in project
-        and project.get("public_access") is False
-        and (project.get("access") or {}).get("visibility") == "restricted"
-    ):
+    private = is_private(project)
+    if not private:
         request = {"project_id": project_id, "task_id": task["id"], "changes": body}
         blocked = approvals.check("todoist_shared_change", request, session)
         if blocked:
             return {"approval_required": blocked["message"]}
     before = {k: task.get(k) for k in ("priority", "due")}
-    return {"previous": before, "task": api(path, body)}
+    updated = api(path, body)
+    if (
+        updated.get("id") != task["id"]
+        or updated.get("project_id") != project_id
+        or not matches(updated, body)
+    ):
+        return {
+            "error": "Todoist did not confirm the requested values. Check before retrying."
+        }
+    result = {"previous": before, "task": updated}
+    if private and updated.get("updated_at"):
+        restore = {}
+        if "priority" in body:
+            restore["priority"] = task["priority"]
+        if "due_date" in body:
+            if task.get("due"):
+                restore["due_date"] = task["due"]["date"]
+            else:
+                restore.update(due_string="no date", due_lang="en")
+        edit_id = approvals.store.record_edit(updated, restore)
+        result["undo"] = f"/task-undo {edit_id}"
+    return result

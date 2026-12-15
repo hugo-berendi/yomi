@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 import unittest
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -68,6 +69,39 @@ class Loading(unittest.TestCase):
 
 
 class Personal(unittest.TestCase):
+    def test_calendar_coverage(self):
+        from unittest.mock import patch
+
+        from hermes_cli.plugins_context import PluginContext
+        from tools.registry import registry
+
+        def plan():
+            return json.loads(registry.dispatch("day_openings", {"days_ahead": 1}))
+
+        with (
+            patch("tools.mcp_tool_handlers._make_tool_handler") as handler,
+            patch.object(PluginContext, "_mcp_allowlist", return_value=["calendar"]),
+        ):
+
+            def free(window):
+                return json.dumps(
+                    {"result": {"window": window, "busy": [], "count": 0}}
+                )
+
+            handler.return_value.side_effect = free
+            self.assertEqual(len(plan()["openings"]), 1)
+            handler.return_value.side_effect = lambda window: json.dumps(
+                {
+                    "result": {
+                        "window": window,
+                        "busy": [],
+                        "count": 0,
+                        "notes": ["A calendar was skipped."],
+                    }
+                }
+            )
+            self.assertIn("error", plan())
+
     def test_follow_up_is_reversible_and_repeat_safe(self):
         from tools.registry import registry
 
@@ -115,6 +149,10 @@ class Personal(unittest.TestCase):
             self.assertNotIn("Authorization", request.headers)
             if request.data:
                 edits.append((path, json.loads(request.data)))
+                if path == "tasks/a":
+                    task.update(
+                        json.loads(request.data), updated_at=str(time.time_ns())
+                    )
             response = MagicMock()
             result = project if path == "projects/p" else task
             if path.startswith("tasks/filter?"):
@@ -134,8 +172,21 @@ class Personal(unittest.TestCase):
             page = call(action="list")
             self.assertEqual(page["tasks"][0]["id"], "a")
             self.assertEqual(page["next_cursor"], "more")
-            self.assertIn("previous", call(**args))
+            edit = call(**args)
+            self.assertIn("previous", edit)
             self.assertEqual(edits.pop(), ("tasks/a", {"priority": 3}))
+            undo_id = edit["undo"].split()[1]
+            self.assertIn("Only Hugo", command("task-undo", undo_id, STRANGER))
+            project["is_shared"] = True
+            self.assertIn("nicht mehr eindeutig privat", command("task-undo", undo_id))
+            project["is_shared"] = False
+            self.assertIn("rückgängig gemacht", command("task-undo", undo_id))
+            self.assertEqual(edits.pop(), ("tasks/a", {"priority": 1}))
+            self.assertIn("Keine offene", command("task-undo", undo_id))
+            undo_id = call(**args)["undo"].split()[1]
+            edits.pop()
+            task.update(updated_at="newer", priority=1)
+            self.assertIn("inzwischen geändert", command("task-undo", undo_id))
             call(action="capture", title="Bike service", project_id="other")
             self.assertEqual(edits.pop(), ("tasks", {"content": "Bike service"}))
             self.assertIn("error", call(**(args | {"task_id": "../projects"})))
@@ -161,6 +212,90 @@ class Personal(unittest.TestCase):
             self.assertIn("previous", call(**args))
             self.assertIn("approval_required", call(**args))
             self.assertEqual(edits, [("tasks/a", {"priority": 3})])
+
+    def test_reschedule_and_restore(self):
+        from datetime import datetime, timedelta
+        from unittest.mock import patch
+        from zoneinfo import ZoneInfo
+
+        from hermes_cli.plugins_context import PluginContext
+        from tools.registry import registry
+
+        today = datetime.now(ZoneInfo("Europe/Berlin")).date()
+        tomorrow = (today + timedelta(days=1)).isoformat()
+        target = (today + timedelta(days=2)).isoformat()
+        task = {
+            "id": "a",
+            "project_id": "p",
+            "due": {"date": today.isoformat(), "is_recurring": False},
+            "duration": {"amount": 60, "unit": "minute"},
+            "updated_at": "v1",
+            "labels": ["flexible"],
+        }
+        project = {
+            "id": "p",
+            "is_shared": False,
+            "public_access": False,
+            "inbox_project": True,
+            "access": {"visibility": "restricted"},
+        }
+        writes = []
+
+        def api(token, path, body=None):
+            if path == "projects/p":
+                return project
+            if path.startswith("tasks/filter?"):
+                return {
+                    "results": [
+                        {
+                            "due": {"date": tomorrow},
+                            "duration": {"amount": 800, "unit": "minute"},
+                        }
+                    ]
+                }
+            self.assertEqual(path, "tasks/a")
+            if body:
+                writes.append(body)
+                task.update(
+                    due={"date": body["due_date"], "is_recurring": False},
+                    updated_at="v" + str(len(writes) + 1),
+                )
+            return json.loads(json.dumps(task))
+
+        def move():
+            return json.loads(
+                registry.dispatch(
+                    "personal_tasks", {"action": "reschedule", "task_id": "a"}
+                )
+            )
+
+        module = COMMANDS["task-undo"]["handler"].__module__
+        with (
+            patch.dict(os.environ, CIEL_TODOIST_TOKEN="fixture"),
+            patch(module + ".personal.todoist", api),
+            patch.object(PluginContext, "_mcp_allowlist", return_value=["calendar"]),
+            patch("tools.mcp_tool_handlers._make_tool_handler") as handler,
+        ):
+            handler.return_value.side_effect = lambda window: json.dumps(
+                {"result": {"window": window, "busy": [], "count": 0}}
+            )
+            project["is_shared"] = True
+            self.assertIn("error", move())
+            project["is_shared"] = False
+            for key, value in (
+                ("deadline", {"date": tomorrow}),
+                ("checked", True),
+                ("is_deleted", True),
+            ):
+                task[key] = value
+                self.assertIn("error", move())
+                del task[key]
+            self.assertFalse(writes)
+            edit = move()
+            self.assertEqual(writes, [{"due_date": target}], edit)
+            self.assertIn("error", move())
+            self.assertIn("rückgängig", command("task-undo", edit["undo"].split()[1]))
+            self.assertEqual(writes[-1], {"due_date": today.isoformat()})
 
     def test_service_health(self):
         from unittest.mock import patch
@@ -193,7 +328,11 @@ class Routines(unittest.TestCase):
             prompt="Original", name="morning-briefing", schedule="0 7 * * *"
         )
         mail = jobs.create_job(
-            prompt="Triage", name="mail-watch", schedule="every 15m", paused=True
+            prompt="Triage",
+            name="mail-watch",
+            schedule="every 15m",
+            paused=True,
+            model="gpt-6-luna",
         )
         other = jobs.create_job(prompt="Other", name="unrelated", schedule="every 2h")
         for _ in range(2):
@@ -203,6 +342,11 @@ class Routines(unittest.TestCase):
         self.assertEqual(brief["timezone"], "Europe/Berlin")
         self.assertIn("Original", brief["prompt"])
         self.assertEqual(brief["prompt"].count("service_health"), 1)
+        reviews = [j for j in jobs.list_jobs() if j["name"] == "day-review"]
+        self.assertEqual(len(reviews), 1)
+        self.assertEqual(reviews[0]["schedule"]["expr"], "35 13,17,21 * * *")
+        self.assertEqual(reviews[0]["deliver"], "matrix")
+        self.assertEqual(jobs.get_job(mail["id"])["model"], "gpt-6.2-sol")
         self.assertFalse(jobs.get_job(mail["id"])["enabled"])
         self.assertEqual(
             jobs.get_job(mail["id"])["schedule"]["expr"], "*/15 8-21 * * *"
@@ -240,7 +384,7 @@ class Approvals(unittest.TestCase):
         self.assertIn("Rejected", command("reject", rid))
         self.assertEqual(pre("send_message", {"to": "x", "text": "hi"}).action, "block")
         rid2 = request_id(pre("send_message", {"to": "y", "text": "hi"}))
-        with sqlite3.connect(HERMES / "ciel" / "ciel.db") as db:
+        with closing(sqlite3.connect(HERMES / "ciel" / "ciel.db")) as db, db:
             db.execute(
                 "UPDATE approvals SET expires_at=? WHERE id=?", (time.time() - 1, rid2)
             )

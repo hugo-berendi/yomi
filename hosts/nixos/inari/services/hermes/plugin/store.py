@@ -26,6 +26,10 @@ CREATE TABLE IF NOT EXISTS commitments (
   id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, due TEXT, source TEXT,
   done INTEGER NOT NULL DEFAULT 0, created_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS task_edits (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL, project_id TEXT NOT NULL,
+  version TEXT NOT NULL, restore TEXT NOT NULL, created_at REAL NOT NULL, undone_at REAL
+);
 CREATE TABLE IF NOT EXISTS demos (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, state TEXT NOT NULL, started_at REAL NOT NULL,
   stopped_at REAL, trace TEXT, draft_path TEXT
@@ -79,6 +83,25 @@ class Store:
             )
 
     # }}}
+
+    def record_edit(self, task, restore):
+        with self.db() as db:
+            return db.execute(
+                "INSERT INTO task_edits(task_id,project_id,version,restore,created_at) VALUES(?,?,?,?,?)",
+                (
+                    task["id"],
+                    task["project_id"],
+                    task["updated_at"],
+                    json.dumps(restore),
+                    time.time(),
+                ),
+            ).lastrowid
+
+    def mark_undone(self, edit_id):
+        with self.db() as db:
+            db.execute(
+                "UPDATE task_edits SET undone_at=? WHERE id=?", (time.time(), edit_id)
+            )
 
     # {{{ Commitments
 

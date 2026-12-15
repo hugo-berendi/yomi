@@ -51,6 +51,7 @@
   hermesConfig = pkgs.writeText "config.yaml" (builtins.toJSON {
     inherit (cfg.settings) bot_desktop browser timezone;
     plugins.enabled = ["ciel"];
+    plugins.entries.ciel = cfg.settings.plugins.entries.ciel;
     mcp_servers.mail = {
       inherit (cfg.mcpServers.mail) command;
       env = {
@@ -58,6 +59,15 @@
         BRIDGE_CERT_FILE = "${cert}/cert.pem";
         PROTON_BRIDGE_USERNAME = "hugo";
         PROTON_BRIDGE_PASSWORD = "imap-test-pw";
+      };
+    };
+    mcp_servers.calendar = {
+      inherit (cfg.mcpServers.calendar) command;
+      env = {
+        CALDAV_URL = crosscheckConfig.caldav_url;
+        CALDAV_USERNAME = "hugo";
+        CALDAV_PASSWORD = "caldav-test-pw";
+        CALDAV_TIMEZONE = cfg.settings.timezone;
       };
     };
     agent.disabled_toolsets = cfg.settings.agent.disabled_toolsets;

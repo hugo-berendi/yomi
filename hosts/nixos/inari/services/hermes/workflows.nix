@@ -24,7 +24,7 @@
     name = "ciel";
     version = "1";
     description = "Activity timeline, one-off approvals, Bot Screen browser gate and teaching by demonstration";
-    provides_tools = ["service_health" "personal_tasks" "activity_timeline" "activity_result" "commitment_track" "demo_replay"];
+    provides_tools = ["day_openings" "service_health" "personal_tasks" "activity_timeline" "activity_result" "commitment_track" "demo_replay"];
     provides_hooks = ["pre_tool_call" "post_tool_call"];
   });
   pluginConfig = pkgs.writeText "config.json" (builtins.toJSON {
@@ -58,6 +58,7 @@ in {
     extraPlugins = [plugin];
 
     settings = {
+      plugins.entries.ciel.mcp_allowlist = ["calendar"];
       # Bot Screen: Hermes' own headless Xfce desktop on the gateway host,
       # watched and taken over from the web app (hermes-app.nix), behind
       # Pocket ID and on the LAN only. While Hugo holds control, the browser

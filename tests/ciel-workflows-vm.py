@@ -215,10 +215,19 @@ def browser():
 
     from tools.mcp_tool_discovery import discover_mcp_tools
 
-    discover_mcp_tools(["mail"])
+    discover_mcp_tools(["calendar", "mail"])
     folders = registry.dispatch("mcp__mail__list_folders", {})
     assert "INBOX" in folders, folders
     print("MAIL MCP OK", flush=True)
+    for day, expected in (
+        (2, [("09:55", "12:50"), ("16:10", "22:00")]),
+        (6, [("08:00", "17:50"), ("19:10", "22:00")]),
+    ):
+        reply = json.loads(registry.dispatch("day_openings", {"days_ahead": day}))
+        assert "openings" in reply, reply
+        gaps = [(g["start"][11:16], g["end"][11:16]) for g in reply["openings"]]
+        assert gaps == expected, (day, gaps)
+    print("CALENDAR PLANNING OK", flush=True)
 
     def cmd(name, args="", source=hugo):
         out = str(
