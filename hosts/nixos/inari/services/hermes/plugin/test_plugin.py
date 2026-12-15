@@ -67,6 +67,152 @@ class Loading(unittest.TestCase):
         )
 
 
+class Personal(unittest.TestCase):
+    def test_follow_up_is_reversible_and_repeat_safe(self):
+        from tools.registry import registry
+
+        def track(**kw):
+            return json.loads(registry.dispatch("commitment_track", kw))
+
+        self.assertIn("error", track(title="Form", due="2026-12-17"))
+        args = {
+            "title": "Form",
+            "source": "mail:INBOX#uid=42",
+            "due": "2026-12-17T17:00:00+01:00",
+        }
+        ref = track(**args)["ref"]
+        self.assertEqual(track(**args)["ref"], ref)
+        cid = int(ref.split(":")[1])
+        self.assertTrue(track(done_id=cid)["closed"])
+        self.assertTrue(track(reopen_id=cid)["reopened"])
+        self.assertIn(ref, command("activity"))
+        self.assertTrue(track(done_id=cid)["closed"])
+
+    def test_calendar_writes_need_permission(self):
+        self.assertIsNone(pre("mcp__calendar__get_free_busy", {}).action)
+        for action in ("create_event", "move_event", "respond_to_event", "delete_task"):
+            self.assertEqual(pre("mcp__calendar__" + action, {}).action, "block")
+
+    def test_private_and_shared_tasks(self):
+        from unittest.mock import MagicMock, patch
+
+        from tools.registry import registry
+
+        project = {
+            "id": "p",
+            "is_shared": False,
+            "inbox_project": False,
+            "public_key": "present-even-when-private",
+            "public_access": False,
+            "access": {"visibility": "restricted"},
+        }
+        task = {"id": "a", "project_id": "p", "priority": 1}
+        edits = []
+
+        def respond(request, **kwargs):
+            path = request.full_url.split("/api/v1/")[1]
+            self.assertEqual(request.get_header("Authorization"), "Bearer fixture")
+            self.assertNotIn("Authorization", request.headers)
+            if request.data:
+                edits.append((path, json.loads(request.data)))
+            response = MagicMock()
+            result = project if path == "projects/p" else task
+            if path.startswith("tasks/filter?"):
+                self.assertIn("query=today+%7C+overdue", path)
+                result = {"results": [task], "next_cursor": "more"}
+            response.__enter__.return_value.read.return_value = json.dumps(result)
+            return response
+
+        def call(**kw):
+            return json.loads(registry.dispatch("personal_tasks", kw))
+
+        args = {"action": "organize", "task_id": "a", "priority": 3}
+        with (
+            patch.dict(os.environ, CIEL_TODOIST_TOKEN="fixture"),
+            patch("urllib.request.urlopen", respond),
+        ):
+            page = call(action="list")
+            self.assertEqual(page["tasks"][0]["id"], "a")
+            self.assertEqual(page["next_cursor"], "more")
+            self.assertIn("previous", call(**args))
+            self.assertEqual(edits.pop(), ("tasks/a", {"priority": 3}))
+            call(action="capture", title="Bike service", project_id="other")
+            self.assertEqual(edits.pop(), ("tasks", {"content": "Bike service"}))
+            self.assertIn("error", call(**(args | {"task_id": "../projects"})))
+            task["due"] = {"date": "2027-01-02", "is_recurring": True}
+            self.assertIn("error", call(**args, due_date="2027-01-03"))
+            for attrs in (
+                {"is_shared": None},
+                {"is_shared": False, "public_access": True},
+                {"public_access": False, "access": {"visibility": "public"}},
+                {"is_shared": False, "workspace_id": "w"},
+            ):
+                original = project.copy()
+                project.update(attrs)
+                self.assertIn("approval_required", call(**args))
+                project.clear()
+                project.update(original)
+            project.update(is_shared=True)
+            reason = call(**args)["approval_required"]
+            self.assertEqual(edits, [])
+            rid = reason.split("(request ")[1].split(")")[0]
+            self.assertIn("Granted once", command("grant", rid))
+            self.assertIn("approval_required", call(**(args | {"priority": 4})))
+            self.assertIn("previous", call(**args))
+            self.assertIn("approval_required", call(**args))
+            self.assertEqual(edits, [("tasks/a", {"priority": 3})])
+
+    def test_service_health(self):
+        from unittest.mock import patch
+
+        from tools.registry import registry
+
+        failed = {"success": False}
+        endpoints = [
+            {"name": "a", "results": [failed] * 3},
+            {"name": "b", "results": [failed, failed, {"success": True}]},
+            {"name": "c", "results": []},
+        ]
+        with patch("urllib.request.urlopen") as fetch:
+            fetch.return_value.__enter__.return_value.read.return_value = json.dumps(
+                endpoints
+            )
+            status = json.loads(registry.dispatch("service_health", {}))
+            self.assertEqual(
+                status, {"checked": 3, "three_failures": ["a"], "unknown": ["c"]}
+            )
+
+
+class Routines(unittest.TestCase):
+    def test_preserve_existing_jobs(self):
+        import runpy
+
+        from cron import jobs
+
+        job = jobs.create_job(
+            prompt="Original", name="morning-briefing", schedule="0 7 * * *"
+        )
+        mail = jobs.create_job(
+            prompt="Triage", name="mail-watch", schedule="every 15m", paused=True
+        )
+        other = jobs.create_job(prompt="Other", name="unrelated", schedule="every 2h")
+        for _ in range(2):
+            runpy.run_path(os.environ["CIEL_ROUTINES"], run_name="__main__")
+        brief = jobs.get_job(job["id"])
+        self.assertEqual(brief["schedule"]["expr"], "0 8 * * *")
+        self.assertEqual(brief["timezone"], "Europe/Berlin")
+        self.assertIn("Original", brief["prompt"])
+        self.assertEqual(brief["prompt"].count("service_health"), 1)
+        self.assertFalse(jobs.get_job(mail["id"])["enabled"])
+        self.assertEqual(
+            jobs.get_job(mail["id"])["schedule"]["expr"], "*/15 8-21 * * *"
+        )
+        self.assertEqual(jobs.get_job(other["id"])["schedule"], other["schedule"])
+        checks = [j for j in jobs.list_jobs() if j.get("script") == "crosscheck.py"]
+        self.assertEqual(len(checks), 1)
+        self.assertEqual(checks[0]["deliver"], "matrix")
+
+
 class Approvals(unittest.TestCase):
     ARGS = {"workflowId": "abc", "inputs": {"to": "someone"}}
 

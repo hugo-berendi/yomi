@@ -10,6 +10,7 @@
   ...
 }: let
   hugo = "@kamachi:${config.yomi.web.at.matrix.host}";
+  hasTodoist = import ../../lib/has-secret.nix "hermes_todoist_token";
   # Only the plugin's runtime files; editing Nix files or tests leaves it alone.
   source = builtins.path {
     path = ./plugin;
@@ -23,20 +24,21 @@
     name = "ciel";
     version = "1";
     description = "Activity timeline, one-off approvals, Bot Screen browser gate and teaching by demonstration";
-    provides_tools = ["activity_timeline" "activity_result" "commitment_track" "demo_replay"];
+    provides_tools = ["service_health" "personal_tasks" "activity_timeline" "activity_result" "commitment_track" "demo_replay"];
     provides_hooks = ["pre_tool_call" "post_tool_call"];
   });
   pluginConfig = pkgs.writeText "config.json" (builtins.toJSON {
     trusted_requesters = [hugo];
     timezone = config.time.timeZone;
+    gatus_url = "http://127.0.0.1:${toString config.yomi.ports.gatus}/api/v1/endpoints/statuses";
     approval_minutes = 60;
     fallback_minutes = 60;
     # Tools whose effects reach outside Hermes run once per grant. T3 can run
     # anything on inari and n8n workflows send and write elsewhere, so a
     # prompt injected through mail or a web page must not start them.
-    gated_tools = ["mcp__t3__*" "mcp__n8n__*" "send_message" "demo_replay"];
+    gated_tools = ["todoist_shared_change" "mcp__calendar__*" "mcp__t3__*" "mcp__n8n__*" "send_message" "demo_replay"];
     # Whole words only: "thread_launch" contains "read".
-    ungated_tools = lib.concatMap (verb: ["mcp__t3__*_${verb}" "mcp__t3__${verb}_*"]) ["list" "read" "status" "search" "capabilities" "links"];
+    ungated_tools = ["mcp__calendar__list_*" "mcp__calendar__get_*" "mcp__calendar__search_*"] ++ lib.concatMap (verb: ["mcp__t3__*_${verb}" "mcp__t3__${verb}_*"]) ["list" "read" "status" "search" "capabilities" "links"];
   });
   # The directory layout extraPlugins links into $HERMES_HOME/plugins.
   plugin = pkgs.runCommand "ciel" {} ''
@@ -46,6 +48,12 @@
     cp ${pluginConfig} $out/config.json
   '';
 in {
+  sops.secrets.hermes_todoist_token = lib.mkIf hasTodoist {sopsFile = ../../secrets.yaml;};
+  sops.templates."hermes.env".content = lib.mkIf hasTodoist ''
+    CIEL_TODOIST_TOKEN=${config.sops.placeholder.hermes_todoist_token}
+  '';
+  warnings = lib.optional (!hasTodoist) "Ciel uses local commitments only until hermes_todoist_token is in Inari's secrets.yaml.";
+
   services.hermes-agent = {
     extraPlugins = [plugin];
 

@@ -84,16 +84,24 @@ class Store:
 
     def add_commitment(self, title: str, due: str | None, source: str | None) -> int:
         with self.db() as db:
+            existing = db.execute(
+                "SELECT id FROM commitments WHERE done=0 AND title=? AND due IS ? AND source IS ?",
+                (title, due, source),
+            ).fetchone()
+            if existing:
+                return existing["id"]
             cur = db.execute(
                 "INSERT INTO commitments(title,due,source,created_at) VALUES(?,?,?,?)",
                 (title, due, source, time.time()),
             )
             return cur.lastrowid
 
-    def close_commitment(self, cid: int) -> bool:
+    def set_done(self, cid: int, done: bool) -> bool:
         with self.db() as db:
             return (
-                db.execute("UPDATE commitments SET done=1 WHERE id=?", (cid,)).rowcount
+                db.execute(
+                    "UPDATE commitments SET done=? WHERE id=?", (done, cid)
+                ).rowcount
                 == 1
             )
 

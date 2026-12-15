@@ -91,7 +91,10 @@ in
     hermes-ciel-units = let
       cfg = self.nixosConfigurations.inari.config.services.hermes-agent;
     in
-      pkgs.runCommand "hermes-ciel-unit-tests" {CIEL_PLUGIN = builtins.head cfg.extraPlugins;} ''
+      pkgs.runCommand "hermes-ciel-unit-tests" {
+        CIEL_PLUGIN = builtins.head cfg.extraPlugins;
+        CIEL_ROUTINES = ../hosts/nixos/inari/services/hermes/proactive/routines.py;
+      } ''
         export PATH=${cfg.package}/bin:$PATH
         ${cfg.package.hermesVenv}/bin/python3 -I ${builtins.path {
           path = ../hosts/nixos/inari/services/hermes/proactive;

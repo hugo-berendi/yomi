@@ -1,6 +1,4 @@
-# Files Ciel's cron jobs run. The jobs themselves (morning briefing, mail
-# watch, cross-check, weekly review, pulse) are Hermes state, created with `hermes cron`
-# so Ciel can adjust them herself; this module only supplies the scripts.
+# Seed personal routines once. Hermes owns subsequent edits and pauses.
 # Imported from default.nix.
 {
   config,
@@ -9,6 +7,12 @@
 }: let
   cfg = config.services.hermes-agent;
 in {
+  # Run as the gateway user after the home is populated. A broken job store
+  # must not lock Hugo out of the gateway.
+  systemd.services.hermes-agent.serviceConfig.ExecStartPre = lib.mkAfter [
+    "-${cfg.package.hermesVenv}/bin/python3 -I ${./proactive/routines.py}"
+  ];
+
   # The mail watch reads the Bridge login straight from these files instead
   # of the environment, which Hermes scrubs before running a cron script.
   sops.secrets =
