@@ -26,7 +26,7 @@
     version = "1";
     description = "Activity timeline, one-off approvals, Bot Screen browser gate and teaching by demonstration";
     provides_tools = ["day_openings" "service_health" "personal_tasks" "activity_timeline" "activity_result" "commitment_track" "demo_replay"];
-    provides_hooks = ["pre_tool_call" "post_tool_call"];
+    provides_hooks = ["pre_tool_call" "post_tool_call" "pre_gateway_dispatch" "post_gateway_admission"];
   });
   pluginConfig = pkgs.writeText "config.json" (builtins.toJSON {
     trusted_requesters = [hugo];

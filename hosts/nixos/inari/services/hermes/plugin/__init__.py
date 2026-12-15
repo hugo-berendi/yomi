@@ -2,7 +2,8 @@
 
 - /activity: one timeline over kanban tasks, cron runs and results, background
   delegations, T3 coding work, approvals, commitments and demonstrations.
-- /grant and /reject: one-off approvals for gated tools (approvals.py).
+- /grant and /reject, or a direct "Ja"/"Nein" reply to the posted prompt:
+  one-off approvals for gated tools (approvals.py).
 - /browser-fallback: the agent's browser runs on the Bot Screen only, unless
   Hugo explicitly allows a headless local browser for a limited time.
 - /teach: record a demonstration on the Bot Screen into a skill draft (demo.py).
@@ -77,7 +78,11 @@ class Ciel:
         self.timeline = Timeline(
             home, self.store, cfg.get("timezone", "Europe/Berlin"), _delegations()
         )
-        self.approvals = Approvals(self.store, cfg)
+        self.post_message = ctx.post_message
+        self.approvals = Approvals(self.store, cfg, prompt=self.post_prompt)
+        # Matrix replies seen before Hermes' admission, by event id: decided
+        # only once Hermes admitted that same event (post_gateway_admission).
+        self.replies: dict[str, tuple] = {}
         self.demos = Demos(home, self.store, cfg)
         self.fallback_file = home / "ciel" / "browser-fallback-until"
         self.commitments_file = home / "cron" / "commitments.json"
@@ -213,9 +218,7 @@ class Ciel:
             return self.timeline.result(words[1] if len(words) > 1 else "")
         return self.timeline.render(raw, compact=not words)
 
-    def cmd_grant(
-        self, raw: str, source=None, session_id="", session_key="", platform="", **_
-    ) -> str:
+    def resumer(self, session_key: str):
         def resume(rid):
             # Neither arbitrary arguments nor tool output become a user message.
             return self.inject(
@@ -224,13 +227,121 @@ class Ciel:
                 session_key=session_key,
             )
 
+        return resume
+
+    def cmd_grant(
+        self, raw: str, source=None, session_id="", session_key="", platform="", **_
+    ) -> str:
         return self.approvals.decide(
             raw.strip(),
             getattr(source, "user_id", None),
             True,
             session_id=session_id,
-            resume=resume if platform == "matrix" and session_key else None,
+            resume=self.resumer(session_key)
+            if platform == "matrix" and session_key
+            else None,
         )
+
+    # {{{ Approval by reply
+
+    def post_prompt(self, text: str) -> dict | None:
+        """Post an approval prompt into the calling Matrix session; its event, room and key."""
+        from gateway.session_context import bound_session_key
+
+        session_key = bound_session_key()
+        if not session_key:
+            return None
+        handle = self.post_message(text)
+        target = getattr(handle, "_target", None)
+        if not (
+            getattr(handle, "ok", False)
+            and getattr(handle, "message_id", None)
+            and getattr(target, "platform", "") == "matrix"
+            and getattr(target, "chat_id", "")
+        ):
+            return None
+        return {
+            "event_id": str(handle.message_id),
+            "room": str(target.chat_id),
+            "session_key": session_key,
+        }
+
+    def pre_gateway_dispatch(self, event=None, **_):
+        """Note a strict Ja/Nein reply to a posted prompt; decide nothing before admission."""
+        try:
+            reply = self._reply(event)
+        except Exception as exc:  # noqa: BLE001 - never stop dispatch
+            log.info("approval reply ignored: %s", exc)
+            reply = None
+        if reply:
+            now = time.time()
+            self.replies = {k: v for k, v in self.replies.items() if now - v[-1] < 300}
+            if len(self.replies) < 100:
+                self.replies[event.message_id] = (*reply, now)
+
+    def _reply(self, event):
+        source = getattr(event, "source", None)
+        platform = getattr(getattr(source, "platform", None), "value", "")
+        raw = getattr(event, "raw_message", None)
+        if (
+            platform != "matrix"
+            or getattr(event, "internal", True)
+            or getattr(event, "media_urls", None)
+            or not getattr(event, "message_id", None)
+            or not isinstance(raw, dict)
+        ):
+            return None
+        relation = raw.get("m.relates_to") or {}
+        in_reply_to = (relation.get("m.in_reply_to") or {}).get("event_id")
+        if (
+            raw.get("msgtype") != "m.text"
+            or "m.new_content" in raw
+            or relation.get("rel_type") == "m.replace"
+            # A thread message's reply fallback is not a reply to the prompt.
+            or relation.get("is_falling_back")
+            or not in_reply_to
+            or in_reply_to != getattr(event, "reply_to_message_id", None)
+        ):
+            return None
+        user, room = (
+            getattr(event, "user_id", None),
+            str(getattr(source, "chat_id", "")),
+        )
+        decision = self.approvals.reply_decision(
+            reply_to=in_reply_to,
+            user=user,
+            room=room,
+            text=getattr(event, "text", None),
+        )
+        return (*decision, user, room, event.text.strip()) if decision else None
+
+    def post_gateway_admission(
+        self, session_key="", platform="", source=None, message_id=None, text="", **_
+    ):
+        """Decide a noted reply once Hermes admitted the same event from the same user and room."""
+        noted = self.replies.pop(message_id, None) if message_id else None
+        if not noted:
+            return None
+        rid, grant, user, room, reply_text, seen = noted
+        source = source if isinstance(source, dict) else {}
+        if (
+            platform != "matrix"
+            or time.time() - seen >= 300
+            or source.get("user_id") != user
+            or str(source.get("chat_id")) != room
+            or (text or "").strip() != reply_text
+        ):
+            return None
+        answer = self.approvals.decide(
+            rid,
+            user,
+            grant,
+            session_key=session_key,
+            resume=self.resumer(session_key) if grant and session_key else None,
+        )
+        return {"action": "handled", "reply": answer}
+
+    # }}}
 
     def cmd_reject(self, raw: str, source=None, **_) -> str:
         return self.approvals.decide(
@@ -533,6 +644,8 @@ Your work is visible to Hugo with /activity (running, waiting, done; /activity s
   Tell a Claude child to run tests as `sandboxed-test <command>` from its
   worktree: offline, no secrets, nothing written back, and no prompt for Hugo.
   Anything else it runs in the shell waits for him.
+- When a refused call says Hugo was asked in the chat, he answers that prompt with
+  Ja or Nein; do not ask again, and never write Ja or Nein for him.
 - Some tools need Hugo's one-off approval. A refused call names a request id: tell
   him what the action does and why, keep working on other things, and repeat the
   identical call once after /grant. Never ask him to approve in bulk.
@@ -549,6 +662,8 @@ def register(ctx):
     ctx.register_system_prompt_section("ciel-workflows", GUIDE)
     ctx.register_hook("pre_tool_call", ciel.pre_tool_call)
     ctx.register_hook("post_tool_call", ciel.post_tool_call)
+    ctx.register_hook("pre_gateway_dispatch", ciel.pre_gateway_dispatch)
+    ctx.register_hook("post_gateway_admission", ciel.post_gateway_admission)
     for name, fn, help_text, hint in [
         (
             "activity",

@@ -53,6 +53,15 @@ class Store:
         conn = sqlite3.connect(path, timeout=10)
         try:
             conn.executescript(SCHEMA)
+            # The reply prompt's Matrix event, room and session (approvals.py).
+            have = {r[1] for r in conn.execute("PRAGMA table_info(approvals)")}
+            for column in ("prompt_event", "prompt_room", "prompt_session"):
+                if column not in have:
+                    conn.execute(f"ALTER TABLE approvals ADD COLUMN {column} TEXT")
+            conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS approvals_prompt ON approvals(prompt_event)"
+            )
+            conn.commit()
         finally:
             conn.close()
 

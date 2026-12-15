@@ -106,6 +106,7 @@ in
           name = "ciel-plugin-source";
         }}/test_routine.py
         ${cfg.package.hermesVenv}/bin/python3 -I ${../hosts/nixos/inari/services/hermes/plugin/test_plugin.py}
+        ${cfg.package.hermesVenv}/bin/python3 -I ${../hosts/nixos/inari/services/hermes/plugin/test_reply_approvals.py}
         touch "$out"
       '';
     # Ciel's OpenAI client against loopback mocks, inari's generated settings
