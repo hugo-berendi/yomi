@@ -51,6 +51,15 @@
   hermesConfig = pkgs.writeText "config.yaml" (builtins.toJSON {
     inherit (cfg.settings) bot_desktop browser timezone;
     plugins.enabled = ["ciel"];
+    mcp_servers.mail = {
+      inherit (cfg.mcpServers.mail) command;
+      env = {
+        BRIDGE_PORT = "143";
+        BRIDGE_CERT_FILE = "${cert}/cert.pem";
+        PROTON_BRIDGE_USERNAME = "hugo";
+        PROTON_BRIDGE_PASSWORD = "imap-test-pw";
+      };
+    };
     agent.disabled_toolsets = cfg.settings.agent.disabled_toolsets;
   });
   browserFlow = pkgs.writeShellScript "ciel-browser-flow" ''

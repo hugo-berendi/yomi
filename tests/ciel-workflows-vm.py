@@ -213,6 +213,13 @@ def browser():
     plugins.discover_plugins()
     commands = plugins.get_plugin_commands()
 
+    from tools.mcp_tool_discovery import discover_mcp_tools
+
+    discover_mcp_tools(["mail"])
+    folders = registry.dispatch("mcp__mail__list_folders", {})
+    assert "INBOX" in folders, folders
+    print("MAIL MCP OK", flush=True)
+
     def cmd(name, args="", source=hugo):
         out = str(
             invoke_plugin_command(
