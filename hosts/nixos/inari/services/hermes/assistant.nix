@@ -59,6 +59,14 @@ in {
       # Vision stays on the main model, which reads photos and documents.
       auxiliary = lib.genAttrs ["compression" "approval" "title_generation" "curator" "memory_query_rewrite"] (_: cheap);
 
+      # No per-tool lines in Matrix: repeated T3 waits and reads drowned the
+      # chat. Only tool.started lines go (gateway/run_turn_progress.py);
+      # approvals, answers, interim messages, long-running notices and failed
+      # background agents still arrive. Other platforms keep their defaults.
+      # /verbose cannot override it from chat: it is gated by
+      # display.tool_progress_command and would write the Nix-managed config.
+      display.platforms.matrix.tool_progress = "off";
+
       # The Matrix DM never resets; summarise it after half an hour of quiet
       # so the next message does not carry the whole day.
       compression.idle_compact_after_seconds = 1800;
