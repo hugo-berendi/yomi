@@ -15,20 +15,27 @@ def load(path: Path) -> dict | None:
     data = json.loads(path.read_text())
     if "execution_id" not in data:
         return data
-    ledger = path.parent / "executions.db"
+    outcome = delivery(path.parent, data["execution_id"])
+    if outcome is None:
+        return None
+    return data["after"] if outcome in ("delivered", "suppressed") else data["before"]
+
+
+def delivery(cron: Path, execution_id: str) -> str | None:
+    ledger = cron / "executions.db"
     with closing(
         sqlite3.connect(f"{ledger.resolve().as_uri()}?mode=ro", uri=True)
     ) as db:
         row = db.execute(
             "SELECT status,delivery_outcome FROM executions WHERE id=?",
-            (data["execution_id"],),
+            (execution_id,),
         ).fetchone()
     if row and (row[0] in ("running", "claimed") or row[1] == "queued"):
         return None
     # A failed run can still have delivered its error report.
-    if row in (("completed", "delivered"), ("completed", "suppressed")):
-        return data["after"]
-    return data["before"]
+    if row and row[0] == "completed" and row[1]:
+        return row[1]
+    return "failed"
 
 
 def save(path: Path, before: dict, after: dict, *, wake: bool):

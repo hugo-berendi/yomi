@@ -123,7 +123,18 @@ def next_day(task, api, call_mcp, now):
     raise ValueError("No verified opening in the next seven days")
 
 
-def tasks(params, api, approvals, session, call_mcp, now):
+def edit_summary(task, restore):
+    title = " ".join((task.get("content") or task["id"]).split())[:100]
+    changes = []
+    if "due_date" in restore or "due_string" in restore:
+        old = restore.get("due_date", "ohne Datum")
+        changes.append(f"{old} → {task['due']['date']}")
+    if "priority" in restore:
+        changes.append(f"P{5 - restore['priority']} → P{5 - task['priority']}")
+    return f"„{title}“ · {', '.join(changes)}"
+
+
+def tasks(params, api, approvals, session, call_mcp, now, *, scheduled=False):
     action = params.get("action", "list")
     if action == "list":
         query = {"query": params.get("filter") or "today | overdue", "limit": 50}
@@ -226,6 +237,9 @@ def tasks(params, api, approvals, session, call_mcp, now):
                 restore["due_date"] = task["due"]["date"]
             else:
                 restore.update(due_string="no date", due_lang="en")
-        edit_id = approvals.store.record_edit(updated, restore)
+        report = edit_summary(updated, restore) if scheduled else None
+        edit_id = approvals.store.record_edit(updated, restore, report)
+        if report:
+            result["report_queued"] = True
         result["undo"] = f"/task-undo {edit_id}"
     return result

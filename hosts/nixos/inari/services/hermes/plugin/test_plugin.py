@@ -15,6 +15,7 @@ from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 
+PROACTIVE = Path(os.environ["CIEL_PROACTIVE"])
 HOME = Path(tempfile.mkdtemp(prefix="ciel-plugin-"))
 os.environ.update(HOME=str(HOME), HERMES_HOME=str(HOME / ".hermes"))
 HERMES = HOME / ".hermes"
@@ -317,7 +318,77 @@ class Personal(unittest.TestCase):
             self.assertIn("rückgängig", command("task-undo", edit["undo"].split()[1]))
             self.assertEqual(writes[-1], {"due_date": today.isoformat()})
             task["labels"] = []
-            self.assertIn("undo", move("hugo_instruction"))
+            self.assertNotIn("report_queued", edit)
+            self.check_scheduled_reports(task, move, writes)
+
+    def check_scheduled_reports(self, task, move, writes):
+        from cron import executions, scheduler
+        from cron.execution_identity import exit_cron_execution
+
+        scripts = HERMES / "scripts"
+        scripts.mkdir(exist_ok=True)
+        for name in ("checkpoint.py", "task_reports.py"):
+            (scripts / name).write_bytes((PROACTIVE / name).read_bytes())
+        # Exercise the real no-agent job with a fixed Berlin wall clock.
+        job = {
+            "id": "aabbcc112233",
+            "name": "task-reports",
+            "deliver": "matrix",
+            "no_agent": True,
+            "script": "clock.py",
+        }
+
+        def tick(hour, delivery):
+            (scripts / "clock.py").write_text(
+                "import os,sys,datetime\nfrom pathlib import Path\nsys.path.insert(0,str(Path(__file__).parent))\n"
+                "from task_reports import report\n"
+                f"print(report(Path(os.environ['HERMES_HOME']),os.environ['CIEL_CRON_EXECUTION_ID'],datetime.datetime(2026,12,15,{hour})))\n"
+            )
+            attempt = executions.create_execution(job["id"], source="builtin")["id"]
+            token = scheduler._start_owned_run(job, attempt)
+            try:
+                ok, _, message, error = scheduler._run_no_agent_job(
+                    job, job["id"], job["name"], None
+                )
+                self.assertTrue(ok, error)
+            finally:
+                exit_cron_execution(token)
+            executions.finish_execution(
+                attempt, success=True, delivery_outcome=delivery
+            )
+            return message, attempt
+
+        def scheduled_move():
+            review = {"id": "deadbeef1212", "name": "day-review", "deliver": "matrix"}
+            attempt = executions.create_execution(review["id"], source="builtin")["id"]
+            token = scheduler._start_owned_run(review, attempt)
+            try:
+                result = move("hugo_instruction")
+                self.assertTrue(result["report_queued"], result)
+            finally:
+                exit_cron_execution(token)
+            executions.finish_execution(
+                attempt, success=False, delivery_outcome="delivered"
+            )
+            return result["undo"]
+
+        task["content"] = "Fahrrad\nprüfen"
+        undo = scheduled_move()
+        self.assertIn("rückgängig", command("task-undo", undo.split()[1]))
+        self.assertEqual(tick(15, "suppressed")[0], scheduler.SILENT_MARKER)
+        undo = scheduled_move()
+        count = len(writes)
+        for hour in (22, 7):
+            self.assertEqual(tick(hour, "suppressed")[0], scheduler.SILENT_MARKER)
+        message, attempt = tick(8, "queued")
+        self.assertIn("Fahrrad prüfen", message)
+        self.assertIn(writes[-2]["due_date"] + " → " + writes[-1]["due_date"], message)
+        self.assertIn(undo, message)
+        self.assertEqual(tick(9, "suppressed")[0], scheduler.SILENT_MARKER)
+        self.assertTrue(executions.settle_delivery_outcome(attempt, "failed"))
+        self.assertEqual(tick(21, "delivered")[0], message)
+        self.assertEqual(tick(21, "suppressed")[0], scheduler.SILENT_MARKER)
+        self.assertEqual(len(writes), count)
 
     def test_service_health(self):
         from unittest.mock import patch
@@ -369,7 +440,7 @@ class Routines(unittest.TestCase):
             before = db.sessions.prompt_refresh_epoch(sid)
         epochs = []
         for _ in range(2):
-            runpy.run_path(os.environ["CIEL_ROUTINES"], run_name="__main__")
+            runpy.run_path(str(PROACTIVE / "routines.py"), run_name="__main__")
             with open_persistence(scope, eager=True) as db:
                 epochs.append(db.sessions.prompt_refresh_epoch(sid))
                 self.assertEqual(db.sessions.get(sid).system_prompt, "original")
@@ -384,6 +455,12 @@ class Routines(unittest.TestCase):
         self.assertEqual(len(reviews), 1)
         self.assertEqual(reviews[0]["schedule"]["expr"], "35 13,17,21 * * *")
         self.assertEqual(reviews[0]["deliver"], "matrix")
+        reports = [j for j in jobs.list_jobs() if j.get("script") == "task_reports.py"]
+        self.assertEqual(len(reports), 1)
+        self.assertTrue(reports[0]["no_agent"])
+        self.assertEqual(reports[0]["deliver"], "matrix")
+        self.assertEqual(reports[0]["timezone"], "Europe/Berlin")
+        self.assertEqual(reports[0]["schedule"]["expr"], "*/10 8-21 * * *")
         self.assertEqual(jobs.get_job(mail["id"])["model"], "gpt-6.2-sol")
         self.assertFalse(jobs.get_job(mail["id"])["enabled"])
         self.assertEqual(
@@ -393,6 +470,14 @@ class Routines(unittest.TestCase):
         checks = [j for j in jobs.list_jobs() if j.get("script") == "crosscheck.py"]
         self.assertEqual(len(checks), 1)
         self.assertEqual(checks[0]["deliver"], "matrix")
+        # A profile that already ran v1 keeps Hugo's own schedule and pauses.
+        (HERMES / "cron/.ciel-routines-v2").unlink()
+        (HERMES / "cron/.ciel-routines-v1").touch()
+        jobs.update_job(job["id"], {"schedule": "15 8 * * *"})
+        jobs.pause_job(reports[0]["id"])
+        runpy.run_path(str(PROACTIVE / "routines.py"), run_name="__main__")
+        self.assertEqual(jobs.get_job(job["id"])["schedule"]["expr"], "15 8 * * *")
+        self.assertFalse(jobs.get_job(reports[0]["id"])["enabled"])
 
 
 class Approvals(unittest.TestCase):

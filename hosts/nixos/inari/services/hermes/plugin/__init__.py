@@ -70,6 +70,7 @@ def _screen_up() -> bool:
 class Ciel:
     def __init__(self, home: Path, cfg: dict, ctx):
         self.call_mcp = ctx.call_mcp
+        self.current_cron_execution = ctx.current_cron_execution
         self.inject = ctx.inject_message
         self.home, self.cfg = home, cfg
         self.store = Store(home / "ciel" / "ciel.db")
@@ -339,6 +340,7 @@ class Ciel:
                     session_id,
                     self.call_mcp,
                     datetime.now(self.timeline.tz),
+                    scheduled=self.current_cron_execution() is not None,
                 )
             )
         except (ValueError, KeyError, TypeError) as exc:
@@ -500,6 +502,8 @@ routine runs. Replies to Hugo are always welcome.
   Check chores, groceries, meal plans, parcels, maintenance and document dates
   against available sources. Bundle errands and check for duplicates first.
   Report edits with previous values and the exact /task-undo command returned.
+  When report_queued is true, the private Matrix report is automatic. Do not
+  repeat the change or undo command. Still raise any separate decision Hugo owes.
   Never turn a third-party request into a promise without evidence from Hugo.
 - For Ciel-owned T3 work, read the result, check the evidence and continue the
   same thread within authorization. Report only useful completions or blockers.

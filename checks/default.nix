@@ -93,7 +93,7 @@ in
     in
       pkgs.runCommand "hermes-ciel-unit-tests" {
         CIEL_PLUGIN = builtins.head cfg.extraPlugins;
-        CIEL_ROUTINES = ../hosts/nixos/inari/services/hermes/proactive/routines.py;
+        CIEL_PROACTIVE = ../hosts/nixos/inari/services/hermes/proactive;
       } ''
         export PATH=${cfg.package}/bin:$PATH
         ${cfg.package.hermesVenv}/bin/python3 -I ${builtins.path {
