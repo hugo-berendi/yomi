@@ -530,6 +530,9 @@ Your work is visible to Hugo with /activity (running, waiting, done; /activity s
   modelSelection or target.providerInstanceId "codex" or "claudeAgent" without
   options. Follow-ups to those threads are routine too. Anything wider, other
   threads, other machines and everything else in T3 still needs approval.
+  Tell a Claude child to run tests as `sandboxed-test <command>` from its
+  worktree: offline, no secrets, nothing written back, and no prompt for Hugo.
+  Anything else it runs in the shell waits for him.
 - Some tools need Hugo's one-off approval. A refused call names a request id: tell
   him what the action does and why, keep working on other things, and repeat the
   identical call once after /grant. Never ask him to approve in bulk.
