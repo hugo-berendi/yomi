@@ -111,6 +111,78 @@ true
 *Declared by:*
  - [profiles/services/beszel-agent\.nix](../profiles/services/beszel-agent.nix)
 
+## yomi\.ciel\.directRequests\.enable
+
+Whether to enable calendar entries Hugo asks for in his own words in the DM without a second prompt\.
+
+*Type:*
+boolean
+
+*Default:*
+
+```nix
+true
+```
+
+*Example:*
+
+```nix
+true
+```
+
+*Declared by:*
+ - [hosts/nixos/inari/services/hermes/direct-requests\.nix](../hosts/nixos/inari/services/hermes/direct-requests.nix)
+
+## yomi\.ciel\.directRequests\.calendars
+
+Radicale collection ids (the last path segment) a direct request may write to\.
+
+*Type:*
+list of string matching the pattern \[A-Za-z0-9\._-]+
+
+*Default:*
+
+```nix
+[
+  "dd967f56-e6d7-572f-06ab-60142b423e22"
+]
+```
+
+*Declared by:*
+ - [hosts/nixos/inari/services/hermes/direct-requests\.nix](../hosts/nixos/inari/services/hermes/direct-requests.nix)
+
+## yomi\.ciel\.directRequests\.maxCalls
+
+Exempted calls per message (“Zahnarzt Dienstag 10 Uhr und Friseur Freitag 15 Uhr” makes two)\.
+
+*Type:*
+integer between 1 and 5 (both inclusive)
+
+*Default:*
+
+```nix
+3
+```
+
+*Declared by:*
+ - [hosts/nixos/inari/services/hermes/direct-requests\.nix](../hosts/nixos/inari/services/hermes/direct-requests.nix)
+
+## yomi\.ciel\.directRequests\.windowMinutes
+
+How long after Hugo’s message its turn may still use it\.
+
+*Type:*
+integer between 1 and 30 (both inclusive)
+
+*Default:*
+
+```nix
+10
+```
+
+*Declared by:*
+ - [hosts/nixos/inari/services/hermes/direct-requests\.nix](../hosts/nixos/inari/services/hermes/direct-requests.nix)
+
 ## yomi\.ciel\.openai\.enable
 
 Whether to enable Ciel’s budgeted OpenAI tools (refused until ` live `)\.

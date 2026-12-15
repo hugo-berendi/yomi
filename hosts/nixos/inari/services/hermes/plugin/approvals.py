@@ -166,6 +166,44 @@ class Approvals:
             ),
         }
 
+    def use_direct(
+        self,
+        tool: str,
+        args: dict,
+        message_id: str,
+        user: str,
+        max_calls: int,
+        now: float | None = None,
+    ) -> bool:
+        """Record one call exempted by Hugo's direct request; False once used up or repeated."""
+        now = time.time() if now is None else now
+        d, by = digest(tool, args), f"direct:{message_id}"
+        with self.store.db() as db:
+            used = db.execute(
+                "SELECT count(*), coalesce(sum(digest=?), 0) FROM approvals WHERE decided_by=?",
+                (d, by),
+            ).fetchone()
+            if used[0] >= max_calls or used[1]:
+                return False
+            db.execute(
+                """INSERT INTO approvals(id,tool,digest,summary,requester,session_id,state,
+                       created_at,expires_at,decided_by,decided_at,consumed_at)
+                   VALUES(?,?,?,?,?,'','used',?,?,?,?,?)""",
+                (
+                    secrets.token_hex(3),
+                    tool,
+                    d,
+                    describe(tool, args),
+                    user,
+                    now,
+                    now,
+                    by,
+                    now,
+                    now,
+                ),
+            )
+        return True
+
     def _post_prompt(self, rid: str, summary: str, minutes: int) -> bool:
         """Post the reply prompt and bind it to this request; False where none was posted."""
         if self.prompt is None:

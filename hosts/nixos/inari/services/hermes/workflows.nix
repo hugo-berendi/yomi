@@ -10,6 +10,7 @@
   ...
 }: let
   hugo = "@kamachi:${config.yomi.web.at.matrix.host}";
+  direct = config.yomi.ciel.directRequests;
   hasTodoist = import ../../lib/has-secret.nix "hermes_todoist_token";
   openai = config.yomi.ciel.openai.enable;
   # Only the plugin's runtime files; editing Nix files or tests leaves it alone.
@@ -50,6 +51,20 @@
       runtime_modes = ["auto-accept-edits" "approval-required"];
       providers = ["codex" "claudeAgent"];
       launches_per_hour = 6;
+    };
+    # Calls Hugo asked for in his own words in the DM (plugin/direct.py).
+    direct_requests = {
+      inherit (direct) enable;
+      window_minutes = direct.windowMinutes;
+      max_calls = direct.maxCalls;
+      tools.mcp__calendar__create_event = {
+        check = "calendar_create";
+        inherit (direct) calendars;
+        timezone = config.time.timeZone;
+        # No description, categories, recurrence, alarms or status: they
+        # cannot be read off a short request, so they keep the prompt.
+        fields = ["calendar_id" "summary" "start" "end" "timezone" "location"];
+      };
     };
     # Whole words only: "thread_launch" contains "read".
     ungated_tools =

@@ -20,8 +20,9 @@ from functools import partial
 from pathlib import Path
 
 from . import personal, planning, routine
-from .approvals import Approvals
+from .approvals import Approvals, is_gated
 from .demo import Demos
+from .direct import DirectRequests
 from .store import Store
 from .timeline import Timeline, t3_status
 
@@ -72,6 +73,9 @@ class Ciel:
     def __init__(self, home: Path, cfg: dict, ctx):
         self.call_mcp = ctx.call_mcp
         self.current_cron_execution = ctx.current_cron_execution
+        self.in_delegated_child = ctx.in_delegated_child
+        self.fork_origin = ctx.fork_origin
+        self.direct = DirectRequests(cfg)
         self.inject = ctx.inject_message
         self.home, self.cfg = home, cfg
         self.store = Store(home / "ciel" / "ciel.db")
@@ -104,6 +108,8 @@ class Ciel:
                 "action": "block",
                 "message": "human_has_control: Hugo holds the Bot Screen; wait until he hands back.",
             }
+        if is_gated(tool_name, self.cfg) and self.direct_request(tool_name, args):
+            return None
         # Hermes treats an exception from pre_tool_call as permission to proceed.
         try:
             return self.approvals.check(tool_name, args, session_id)
@@ -315,12 +321,52 @@ class Ciel:
         )
         return (*decision, user, room, event.text.strip()) if decision else None
 
+    def direct_request(self, tool: str, args: dict) -> bool:
+        """True when Hugo's own admitted message in this very turn proves this call (direct.py)."""
+        try:
+            from gateway.session_context import _SESSION_TURN_EVENT, bound_session_key
+
+            turn = _SESSION_TURN_EVENT.get()
+            background = bool(
+                self.current_cron_execution()
+                or self.in_delegated_child()
+                or self.fork_origin()
+            )
+            message_id = self.direct.scope(
+                tool,
+                args,
+                turn,
+                session_key=bound_session_key(),
+                background=background,
+                now=time.time(),
+            )
+            return bool(message_id) and self.approvals.use_direct(
+                tool,
+                args,
+                message_id,
+                turn.user_id,
+                self.cfg["direct_requests"]["max_calls"],
+            )
+        except Exception as exc:  # noqa: BLE001 - the approval stays
+            log.info("direct request not proven: %s", exc)
+            return False
+
     def post_gateway_admission(
         self, session_key="", platform="", source=None, message_id=None, text="", **_
     ):
-        """Decide a noted reply once Hermes admitted the same event from the same user and room."""
+        """Decide a noted reply once Hermes admitted the same event from the same user and room;
+        otherwise remember Hugo's DM message for direct_request()."""
         noted = self.replies.pop(message_id, None) if message_id else None
         if not noted:
+            if platform == "matrix" and isinstance(source, dict):
+                self.direct.note(
+                    message_id=message_id,
+                    session_key=session_key,
+                    source=source,
+                    text=text,
+                    trusted=set(self.cfg["trusted_requesters"]),
+                    now=time.time(),
+                )
             return None
         rid, grant, user, room, reply_text, seen = noted
         source = source if isinstance(source, dict) else {}
@@ -644,6 +690,8 @@ Your work is visible to Hugo with /activity (running, waiting, done; /activity s
   Tell a Claude child to run tests as `sandboxed-test <command>` from its
   worktree: offline, no secrets, nothing written back, and no prompt for Hugo.
   Anything else it runs in the shell waits for him.
+- When Hugo asks you directly for a calendar entry, use his own words for the title
+  and place and the date and time he wrote: then it needs no prompt.
 - When a refused call says Hugo was asked in the chat, he answers that prompt with
   Ja or Nein; do not ask again, and never write Ja or Nein for him.
 - Some tools need Hugo's one-off approval. A refused call names a request id: tell
