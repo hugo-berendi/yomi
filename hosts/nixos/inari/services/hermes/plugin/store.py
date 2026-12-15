@@ -33,6 +33,11 @@ CREATE TABLE IF NOT EXISTS task_edits (
 CREATE TABLE IF NOT EXISTS task_reports (
   edit_id INTEGER PRIMARY KEY, summary TEXT NOT NULL, attempt TEXT
 );
+-- Threads and tasks Ciel started within the routine T3 boundary (routine.py).
+CREATE TABLE IF NOT EXISTS t3_scope (
+  ref TEXT PRIMARY KEY, tool TEXT NOT NULL, created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS routine_launches (at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS demos (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, state TEXT NOT NULL, started_at REAL NOT NULL,
   stopped_at REAL, trace TEXT, draft_path TEXT
@@ -70,6 +75,36 @@ class Store:
             return [dict(r) for r in db.execute(sql, args)]
 
     # {{{ T3 work
+
+    def add_scope(self, refs, tool):
+        with self.db() as db:
+            db.executemany(
+                "INSERT OR IGNORE INTO t3_scope(ref,tool,created_at) VALUES(?,?,?)",
+                [(ref, tool, time.time()) for ref in refs],
+            )
+
+    def take_launch(self, now: float, limit: int) -> bool:
+        """Count one routine launch unless `limit` were already made this hour."""
+        if type(limit) is not int or limit < 1:
+            return False
+        with self.db() as db:
+            db.execute("DELETE FROM routine_launches WHERE at < ?", (now - 3600,))
+            if (
+                db.execute("SELECT count(*) FROM routine_launches").fetchone()[0]
+                >= limit
+            ):
+                return False
+            db.execute("INSERT INTO routine_launches(at) VALUES(?)", (now,))
+            return True
+
+    def in_scope(self, ref) -> bool:
+        if not isinstance(ref, str) or not ref:
+            return False
+        with self.db() as db:
+            return (
+                db.execute("SELECT 1 FROM t3_scope WHERE ref=?", (ref,)).fetchone()
+                is not None
+            )
 
     def upsert_t3(
         self, ref, status, title=None, link=None, session_id=None, result=None

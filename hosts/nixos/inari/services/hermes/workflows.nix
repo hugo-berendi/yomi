@@ -42,6 +42,15 @@
     # grant to that content. Public news, search and the synthetic experiment
     # only spend from their capped budgets.
     gated_tools = ["todoist_shared_change" "mcp__calendar__*" "mcp__t3__*" "mcp__n8n__*" "send_message" "demo_replay"] ++ lib.optional openai "mcp__openai__*";
+    # Routine T3 coding without a grant (plugin/routine.py): new worktrees,
+    # these runtime modes and these providers only, whose mapping was checked
+    # in T3 0.1.x: Codex workspaceWrite sandbox with escalations asked of the
+    # user, Claude acceptEdits. "auto" lets a model approve escalations.
+    routine_t3 = {
+      runtime_modes = ["auto-accept-edits" "approval-required"];
+      providers = ["codex" "claudeAgent"];
+      launches_per_hour = 6;
+    };
     # Whole words only: "thread_launch" contains "read".
     ungated_tools =
       ["mcp__calendar__list_*" "mcp__calendar__get_*" "mcp__calendar__search_*"]

@@ -100,6 +100,10 @@ in
           path = ../hosts/nixos/inari/services/hermes/proactive;
           name = "ciel-proactive";
         }}/test_crosscheck_rules.py
+        ${cfg.package.hermesVenv}/bin/python3 -I ${builtins.path {
+          path = ../hosts/nixos/inari/services/hermes/plugin;
+          name = "ciel-plugin-source";
+        }}/test_routine.py
         ${cfg.package.hermesVenv}/bin/python3 -I ${../hosts/nixos/inari/services/hermes/plugin/test_plugin.py}
         touch "$out"
       '';

@@ -14,6 +14,7 @@ import re
 import secrets
 import time
 
+from . import routine
 from .store import Store
 
 STATES = {
@@ -43,6 +44,9 @@ def is_gated(tool: str, cfg: dict) -> bool:
     return match(cfg.get("gated_tools", [])) and not match(cfg.get("ungated_tools", []))
 
 
+ROUTINE_HINT = {"mcp__t3__t3_thread_launch", "mcp__t3__delegate_task"}
+
+
 def describe(tool: str, args: dict, limit: int = 300) -> str:
     text = json.dumps(args or {}, ensure_ascii=False, sort_keys=True, default=str)
     return f"{tool} {text[:limit]}{'…' if len(text) > limit else ''}"
@@ -63,6 +67,18 @@ class Approvals:
         if not is_gated(tool, self.cfg):
             return None
         now = time.time() if now is None else now
+        # Fail closed: a broken rule, scope lookup or counter means the approval stays.
+        try:
+            why_not = routine.allowed(tool, args, self.cfg, self.store.in_scope)
+            if why_not is None and tool in ROUTINE_HINT:
+                # Injected text could otherwise start threads without end.
+                limit = self.cfg["routine_t3"]["launches_per_hour"]
+                if not self.store.take_launch(now, limit):
+                    why_not = f"at most {limit} routine launches per hour"
+        except Exception as exc:  # noqa: BLE001
+            why_not = f"routine check failed: {exc}"
+        if why_not is None:
+            return None
         d = digest(tool, args)
         with self.store.db() as db:
             db.execute(
@@ -110,6 +126,11 @@ class Approvals:
                 f"Tell him what it does and why; he answers /grant {rid} or /reject {rid} "
                 f"within {minutes} min. After a grant, repeat exactly the same call once; "
                 "any change needs a new approval. Carry on with other work meanwhile."
+                + (
+                    f" Routine without approval needs: {why_not}."
+                    if tool in ROUTINE_HINT
+                    else ""
+                )
             ),
         }
 

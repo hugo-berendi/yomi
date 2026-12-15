@@ -18,7 +18,7 @@ from datetime import datetime
 from functools import partial
 from pathlib import Path
 
-from . import personal, planning
+from . import personal, planning, routine
 from .approvals import Approvals
 from .demo import Demos
 from .store import Store
@@ -148,6 +148,16 @@ class Ciel:
             return
         if not isinstance(payload, dict) or payload.get("error"):
             return
+        # Only a successful routine launch puts its thread or task in scope.
+        refs = routine.launched_refs(
+            tool_name,
+            args or {},
+            self.cfg,
+            json.dumps(payload, default=str),
+            self.store.in_scope,
+        )
+        if refs:
+            self.store.add_scope(refs, tool_name)
         thread = payload.get("thread") or payload
         if not isinstance(thread, dict):
             return
@@ -515,6 +525,11 @@ routine runs. Replies to Hugo are always welcome.
 Your work is visible to Hugo with /activity (running, waiting, done; /activity show <ref>).
 - When you hand coding work to T3, mention the thread; the timeline records it.
 - When Hugo promises or owes something by a date, record it with commitment_track.
+- Routine T3 coding runs without approval when it stays in its boundary: a new
+  worktree of a project (or scratch), runtimeMode "auto-accept-edits", and
+  modelSelection or target.providerInstanceId "codex" or "claudeAgent" without
+  options. Follow-ups to those threads are routine too. Anything wider, other
+  threads, other machines and everything else in T3 still needs approval.
 - Some tools need Hugo's one-off approval. A refused call names a request id: tell
   him what the action does and why, keep working on other things, and repeat the
   identical call once after /grant. Never ask him to approve in bulk.
