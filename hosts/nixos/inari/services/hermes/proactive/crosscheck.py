@@ -25,6 +25,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).parent))
+import checkpoint  # noqa: E402
 import crosscheck_rules as rules  # noqa: E402
 
 DAV = "{DAV:}"
@@ -211,6 +212,9 @@ def commitments(cfg: dict) -> list[dict]:
 
 
 def run(cfg: dict, state_file: Path, now: datetime) -> list[str]:
+    state = checkpoint.load(state_file)
+    if state is None:
+        return []
     tz = ZoneInfo(cfg.get("timezone", "Europe/Berlin"))
     horizon = timedelta(days=cfg.get("horizon_days", 14))
     lookback = timedelta(days=cfg.get("lookback_days", 14))
@@ -238,7 +242,6 @@ def run(cfg: dict, state_file: Path, now: datetime) -> list[str]:
         )
         + rules.check_commitments(commitments(cfg), tz, now, timedelta(hours=48))
     )
-    state = json.loads(state_file.read_text()) if state_file.exists() else {}
     seen = state.get("seen", {})
     fresh = [f for f in findings if f.fingerprint not in seen]
     keep = now - timedelta(days=30)
@@ -251,10 +254,9 @@ def run(cfg: dict, state_file: Path, now: datetime) -> list[str]:
     for f in fresh:
         seen[f.fingerprint] = now.isoformat()
     first_run = "seen" not in state
-    state_file.parent.mkdir(parents=True, exist_ok=True)
-    state_file.write_text(json.dumps({"seen": seen}))
-    # The first run records the current state: old mail is no news.
-    if first_run and not cfg.get("report_first_run"):
+    wake = bool(fresh) and (not first_run or cfg.get("report_first_run", False))
+    checkpoint.save(state_file, state, {"seen": seen}, wake=wake)
+    if not wake:
         return []
     lines = []
     for f in fresh:
@@ -281,6 +283,7 @@ def main() -> int:
         "Read-only: do not change calendars or send mail; ask Hugo instead."
     )
     print("\n".join(lines))
+    print(json.dumps({"wakeAgent": True}))
     return 0
 
 

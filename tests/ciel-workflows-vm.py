@@ -192,6 +192,49 @@ def add_conflict():
     )
 
 
+def mail_watch():
+    from cron import executions, scheduler
+    from cron.execution_identity import exit_cron_execution
+    from cron.scheduler_prompt import _parse_wake_gate
+    from cron.scheduler_script import _run_job_script
+
+    home = Path(os.environ["HERMES_HOME"])
+    scripts = home / "scripts"
+    cfg = json.loads((scripts / "crosscheck.json").read_text())
+    cfg["port"] = cfg["imap_port"]
+    (scripts / "mail_watch.json").write_text(json.dumps(cfg))
+    job = {"id": "0123456789ab", "name": "mail-watch", "deliver": "matrix"}
+
+    def tick(success=True, delivery="suppressed"):
+        attempt = executions.create_execution(job["id"], source="builtin")["id"]
+        token = scheduler._start_owned_run(job, attempt)
+        assert token is not None
+        try:
+            ok, output = _run_job_script("mail_watch.py")
+            assert ok, output
+        finally:
+            exit_cron_execution(token)
+        executions.finish_execution(attempt, success=success, delivery_outcome=delivery)
+        return output
+
+    assert not _parse_wake_gate(tick())
+    for i in range(21):
+        mail("INBOX", f"Burst-{i:02}", "Lea <lea@test.example>")
+    first = tick(False, "delivered")
+    assert _parse_wake_gate(first) and first.count("Burst-") == 20, first
+    assert "Burst-00" in first and "Burst-20" not in first
+    assert "Burst-" not in (home / "cron/mail_watch.state.json").read_text()
+    assert tick(True, "queued") == first
+    pending = home / "cron/mail_watch.state.json"
+    queued = json.loads(pending.read_text())["execution_id"]
+    assert not _parse_wake_gate(tick())
+    assert executions.settle_delivery_outcome(queued, "failed")
+    assert tick(True, "delivered") == first
+    last = tick()
+    assert last.count("Burst-") == 1 and "Burst-20" in last, last
+    assert not _parse_wake_gate(tick())
+
+
 # {{{ Browser
 
 
@@ -469,4 +512,9 @@ class Human:
 # }}}
 
 if __name__ == "__main__":
-    {"seed": seed, "add-conflict": add_conflict, "browser": browser}[sys.argv[1]]()
+    {
+        "seed": seed,
+        "mail-watch": mail_watch,
+        "add-conflict": add_conflict,
+        "browser": browser,
+    }[sys.argv[1]]()

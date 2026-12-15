@@ -30,6 +30,7 @@ in {
     };
 
   services.hermes-agent.hermesHomeFiles = {
+    "scripts/checkpoint.py" = ./proactive/checkpoint.py;
     "scripts/crosscheck.py" = ./proactive/crosscheck.py;
     "scripts/crosscheck_rules.py" = ./proactive/crosscheck_rules.py;
     "scripts/crosscheck.json" = builtins.toJSON {

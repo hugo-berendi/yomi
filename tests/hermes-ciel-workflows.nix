@@ -35,6 +35,8 @@
       caldav_password_file = secret "caldav-password" "caldav-test-pw";
     };
   scripts = pkgs.linkFarm "ciel-crosscheck-scripts" {
+    "checkpoint.py" = cfg.hermesHomeFiles."scripts/checkpoint.py";
+    "mail_watch.py" = cfg.hermesHomeFiles."scripts/mail_watch.py";
     "crosscheck.py" = cfg.hermesHomeFiles."scripts/crosscheck.py";
     "crosscheck_rules.py" = cfg.hermesHomeFiles."scripts/crosscheck_rules.py";
   };
@@ -191,6 +193,10 @@ in
           out = crosscheck()
           assert "'Zahnarzt'" in out and "'Leiterrunde'" in out, out
           assert out.count("- [") == 1, out
+          nothing_read()
+
+      with subtest("mail bursts survive agent and delivery failures"):
+          machine.succeed("HERMES_HOME=/root/hh ${python} ${./ciel-workflows-vm.py} mail-watch")
           nothing_read()
 
       with subtest("Bot Screen, takeover and teaching by demonstration"):

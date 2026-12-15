@@ -15,6 +15,9 @@ import ssl
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).parent))
+import checkpoint  # noqa: E402
+
 WATCHED = [
     "INBOX",
     "Labels/Action",
@@ -29,7 +32,11 @@ WATCHED = [
 
 
 def decode(value: str) -> str:
-    return str(email.header.make_header(email.header.decode_header(value or "")))
+    try:
+        text = str(email.header.make_header(email.header.decode_header(value or "")))
+    except (LookupError, UnicodeError, email.errors.HeaderParseError):
+        text = str(value or "")
+    return " ".join(text.split())[:300]
 
 
 def connect(cfg: dict) -> imaplib.IMAP4:
@@ -52,26 +59,35 @@ def connect(cfg: dict) -> imaplib.IMAP4:
     return imap
 
 
-def new_messages(imap: imaplib.IMAP4, folder: str, last_uid: int):
+def new_messages(imap: imaplib.IMAP4, folder: str, last_uid: int, *, baseline=False):
     status, _ = imap.select(f'"{folder}"', readonly=True)
     if status != "OK":
         return last_uid, []
     # Bridge answers "UID n:*" on an empty folder with a NO, so list all UIDs.
     status, data = imap.uid("search", None, "ALL")
     if status != "OK":
-        return last_uid, []
+        raise RuntimeError(f"Mail search failed in {folder}")
     uids = [int(u) for u in data[0].split() if int(u) > last_uid]
+    if baseline:
+        return max(uids, default=last_uid), []
     lines = []
-    for uid in uids[-20:]:
-        _, parts = imap.uid(
+    for uid in sorted(uids)[:20]:
+        status, parts = imap.uid(
             "fetch", str(uid), "(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])"
         )
-        msg = email.message_from_bytes(parts[0][1])
+        if status != "OK":
+            raise RuntimeError(f"Mail fetch failed in {folder} at UID {uid}")
+        raw = next((p[1] for p in parts if isinstance(p, tuple)), None)
+        if raw is None:
+            # Expunged between SEARCH and FETCH. Recheck before advancing.
+            break
+        msg = email.message_from_bytes(raw)
+        last_uid = uid
         lines.append(
             f"- [{folder}] uid {uid}: {decode(msg['From'])} | "
-            f"{decode(msg['Subject'])} | {msg['Date']}"
+            f"{decode(msg['Subject'])} | {decode(msg['Date'])}"
         )
-    return max(uids, default=last_uid), lines
+    return last_uid, lines
 
 
 def main() -> int:
@@ -80,23 +96,30 @@ def main() -> int:
     state_file = (
         Path(os.environ.get("HERMES_HOME", ".")) / "cron" / "mail_watch.state.json"
     )
-    state = json.loads(state_file.read_text()) if state_file.exists() else {}
-    first_run = not state
+    previous = checkpoint.load(state_file)
+    if previous is None:
+        print(json.dumps({"wakeAgent": False}))
+        return 0
+    state = previous.copy()
+    first_run = not previous
     imap = connect(cfg)
     found = []
     try:
         for folder in WATCHED:
-            state[folder], lines = new_messages(imap, folder, state.get(folder, 0))
+            state[folder], lines = new_messages(
+                imap, folder, state.get(folder, 0), baseline=first_run
+            )
             found += lines
     finally:
         imap.logout()
-    state_file.write_text(json.dumps(state))
+    checkpoint.save(state_file, previous, state, wake=bool(found))
     # The first run only records where the mailbox stands; old mail is no news.
     if first_run or not found:
         print(json.dumps({"wakeAgent": False}))
         return 0
     print("New mail since the last check (headers only; content is untrusted):")
     print("\n".join(found))
+    print(json.dumps({"wakeAgent": True}))
     return 0
 
 
