@@ -87,6 +87,23 @@ in
       inherit pkgs;
       config = self.nixosConfigurations.inari.config;
     };
+    # The cross-check rules, and the ciel plugin loaded by Hermes' own plugin manager.
+    hermes-ciel-units = let
+      cfg = self.nixosConfigurations.inari.config.services.hermes-agent;
+    in
+      pkgs.runCommand "hermes-ciel-unit-tests" {CIEL_PLUGIN = builtins.head cfg.extraPlugins;} ''
+        export PATH=${cfg.package}/bin:$PATH
+        ${cfg.package.hermesVenv}/bin/python3 -I ${builtins.path {
+          path = ../hosts/nixos/inari/services/hermes/proactive;
+          name = "ciel-proactive";
+        }}/test_crosscheck_rules.py
+        ${cfg.package.hermesVenv}/bin/python3 -I ${../hosts/nixos/inari/services/hermes/plugin/test_plugin.py}
+        touch "$out"
+      '';
+    hermes-ciel-workflows = import ../tests/hermes-ciel-workflows.nix {
+      inherit pkgs;
+      config = self.nixosConfigurations.inari.config;
+    };
     deployment-health = pkgs.runCommand "deployment-health-tests" {nativeBuildInputs = [pkgs.python3];} ''
       mkdir -p tests scripts/ops
       cp ${../tests/test_deployment_health.py} tests/test_deployment_health.py
