@@ -136,7 +136,7 @@ in {
           };
         };
       };
-      agent.reasoning_effort = "medium";
+      agent.reasoning_effort = "low";
       # Everything that runs code on inari. Real work goes to T3. The file
       # tools stay: systemd confines writes to state and the shared wiki, and Hermes
       # itself refuses writes to config.yaml and reads of .env, auth.json and

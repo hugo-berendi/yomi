@@ -64,7 +64,7 @@ in {
     settings = {
       model = {
         provider = "cliproxyapi";
-        default = "gpt-6.2-sol";
+        default = "gpt-6.3-astra";
       };
       providers.cliproxyapi = {
         base_url = "${proxyUrl}/v1";
