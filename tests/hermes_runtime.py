@@ -24,12 +24,27 @@ def main():
             HERMES_HOME=temporary,
             HERMES_MANAGED="true",
             CLIPROXYAPI_API_KEY="configuration-test-only",
+            MATRIX_HOMESERVER="https://example.invalid",
+            MATRIX_ACCESS_TOKEN="configuration-test-only",
+            MATRIX_HOME_ROOM="!private:example.invalid",
         )
         Path(temporary, "config.yaml").write_text(settings)
         from hermes_cli.config import _HERMES_HOME_SUBDIRS
 
         for directory in _HERMES_HOME_SUBDIRS:
             Path(temporary, directory).mkdir(parents=True, exist_ok=True)
+
+        from gateway.config import Platform, load_gateway_config
+        from gateway.run_shutdown import GatewayShutdownMixin
+
+        gateway = object.__new__(GatewayShutdownMixin)
+        gateway.config = load_gateway_config(strict=True)
+        matrix = gateway.config.platforms[Platform.MATRIX]
+        assert (
+            matrix.enabled and matrix.home_channel.chat_id == "!private:example.invalid"
+        )
+        assert not matrix.gateway_restart_notification
+        assert not gateway._restart_notification_allowed(Platform.MATRIX)
 
         from providers import get_provider_profile
 

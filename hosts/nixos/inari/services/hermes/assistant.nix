@@ -67,6 +67,10 @@ in {
       # display.tool_progress_command and would write the Nix-managed config.
       display.platforms.matrix.tool_progress = "off";
 
+      # Gateway lifecycle pings bypass the Berlin schedules on every rebuild.
+      # Keep the home room for briefings, replies and actionable failures.
+      platforms.matrix.gateway_restart_notification = false;
+
       # The Matrix DM never resets; summarise it after half an hour of quiet
       # so the next message does not carry the whole day.
       compression.idle_compact_after_seconds = 1800;
