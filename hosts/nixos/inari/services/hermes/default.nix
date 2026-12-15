@@ -56,7 +56,7 @@
     hermesPkgs.callPackage "${inputs.hermes-agent}/nix/pm-packages.nix" {patchelf = patchelfWithFix;}
   );
 in {
-  imports = [(import patchedModule {inputs.self = inputs.hermes-agent;}).flake.nixosModules.default ./models.nix ./knowledge.nix ./assistant.nix ./mail.nix ./proactive.nix ./memory.nix ./workflows.nix];
+  imports = [(import patchedModule {inputs.self = inputs.hermes-agent;}).flake.nixosModules.default ./models.nix ./knowledge.nix ./assistant.nix ./mail.nix ./proactive.nix ./memory.nix ./workflows.nix ./openai.nix];
 
   # {{{ Ports and reachability
   yomi.ports.hermes = 8404;

@@ -111,6 +111,112 @@ true
 *Declared by:*
  - [profiles/services/beszel-agent\.nix](../profiles/services/beszel-agent.nix)
 
+## yomi\.ciel\.openai\.enable
+
+Whether to enable Ciel’s budgeted OpenAI tools (refused until ` live `)\.
+
+*Type:*
+boolean
+
+*Default:*
+
+```nix
+false
+```
+
+*Example:*
+
+```nix
+true
+```
+
+*Declared by:*
+ - [hosts/nixos/inari/services/hermes/openai\.nix](../hosts/nixos/inari/services/hermes/openai.nix)
+
+## yomi\.ciel\.openai\.billingHardLimit
+
+Hugo’s record of the OpenAI hard spend limit\. Without it no paid request is sent\.
+
+*Type:*
+null or (submodule)
+
+*Default:*
+
+```nix
+null
+```
+
+*Declared by:*
+ - [hosts/nixos/inari/services/hermes/openai\.nix](../hosts/nixos/inari/services/hermes/openai.nix)
+
+## yomi\.ciel\.openai\.billingHardLimit\.scope
+
+Where “Enforce a hard limit” is switched on\.
+
+*Type:*
+one of “project”, “api_key”
+
+*Declared by:*
+ - [hosts/nixos/inari/services/hermes/openai\.nix](../hosts/nixos/inari/services/hermes/openai.nix)
+
+## yomi\.ciel\.openai\.billingHardLimit\.usdCents
+
+The hard monthly spend limit enforced in OpenAI, in cents; at most this phase’s allocation\.
+
+*Type:*
+positive integer, meaning >0
+
+*Declared by:*
+ - [hosts/nixos/inari/services/hermes/openai\.nix](../hosts/nixos/inari/services/hermes/openai.nix)
+
+## yomi\.ciel\.openai\.billingHardLimit\.verifiedOn
+
+When Hugo checked in the dashboard that the hard limit is enforced\.
+
+*Type:*
+string matching the pattern \[0-9]{4}-\[0-9]{2}-\[0-9]{2}
+
+*Declared by:*
+ - [hosts/nixos/inari/services/hermes/openai\.nix](../hosts/nixos/inari/services/hermes/openai.nix)
+
+## yomi\.ciel\.openai\.live
+
+Whether to enable paid OpenAI requests\. Needs ` billingHardLimit ` and the key in hermes/secrets\.yaml\.
+
+*Type:*
+boolean
+
+*Default:*
+
+```nix
+false
+```
+
+*Example:*
+
+```nix
+true
+```
+
+*Declared by:*
+ - [hosts/nixos/inari/services/hermes/openai\.nix](../hosts/nixos/inari/services/hermes/openai.nix)
+
+## yomi\.ciel\.openai\.phase
+
+Budget phase: a one-off $16 split 6/4/2/1/3, or $20 per calendar month (UTC)\. Switching to monthly is the explicit transition\.
+
+*Type:*
+one of “initial”, “monthly”
+
+*Default:*
+
+```nix
+"initial"
+```
+
+*Declared by:*
+ - [hosts/nixos/inari/services/hermes/openai\.nix](../hosts/nixos/inari/services/hermes/openai.nix)
+
 ## yomi\.containers\.enable
 
 Whether to enable yomi’s OCI containers integration\.

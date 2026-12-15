@@ -103,6 +103,63 @@ in
         ${cfg.package.hermesVenv}/bin/python3 -I ${../hosts/nixos/inari/services/hermes/plugin/test_plugin.py}
         touch "$out"
       '';
+    # Ciel's OpenAI client against loopback mocks, inari's generated settings
+    # (live off), and the opt-in wiring: the MCP server and the /grant gate
+    # appear only when enabled, and live without a verified hard limit or key
+    # fails evaluation.
+    hermes-ciel-openai = let
+      inherit (pkgs) lib;
+      inari = self.nixosConfigurations.inari;
+      variant = settings: (inari.extendModules {modules = [{yomi.ciel.openai = settings;}];}).config;
+      enabled = variant {enable = true;};
+      failed = config: map (a: a.message) (lib.filter (a: !a.assertion) config.assertions);
+      live = variant {
+        enable = true;
+        live = true;
+      };
+      overLimit = variant {
+        enable = true;
+        live = true;
+        billingHardLimit = {
+          usdCents = 1601;
+          scope = "project";
+          verifiedOn = "2026-12-15";
+        };
+      };
+      inherit (inari.config.system.build.ciel-openai) app settings;
+    in
+      assert !(inari.config.services.hermes-agent.mcpServers ? openai);
+      assert enabled.services.hermes-agent.mcpServers.openai.args == ["mcp"];
+      assert failed enabled == [];
+      assert lib.any (lib.hasInfix "needs billingHardLimit") (failed live);
+      assert lib.any (lib.hasInfix "needs ciel_openai_api_key") (failed live);
+      assert lib.any (lib.hasInfix "needs billingHardLimit") (failed overLimit);
+        pkgs.runCommand "hermes-ciel-openai-tests" {
+          CIEL_OPENAI_CONFIG_JSON = settings;
+          DISABLED_PLUGIN = builtins.head inari.config.services.hermes-agent.extraPlugins;
+          ENABLED_PLUGIN = builtins.head enabled.services.hermes-agent.extraPlugins;
+        } ''
+          cp -r ${builtins.path {
+            path = ../hosts/nixos/inari/services/hermes/ciel-openai;
+            name = "ciel-openai-tests";
+          }} src
+          chmod -R u+w src
+          ${lib.getExe app.python} -I src/test_ciel_openai.py
+          ${lib.getExe app.python} -I - <<'EOF'
+          import fnmatch, json, os
+          def gated(plugin, tool):
+              cfg = json.load(open(os.path.join(os.environ[plugin], "config.json")))
+              match = lambda ps: any(fnmatch.fnmatchcase(tool, p) for p in ps)
+              return match(cfg["gated_tools"]) and not match(cfg["ungated_tools"])
+          for tool in ("speak", "transcribe", "pdf_extract", "index_document", "some_future_tool"):
+              assert gated("ENABLED_PLUGIN", f"mcp__openai__{tool}"), tool
+          for tool in ("budget_status", "news_digest", "semantic_search", "experiment_run"):
+              assert not gated("ENABLED_PLUGIN", f"mcp__openai__{tool}"), tool
+          assert "openai" not in open(os.path.join(os.environ["DISABLED_PLUGIN"], "config.json")).read()
+          print("gate ok")
+          EOF
+          touch "$out"
+        '';
     hermes-ciel-workflows = import ../tests/hermes-ciel-workflows.nix {
       inherit pkgs;
       config = self.nixosConfigurations.inari.config;

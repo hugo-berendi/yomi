@@ -11,6 +11,7 @@
 }: let
   hugo = "@kamachi:${config.yomi.web.at.matrix.host}";
   hasTodoist = import ../../lib/has-secret.nix "hermes_todoist_token";
+  openai = config.yomi.ciel.openai.enable;
   # Only the plugin's runtime files; editing Nix files or tests leaves it alone.
   source = builtins.path {
     path = ./plugin;
@@ -36,9 +37,16 @@
     # Tools whose effects reach outside Hermes run once per grant. T3 can run
     # anything on inari and n8n workflows send and write elsewhere, so a
     # prompt injected through mail or a web page must not start them.
-    gated_tools = ["todoist_shared_change" "mcp__calendar__*" "mcp__t3__*" "mcp__n8n__*" "send_message" "demo_replay"];
+    # Paid OpenAI tools that take a file, a recording or free text
+    # (openai.nix) run once per grant; the sha256 in their arguments binds the
+    # grant to that content. Public news, search and the synthetic experiment
+    # only spend from their capped budgets.
+    gated_tools = ["todoist_shared_change" "mcp__calendar__*" "mcp__t3__*" "mcp__n8n__*" "send_message" "demo_replay"] ++ lib.optional openai "mcp__openai__*";
     # Whole words only: "thread_launch" contains "read".
-    ungated_tools = ["mcp__calendar__list_*" "mcp__calendar__get_*" "mcp__calendar__search_*"] ++ lib.concatMap (verb: ["mcp__t3__*_${verb}" "mcp__t3__${verb}_*"]) ["list" "read" "status" "search" "capabilities" "links"];
+    ungated_tools =
+      ["mcp__calendar__list_*" "mcp__calendar__get_*" "mcp__calendar__search_*"]
+      ++ lib.concatMap (verb: ["mcp__t3__*_${verb}" "mcp__t3__${verb}_*"]) ["list" "read" "status" "search" "capabilities" "links"]
+      ++ lib.optionals openai (map (tool: "mcp__openai__${tool}") ["budget_status" "news_digest" "semantic_search" "experiment_run"]);
   });
   # The directory layout extraPlugins links into $HERMES_HOME/plugins.
   plugin = pkgs.runCommand "ciel" {} ''
