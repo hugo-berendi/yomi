@@ -20,7 +20,9 @@ os.environ.update(HOME=str(HOME), HERMES_HOME=str(HOME / ".hermes"))
 HERMES = HOME / ".hermes"
 (HERMES / "plugins").mkdir(parents=True)
 (HERMES / "plugins" / "nix-managed-ciel").symlink_to(os.environ["CIEL_PLUGIN"])
-(HERMES / "config.yaml").write_text("plugins:\n  enabled: [ciel]\n")
+(HERMES / "config.yaml").write_text(
+    "plugins:\n  enabled: [ciel]\n  entries:\n    ciel:\n      allow_gateway_injection: true\n"
+)
 CFG = json.loads((Path(os.environ["CIEL_PLUGIN"]) / "config.json").read_text())
 HUGO = SimpleNamespace(user_id=CFG["trusted_requesters"][0])
 STRANGER = SimpleNamespace(user_id="@mallory:example.org")
@@ -120,6 +122,7 @@ class Personal(unittest.TestCase):
         self.assertTrue(track(done_id=cid)["closed"])
         self.assertTrue(track(reopen_id=cid)["reopened"])
         self.assertIn(ref, command("activity"))
+        self.assertIn("mail:INBOX#uid=42", command("activity", "show " + ref))
         self.assertTrue(track(done_id=cid)["closed"])
 
     def test_calendar_writes_need_permission(self):
@@ -176,7 +179,7 @@ class Personal(unittest.TestCase):
             self.assertIn("previous", edit)
             self.assertEqual(edits.pop(), ("tasks/a", {"priority": 3}))
             undo_id = edit["undo"].split()[1]
-            self.assertIn("Only Hugo", command("task-undo", undo_id, STRANGER))
+            self.assertIn("Nur Hugo", command("task-undo", undo_id, STRANGER))
             project["is_shared"] = True
             self.assertIn("nicht mehr eindeutig privat", command("task-undo", undo_id))
             project["is_shared"] = False
@@ -207,7 +210,7 @@ class Personal(unittest.TestCase):
             reason = call(**args)["approval_required"]
             self.assertEqual(edits, [])
             rid = reason.split("(request ")[1].split(")")[0]
-            self.assertIn("Granted once", command("grant", rid))
+            self.assertIn("einmal freigegeben", command("grant", rid))
             self.assertIn("approval_required", call(**(args | {"priority": 4})))
             self.assertIn("previous", call(**args))
             self.assertIn("approval_required", call(**args))
@@ -360,14 +363,38 @@ class Routines(unittest.TestCase):
 class Approvals(unittest.TestCase):
     ARGS = {"workflowId": "abc", "inputs": {"to": "someone"}}
 
+    def test_grant_resumes_only_the_requesting_chat(self):
+        queued = []
+        plugins.publish_gateway_message_host(
+            self, lambda **kw: queued.append(kw) or True
+        )
+        self.addCleanup(plugins.clear_published_gateway_message_host, self)
+        args = {"to": "x", "text": "UNTRUSTED_CONTENT"}
+        rid = request_id(pre("send_message", args))
+        command("grant", rid, STRANGER)
+        self.assertFalse(queued)
+        self.assertIn("Ich mache weiter", command("grant", rid))
+        command("grant", rid)
+        self.assertEqual(len(queued), 1)
+        self.assertEqual(queued[0]["session_key"], "k")
+        self.assertIn(rid, queued[0]["content"])
+        self.assertNotIn(args["text"], queued[0]["content"])
+        self.assertIsNone(pre("send_message", args).action)
+        foreign = plugins._get_pre_tool_call_directive_details(
+            "send_message", {"to": "elsewhere"}, session_id="other"
+        )
+        self.assertIn("Noch nicht ausgeführt", command("grant", request_id(foreign)))
+        command("reject", request_id(pre("send_message", args)))
+        self.assertEqual(len(queued), 1)
+
     def test_one_off_grant_bound_to_hugo_and_action(self):
         first = pre("mcp__n8n__execute_workflow", self.ARGS)
         self.assertEqual(first.action, "block")
         rid = request_id(first)
         # Asking again while pending reuses the request.
         self.assertEqual(request_id(pre("mcp__n8n__execute_workflow", self.ARGS)), rid)
-        self.assertIn("Only Hugo", command("grant", rid, STRANGER))
-        self.assertIn("Granted once", command("grant", rid))
+        self.assertIn("Nur Hugo", command("grant", rid, STRANGER))
+        self.assertIn("einmal freigegeben", command("grant", rid))
         # A different action is not covered by the grant.
         other = pre("mcp__n8n__execute_workflow", {**self.ARGS, "workflowId": "other"})
         self.assertEqual(other.action, "block")
@@ -377,18 +404,28 @@ class Approvals(unittest.TestCase):
         again = pre("mcp__n8n__execute_workflow", self.ARGS)
         self.assertEqual(again.action, "block")
         self.assertNotEqual(request_id(again), rid)
-        self.assertIn("already used", command("grant", rid))
+        self.assertIn("bereits verwendet", command("grant", rid))
 
     def test_reject_and_expiry(self):
         rid = request_id(pre("send_message", {"to": "x", "text": "hi"}))
-        self.assertIn("Rejected", command("reject", rid))
+        self.assertIn("Abgelehnt", command("reject", rid))
         self.assertEqual(pre("send_message", {"to": "x", "text": "hi"}).action, "block")
         rid2 = request_id(pre("send_message", {"to": "y", "text": "hi"}))
         with closing(sqlite3.connect(HERMES / "ciel" / "ciel.db")) as db, db:
             db.execute(
                 "UPDATE approvals SET expires_at=? WHERE id=?", (time.time() - 1, rid2)
             )
-        self.assertIn("expired", command("grant", rid2))
+        self.assertIn("abgelaufen", command("grant", rid2))
+
+    def test_failed_approval_store_stops_the_call(self):
+        from unittest.mock import patch
+
+        with patch.object(
+            COMMANDS["grant"]["handler"].__self__.store,
+            "db",
+            side_effect=sqlite3.OperationalError("locked"),
+        ):
+            self.assertEqual(pre("send_message", {"to": "x"}).action, "block")
 
     def test_read_only_and_unrelated_tools_pass(self):
         self.assertIsNone(pre("mcp__t3__t3_thread_read", {"threadId": "x"}).action)
@@ -405,6 +442,59 @@ class Approvals(unittest.TestCase):
 
 
 class Timeline(unittest.TestCase):
+    def test_cron_recovery(self):
+        from cron.executions import create_execution, finish_execution
+
+        old = create_execution("mail", source="cron")["id"]
+        finish_execution(old, success=False, error="offline")
+        ref = f"cron-run:{old}"
+        self.assertIn(ref, command("activity", "failed"))
+        self.assertIn("offline", command("activity", "show " + ref))
+        new = create_execution("mail", source="cron")["id"]
+        finish_execution(new, success=True)
+        self.assertNotIn(ref, command("activity", "failed"))
+
+    def test_t3_envelope(self):
+        def read(payload):
+            plugins.invoke_hook(
+                "post_tool_call",
+                tool_name="mcp__t3__t3_thread_read",
+                args={"threadId": "thr_87"},
+                result=json.dumps(payload),
+                session_id="s1",
+            )
+
+        thread = {
+            "threadId": "thr_87",
+            "title": "Kalender prüfen",
+            "status": "idle",
+            "link": "[Kalender prüfen](t3-thread://local/thr_87)",
+        }
+        read(
+            {
+                "result": json.dumps(
+                    {
+                        "items": [{"status": "running"}],
+                        "thread": thread,
+                        "recentRuns": [{"status": "interrupted"}],
+                    }
+                )
+            }
+        )
+        self.assertIn("Kalender prüfen", command("activity", "failed"))
+        read(
+            {
+                "structuredContent": {
+                    "thread": thread,
+                    "recentRuns": [{"status": "completed"}],
+                }
+            }
+        )
+        read({"error": "temporarily unavailable"})
+        self.assertIn("t3:thr_87", command("activity", "done"))
+        self.assertNotIn("t3:thr_87", command("activity", "running"))
+        self.assertIn(thread["link"], command("activity", "show t3:thr_87"))
+
     def test_sources_and_results(self):
         hermes = [sys.executable, "-m", "hermes_cli.main"]
         env = dict(os.environ)
@@ -459,10 +549,10 @@ class Timeline(unittest.TestCase):
             ),
         )
 
-        open_view = command("activity")
+        open_view = command("activity", "all")
         self.assertIn(f"kanban:{task}", open_view)
         self.assertIn("t3:thr_42", open_view)
-        self.assertIn("[running] Fix the flaky backup check", open_view)
+        self.assertIn("[läuft] Fix the flaky backup check", open_view)
         self.assertIn("Send scout form", open_view)
         done_view = command("activity", "done")
         self.assertIn(f"kanban:{done_id}", done_view)
@@ -478,7 +568,7 @@ class Timeline(unittest.TestCase):
         self.assertIn(
             "https://t3.example/t/thr_42", command("activity", "show t3:thr_42")
         )
-        self.assertIn("No result", command("activity", "show cron:../../config"))
+        self.assertIn("Kein Ergebnis", command("activity", "show cron:../../config"))
 
         # A later status read moves the T3 entry to completed.
         plugins.invoke_hook(
@@ -489,7 +579,7 @@ class Timeline(unittest.TestCase):
             session_id="s1",
         )
         self.assertIn(
-            "[completed] Fix the flaky backup check", command("activity", "done")
+            "[erledigt] Fix the flaky backup check", command("activity", "done")
         )
 
         exported = json.loads((HERMES / "cron" / "commitments.json").read_text())

@@ -357,7 +357,19 @@ def browser():
     blocked = pre("demo_replay", {"demo_id": second, "values": values})
     assert blocked.action == "block", blocked
     rid = blocked.message.split("(request ")[1].split(")")[0]
-    cmd("grant", rid)
+    followups = []
+    plugins.publish_gateway_message_host(
+        hugo, lambda **kw: followups.append(kw) or True
+    )
+    try:
+        assert "Ich mache weiter" in cmd("grant", rid)
+        assert len(followups) == 1 and followups[0]["session_key"] == "k"
+        assert (
+            rid in followups[0]["content"] and "Werkraum" not in followups[0]["content"]
+        )
+    finally:
+        plugins.clear_published_gateway_message_host(hugo)
+    print("MATRIX GRANT QUEUED", flush=True)
     assert pre("demo_replay", {"demo_id": second, "values": values}).action is None
     result = json.loads(
         registry.dispatch("demo_replay", {"demo_id": second, "values": values})

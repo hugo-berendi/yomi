@@ -58,7 +58,12 @@ in {
     extraPlugins = [plugin];
 
     settings = {
-      plugins.entries.ciel.mcp_allowlist = ["calendar"];
+      plugins.entries.ciel = {
+        mcp_allowlist = ["calendar"];
+        # /grant is a slash command. Hermes otherwise never gives the waiting
+        # assistant a turn to retry the approved call.
+        allow_gateway_injection = true;
+      };
       # Bot Screen: Hermes' own headless Xfce desktop on the gateway host,
       # watched and taken over from the web app (hermes-app.nix), behind
       # Pocket ID and on the LAN only. While Hugo holds control, the browser

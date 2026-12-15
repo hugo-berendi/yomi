@@ -10,10 +10,25 @@ request. Nothing here grants anything in bulk.
 import fnmatch
 import hashlib
 import json
+import re
 import secrets
 import time
 
 from .store import Store
+
+STATES = {
+    "pending": "offen",
+    "granted": "freigegeben",
+    "rejected": "abgelehnt",
+    "used": "verwendet",
+    "expired": "abgelaufen",
+}
+
+
+def approval_state(row, now):
+    if row["state"] in ("pending", "granted") and row["expires_at"] <= now:
+        return "expired"
+    return row["state"]
 
 
 def digest(tool: str, args: dict) -> str:
@@ -51,7 +66,7 @@ class Approvals:
         d = digest(tool, args)
         with self.store.db() as db:
             db.execute(
-                "UPDATE approvals SET state='expired' WHERE state IN ('pending','granted') AND expires_at<?",
+                "UPDATE approvals SET state='expired' WHERE state IN ('pending','granted') AND expires_at<=?",
                 (now,),
             )
             granted = db.execute(
@@ -99,29 +114,42 @@ class Approvals:
         }
 
     def decide(
-        self, rid: str, user: str | None, grant: bool, now: float | None = None
+        self,
+        rid: str,
+        user: str | None,
+        grant: bool,
+        now: float | None = None,
+        *,
+        session_id="",
+        resume=None,
     ) -> str:
         now = time.time() if now is None else now
         trusted = set(self.cfg["trusted_requesters"])
         if not user or user not in trusted:
-            return "Only Hugo can decide approvals."
+            return "Nur Hugo kann das entscheiden."
+        if not re.fullmatch("[0-9a-f]{6}", rid):
+            return "/grant <id>" if grant else "/reject <id>"
         with self.store.db() as db:
-            row = db.execute(
-                "SELECT * FROM approvals WHERE id=?", (rid.strip(),)
-            ).fetchone()
-            if row is None:
-                return f"No approval request {rid}."
-            if row["requester"] != user:
-                return f"Request {rid} belongs to someone else."
-            if row["state"] != "pending":
-                return f"Request {rid} is already {row['state']}."
-            if row["expires_at"] < now:
+            row = db.execute("SELECT * FROM approvals WHERE id=?", (rid,)).fetchone()
+            if row is None or row["requester"] != user:
+                return f"Anfrage {rid} nicht gefunden."
+            state = approval_state(row, now)
+            if state == "expired":
                 db.execute("UPDATE approvals SET state='expired' WHERE id=?", (rid,))
-                return f"Request {rid} expired; Ciel has to ask again."
-            state = "granted" if grant else "rejected"
+                return f"Anfrage {rid} ist abgelaufen. Dafür brauche ich eine neue Freigabe."
+            if state != "pending":
+                return f"Anfrage {rid} ist bereits {STATES[state]}."
             db.execute(
                 "UPDATE approvals SET state=?, decided_by=?, decided_at=? WHERE id=?",
-                (state, user, now, rid),
+                ("granted" if grant else "rejected", user, now, rid),
             )
-        verb = "Granted once" if grant else "Rejected"
-        return f"{verb}: {row['summary']}"
+        if not grant:
+            return f"Abgelehnt. Ich führe Anfrage {rid} nicht aus."
+        # Commit before scheduling. A fast gateway can immediately check the grant.
+        notice = f"Anfrage {rid} einmal freigegeben."
+        if resume and session_id and session_id == row["session_id"] and resume(rid):
+            return notice + " Ich mache weiter."
+        return (
+            notice
+            + " Noch nicht ausgeführt. Sag mir im ursprünglichen Chat kurz „weiter“."
+        )
