@@ -19,7 +19,13 @@ pkgs.writeShellApplication {
     if ! jq -es --slurpfile managed "$managed" '
       if length == 0 then {}
       elif length == 1 and (.[0] | type) == "object" then .[0]
-      else error("Invalid settings") end | . * $managed[0]
+      else error("Invalid settings") end
+      | (.permissions.allow // []) as $own
+      | . * $managed[0]
+      # Managed allow rules are added to the existing ones, not replacing them.
+      | if $managed[0].permissions.allow then
+          .permissions.allow = ($own + $managed[0].permissions.allow | unique)
+        else . end
     ' "$source" >"$tmp" 2>/dev/null; then
       echo "Cannot merge Claude settings. Original file retained." >&2
       exit 1

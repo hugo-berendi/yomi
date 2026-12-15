@@ -61,6 +61,7 @@ in
       config = self.nixosConfigurations.inari.config;
     };
     claude-settings = import ../tests/claude-settings.nix {inherit pkgs;};
+    sandboxed-test = import ../tests/sandboxed-test.nix {inherit pkgs;};
     sops-recipients =
       pkgs.runCommand "sops-recipient-migration" {
         nativeBuildInputs = [pkgs.age (pkgs.python3.withPackages (ps: [ps.pyyaml]))];

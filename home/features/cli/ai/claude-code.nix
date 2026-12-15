@@ -39,14 +39,21 @@
   settingsFile = "${config.home.homeDirectory}/.claude/settings.json";
   mergeSettings = import ./merge-settings.nix pkgs;
   # Keys enforced on every activation; everything else in the file stays Claude's.
+  sandboxedTest = pkgs.callPackage ./sandboxed-test/package.nix {};
   managedSettings = pkgs.writeText "claude-code-managed-settings.json" (builtins.toJSON {
     # No Co-Authored-By trailer on commits.
     attribution.commit = "";
+    # Tests run without a prompt only through sandboxed-test, which isolates
+    # them with kernel namespaces (no network, secrets or host writes). The
+    # rule matches that command alone: Claude Code still asks for anything
+    # chained, redirected, piped, substituted or prefixed with variables.
+    permissions.allow = ["Bash(sandboxed-test:*)"];
   });
 in {
   home.packages = [
     (((import ./subscription-proxy.nix).wrap pkgs).claude claudeCode)
     foundry
+    sandboxedTest
   ];
 
   yomi.persistence.at.state.apps.claude-code = {
