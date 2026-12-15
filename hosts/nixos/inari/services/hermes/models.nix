@@ -71,7 +71,9 @@ in {
         key_env = "CLIPROXYAPI_API_KEY";
         api_mode = "codex_responses";
       };
-      plugins.enabled = [pluginId];
+      # The settings type replaces lists instead of joining them, so every
+      # opt-in plugin is listed here: ciel comes from workflows.nix.
+      plugins.enabled = [pluginId "ciel"];
       plugins.entries.${pluginId} = {
         enabled = true;
         settings.upstream_url = proxyUrl;

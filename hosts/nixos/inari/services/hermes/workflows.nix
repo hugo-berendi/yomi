@@ -1,0 +1,98 @@
+# Ciel's assistant workflows: the activity timeline, one-off approvals, the Bot
+# Screen browser and teaching by demonstration. The logic is the `ciel` Hermes
+# plugin in ./plugin; Hermes itself supplies the screen (Xvnc + Xfce with
+# Watch / Take over / Hand back in the web app), kanban, cron and /approve.
+# Imported from default.nix.
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}: let
+  hugo = "@kamachi:${config.yomi.web.at.matrix.host}";
+  # Only the plugin's runtime files; editing Nix files or tests leaves it alone.
+  source = builtins.path {
+    path = ./plugin;
+    name = "hermes-plugin-ciel-source";
+    filter = path: _: let
+      name = baseNameOf path;
+    in
+      lib.hasSuffix ".py" name && !lib.hasPrefix "test_" name || name == "recorder.js";
+  };
+  manifest = pkgs.writeText "plugin.yaml" (builtins.toJSON {
+    name = "ciel";
+    version = "1";
+    description = "Activity timeline, one-off approvals, Bot Screen browser gate and teaching by demonstration";
+    provides_tools = ["activity_timeline" "activity_result" "commitment_track" "demo_replay"];
+    provides_hooks = ["pre_tool_call" "post_tool_call"];
+  });
+  pluginConfig = pkgs.writeText "config.json" (builtins.toJSON {
+    trusted_requesters = [hugo];
+    timezone = config.time.timeZone;
+    approval_minutes = 60;
+    fallback_minutes = 60;
+    # Tools whose effects reach outside Hermes run once per grant. T3 can run
+    # anything on inari and n8n workflows send and write elsewhere, so a
+    # prompt injected through mail or a web page must not start them.
+    gated_tools = ["mcp__t3__*" "mcp__n8n__*" "send_message" "demo_replay"];
+    # Whole words only: "thread_launch" contains "read".
+    ungated_tools = lib.concatMap (verb: ["mcp__t3__*_${verb}" "mcp__t3__${verb}_*"]) ["list" "read" "status" "search" "capabilities" "links"];
+  });
+  # The directory layout extraPlugins links into $HERMES_HOME/plugins.
+  plugin = pkgs.runCommand "ciel" {} ''
+    mkdir $out
+    cp ${source}/* $out/
+    cp ${manifest} $out/plugin.yaml
+    cp ${pluginConfig} $out/config.json
+  '';
+in {
+  services.hermes-agent = {
+    extraPlugins = [plugin];
+
+    settings = {
+      # Bot Screen: Hermes' own headless Xfce desktop on the gateway host,
+      # watched and taken over from the web app (hermes-app.nix), behind
+      # Pocket ID and on the LAN only. While Hugo holds control, the browser
+      # tools answer human_has_control. Its browser profile lives in
+      # $HERMES_HOME/bot-desktop/browser-profile: a fresh profile, never one
+      # of Hugo's, kept across restarts with the rest of the state.
+      bot_desktop = {
+        auto_start = true;
+        placement = "gateway";
+      };
+      browser = {
+        headed = true;
+        executable_path = lib.getExe pkgs.chromium;
+        use_real_profile = false;
+        cdp_url = "";
+      };
+    };
+
+    # What tools/bot_desktop/runtime.py REQUIRED_BINARIES execs, plus a
+    # Chromium that opens a window on the screen (bot_desktop/browser.py
+    # refuses a headless-shell build).
+    extraPackages = with pkgs; [
+      tigervnc
+      xfwm4
+      xfce4-panel
+      xfdesktop
+      xfce4-settings
+      dbus
+      xauth
+      xdpyinfo
+      setxkbmap
+      xprop
+      xsetroot
+      xset
+      chromium
+    ];
+  };
+
+  # Hermes imports plugins at start, and activation only swaps the symlink.
+  systemd.services = lib.genAttrs ["hermes-agent" "hermes-backend"] (_: {
+    restartTriggers = [plugin];
+  });
+
+  # Chromium and Xfce render nothing legible without a font.
+  fonts.packages = [pkgs.dejavu_fonts];
+}

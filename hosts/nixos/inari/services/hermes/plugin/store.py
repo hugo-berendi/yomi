@@ -1,0 +1,116 @@
+"""Ciel's own durable records: T3 work, approval requests, commitments, demonstrations.
+
+Kanban, cron and background delegations keep their own stores; the timeline reads
+those in place. Only what Hermes does not record lives here, in one SQLite file.
+"""
+
+import json
+import sqlite3
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS t3_work (
+  ref TEXT PRIMARY KEY, title TEXT, status TEXT NOT NULL, link TEXT,
+  session_id TEXT, created_at REAL NOT NULL, updated_at REAL NOT NULL, result TEXT
+);
+CREATE TABLE IF NOT EXISTS approvals (
+  id TEXT PRIMARY KEY, tool TEXT NOT NULL, digest TEXT NOT NULL, summary TEXT NOT NULL,
+  requester TEXT NOT NULL, session_id TEXT, state TEXT NOT NULL,
+  created_at REAL NOT NULL, expires_at REAL NOT NULL, decided_by TEXT, decided_at REAL,
+  consumed_at REAL
+);
+CREATE INDEX IF NOT EXISTS approvals_digest ON approvals(digest, state);
+CREATE TABLE IF NOT EXISTS commitments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, due TEXT, source TEXT,
+  done INTEGER NOT NULL DEFAULT 0, created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS demos (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, state TEXT NOT NULL, started_at REAL NOT NULL,
+  stopped_at REAL, trace TEXT, draft_path TEXT
+);
+"""
+
+
+class Store:
+    def __init__(self, path: Path):
+        self.path = path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # executescript manages its own transaction.
+        conn = sqlite3.connect(path, timeout=10)
+        try:
+            conn.executescript(SCHEMA)
+        finally:
+            conn.close()
+
+    @contextmanager
+    def db(self):
+        conn = sqlite3.connect(self.path, timeout=10, isolation_level=None)
+        conn.row_factory = sqlite3.Row
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            yield conn
+            conn.execute("COMMIT")
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+    def rows(self, sql: str, *args) -> list[dict]:
+        with self.db() as db:
+            return [dict(r) for r in db.execute(sql, args)]
+
+    # {{{ T3 work
+
+    def upsert_t3(
+        self, ref, status, title=None, link=None, session_id=None, result=None
+    ):
+        now = time.time()
+        with self.db() as db:
+            db.execute(
+                """INSERT INTO t3_work(ref,title,status,link,session_id,created_at,updated_at,result)
+                   VALUES(?,?,?,?,?,?,?,?)
+                   ON CONFLICT(ref) DO UPDATE SET status=excluded.status,
+                     title=COALESCE(excluded.title,title), link=COALESCE(excluded.link,link),
+                     result=COALESCE(excluded.result,result), updated_at=excluded.updated_at""",
+                (ref, title, status, link, session_id, now, now, result),
+            )
+
+    # }}}
+
+    # {{{ Commitments
+
+    def add_commitment(self, title: str, due: str | None, source: str | None) -> int:
+        with self.db() as db:
+            cur = db.execute(
+                "INSERT INTO commitments(title,due,source,created_at) VALUES(?,?,?,?)",
+                (title, due, source, time.time()),
+            )
+            return cur.lastrowid
+
+    def close_commitment(self, cid: int) -> bool:
+        with self.db() as db:
+            return (
+                db.execute("UPDATE commitments SET done=1 WHERE id=?", (cid,)).rowcount
+                == 1
+            )
+
+    def export_commitments(self, target: Path) -> None:
+        """The cross-check cron script reads open commitments from this file."""
+        items = [
+            {
+                "ref": f"commitment:{r['id']}",
+                "title": r["title"],
+                "due": r["due"],
+                "done": False,
+            }
+            for r in self.rows("SELECT * FROM commitments WHERE done=0")
+        ]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_suffix(".tmp")
+        tmp.write_text(json.dumps(items))
+        tmp.replace(target)
+
+    # }}}

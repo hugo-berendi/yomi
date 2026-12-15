@@ -1,0 +1,127 @@
+"""One-off approvals for actions with effects outside Hermes.
+
+A gated tool call is refused with a request id instead of blocking the turn, so
+other work goes on. The trusted requester grants or rejects that id with a slash
+command from the DM; only then does the *identical* call (same tool, same
+arguments) pass, once, before the grant expires. A changed argument is a new
+request. Nothing here grants anything in bulk.
+"""
+
+import fnmatch
+import hashlib
+import json
+import secrets
+import time
+
+from .store import Store
+
+
+def digest(tool: str, args: dict) -> str:
+    canonical = json.dumps(
+        args or {}, sort_keys=True, separators=(",", ":"), default=str
+    )
+    return hashlib.sha256(f"{tool}\0{canonical}".encode()).hexdigest()
+
+
+def is_gated(tool: str, cfg: dict) -> bool:
+    match = lambda patterns: any(fnmatch.fnmatchcase(tool, p) for p in patterns)  # noqa: E731
+    return match(cfg.get("gated_tools", [])) and not match(cfg.get("ungated_tools", []))
+
+
+def describe(tool: str, args: dict, limit: int = 300) -> str:
+    text = json.dumps(args or {}, ensure_ascii=False, sort_keys=True, default=str)
+    return f"{tool} {text[:limit]}{'…' if len(text) > limit else ''}"
+
+
+class Approvals:
+    def __init__(self, store: Store, cfg: dict):
+        self.store, self.cfg = store, cfg
+
+    @property
+    def requester(self) -> str:
+        return self.cfg["trusted_requesters"][0]
+
+    def check(
+        self, tool: str, args: dict, session_id: str = "", now: float | None = None
+    ):
+        """None lets the call run; a dict is the pre_tool_call block directive."""
+        if not is_gated(tool, self.cfg):
+            return None
+        now = time.time() if now is None else now
+        d = digest(tool, args)
+        with self.store.db() as db:
+            db.execute(
+                "UPDATE approvals SET state='expired' WHERE state IN ('pending','granted') AND expires_at<?",
+                (now,),
+            )
+            granted = db.execute(
+                "SELECT id FROM approvals WHERE digest=? AND state='granted' LIMIT 1",
+                (d,),
+            ).fetchone()
+            if granted:
+                db.execute(
+                    "UPDATE approvals SET state='used', consumed_at=? WHERE id=?",
+                    (now, granted["id"]),
+                )
+                return None
+            pending = db.execute(
+                "SELECT id, expires_at FROM approvals WHERE digest=? AND state='pending' LIMIT 1",
+                (d,),
+            ).fetchone()
+            if pending:
+                rid, expires = pending["id"], pending["expires_at"]
+            else:
+                rid = secrets.token_hex(3)
+                expires = now + 60 * self.cfg.get("approval_minutes", 60)
+                db.execute(
+                    """INSERT INTO approvals(id,tool,digest,summary,requester,session_id,state,created_at,expires_at)
+                       VALUES(?,?,?,?,?,?,'pending',?,?)""",
+                    (
+                        rid,
+                        tool,
+                        d,
+                        describe(tool, args),
+                        self.requester,
+                        session_id,
+                        now,
+                        expires,
+                    ),
+                )
+        minutes = max(1, int((expires - now) // 60))
+        return {
+            "action": "block",
+            "message": (
+                f"Not run: this action needs Hugo's one-off approval (request {rid}). "
+                f"Tell him what it does and why; he answers /grant {rid} or /reject {rid} "
+                f"within {minutes} min. After a grant, repeat exactly the same call once; "
+                "any change needs a new approval. Carry on with other work meanwhile."
+            ),
+        }
+
+    def decide(
+        self, rid: str, user: str | None, grant: bool, now: float | None = None
+    ) -> str:
+        now = time.time() if now is None else now
+        trusted = set(self.cfg["trusted_requesters"])
+        if not user or user not in trusted:
+            return "Only Hugo can decide approvals."
+        with self.store.db() as db:
+            row = db.execute(
+                "SELECT * FROM approvals WHERE id=?", (rid.strip(),)
+            ).fetchone()
+            if row is None:
+                return f"No approval request {rid}."
+            if row["requester"] != user:
+                return f"Request {rid} belongs to someone else."
+            if row["state"] != "pending":
+                return f"Request {rid} is already {row['state']}."
+            if row["expires_at"] < now:
+                db.execute("UPDATE approvals SET state='expired' WHERE id=?", (rid,))
+                return f"Request {rid} expired; Ciel has to ask again."
+            state = "granted" if grant else "rejected"
+            db.execute(
+                "UPDATE approvals SET state=?, decided_by=?, decided_at=? WHERE id=?",
+                (state, user, now, rid),
+            )
+        verb = "Granted once" if grant else "Rejected"
+        return f"{verb}: {row['summary']}"

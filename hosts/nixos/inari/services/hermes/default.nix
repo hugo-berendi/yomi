@@ -56,7 +56,7 @@
     hermesPkgs.callPackage "${inputs.hermes-agent}/nix/pm-packages.nix" {patchelf = patchelfWithFix;}
   );
 in {
-  imports = [(import patchedModule {inputs.self = inputs.hermes-agent;}).flake.nixosModules.default ./models.nix ./knowledge.nix ./assistant.nix ./mail.nix ./proactive.nix ./memory.nix];
+  imports = [(import patchedModule {inputs.self = inputs.hermes-agent;}).flake.nixosModules.default ./models.nix ./knowledge.nix ./assistant.nix ./mail.nix ./proactive.nix ./memory.nix ./workflows.nix];
 
   # {{{ Ports and reachability
   yomi.ports.hermes = 8404;
@@ -142,7 +142,9 @@ in {
       # itself refuses writes to config.yaml and reads of .env, auth.json and
       # mcp-tokens/ (tools/file_tools_write_guards.py, agent/file_safety.py),
       # so Ciel can edit her own files but not lift these settings.
-      agent.disabled_toolsets = ["terminal" "code_execution" "browser" "computer_use"];
+      # The browser stays: it runs on the Bot Screen (workflows.nix), where
+      # Hugo can watch and take over, and never with one of his profiles.
+      agent.disabled_toolsets = ["terminal" "code_execution" "computer_use"];
       # Without this, every write to SOUL.md waits for Hugo's approval.
       security.protected_instruction_files = false;
       # The store is read-only; a lazy install could only fail or fetch
