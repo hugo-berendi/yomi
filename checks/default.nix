@@ -105,8 +105,9 @@ in
       '';
     # Ciel's OpenAI client against loopback mocks, inari's generated settings
     # (live off), and the opt-in wiring: the MCP server and the /grant gate
-    # appear only when enabled, and live without a verified hard limit or key
-    # fails evaluation.
+    # appear only when enabled; live without a verified hard limit, or with
+    # one above the allocation, fails evaluation, and with both a limit and
+    # the stored key it passes.
     hermes-ciel-openai = let
       inherit (pkgs) lib;
       inari = self.nixosConfigurations.inari;
@@ -116,6 +117,15 @@ in
       live = variant {
         enable = true;
         live = true;
+      };
+      liveReady = variant {
+        enable = true;
+        live = true;
+        billingHardLimit = {
+          usdCents = 1600;
+          scope = "project";
+          verifiedOn = "2026-12-15";
+        };
       };
       overLimit = variant {
         enable = true;
@@ -132,7 +142,7 @@ in
       assert enabled.services.hermes-agent.mcpServers.openai.args == ["mcp"];
       assert failed enabled == [];
       assert lib.any (lib.hasInfix "needs billingHardLimit") (failed live);
-      assert lib.any (lib.hasInfix "needs ciel_openai_api_key") (failed live);
+      assert failed liveReady == [];
       assert lib.any (lib.hasInfix "needs billingHardLimit") (failed overLimit);
         pkgs.runCommand "hermes-ciel-openai-tests" {
           CIEL_OPENAI_CONFIG_JSON = settings;
