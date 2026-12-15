@@ -793,7 +793,7 @@ class RoutineT3(unittest.TestCase):
         self.assertEqual(blocked.action, "block")
         self.assertIn("Routine without approval needs: runtimeMode", blocked.message)
         # Hugo grants it once; its thread does not become routine.
-        self.assertIn("Granted once", command("grant", request_id(blocked)))
+        self.assertIn("einmal freigegeben", command("grant", request_id(blocked)))
         self.assertIsNone(pre("mcp__t3__t3_thread_launch", wide).action)
         self.launched(wide, "thr_full_1")
         for thread in ("thr_full_1", "thr_hugos_own"):
