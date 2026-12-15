@@ -21,6 +21,7 @@
   hasKey = key: builtins.pathExists secretsFile && builtins.match "(.*\n)?${key}:.*" (builtins.readFile secretsFile) != null;
   hasOpenAIKey = hasKey "ciel_openai_api_key";
   hasMinifluxToken = hasKey "ciel_miniflux_token";
+  # The secrets are declared only when enabled, so their paths are read only then.
 
   # Cents. The initial $16 is spent once; $20 a month applies only after
   # `phase = "monthly"` is set, which is the explicit transition. Monthly
@@ -78,7 +79,7 @@
     state_dir = stateDir;
     inbox = "${stateDir}/inbox";
     key_file =
-      if hasOpenAIKey
+      if cfg.enable && hasOpenAIKey
       then config.sops.secrets.ciel_openai_api_key.path
       else null;
     billing_hard_limit =
@@ -92,7 +93,7 @@
     miniflux = {
       url = "http://127.0.0.1:${toString config.yomi.ports.miniflux}";
       token_file =
-        if hasMinifluxToken
+        if cfg.enable && hasMinifluxToken
         then config.sops.secrets.ciel_miniflux_token.path
         else null;
       # The public feeds of the daily briefing (miniflux/feeds.py). Entries
