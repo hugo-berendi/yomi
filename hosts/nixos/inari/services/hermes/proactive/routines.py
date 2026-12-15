@@ -4,6 +4,7 @@ from pathlib import Path
 
 from cron import jobs
 from hermes_constants import get_hermes_home
+from persistence_assembly import open_persistence, profile_scope
 
 BRIEF = """At 08:00 Berlin time send Hugo one short private Matrix briefing.
 Read today's Radicale calendars including WebUntis, open commitments, Todoist
@@ -26,7 +27,9 @@ Return only actionable changes in German for Hugo's Matrix DM, otherwise [SILENT
 REVIEW = """Privately review today's unfinished Todoist tasks against day_openings
 and the actual calendar, including WebUntis changes. If a flexible private task
 no longer fits, use personal_tasks action reschedule. Respect existing work,
-travel, school, scouts and breaks. Never assume that overdue means flexible.
+travel, school, scouts and breaks. Set flexibility_basis from Hugo's instructions
+or clear task context. If unsure, leave the task and ask once. Being late alone
+does not make it flexible.
 Report confirmed changes together in one short German Matrix message with old
 and new dates and the exact undo commands. If a fixed obligation is at risk,
 suggest one concrete alternative. Never move shared tasks or calendar events.
@@ -82,6 +85,10 @@ def install():
             jobs.create_job(name=name, prompt=BRIEF, **options)
         elif name == "cross-check":
             jobs.create_job(name=name, prompt=CHECK, script="crosscheck.py", **options)
+    # Continuing chats replay a stored system prompt even after a restart.
+    # Ask Hermes to rebuild it once on the next turn, preserving the DM history.
+    with open_persistence(profile_scope(home=marker.parent.parent), eager=True) as db:
+        db.sessions.request_prompt_refresh()
     marker.touch()
 
 

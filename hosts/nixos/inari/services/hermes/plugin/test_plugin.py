@@ -194,7 +194,12 @@ class Personal(unittest.TestCase):
             self.assertEqual(edits.pop(), ("tasks", {"content": "Bike service"}))
             self.assertIn("error", call(**(args | {"task_id": "../projects"})))
             task["due"] = {"date": "2027-01-02", "is_recurring": True}
-            self.assertIn("error", call(**args, due_date="2027-01-03"))
+            self.assertIn(
+                "error",
+                call(
+                    **args, due_date="2027-01-03", flexibility_basis="hugo_instruction"
+                ),
+            )
             for attrs in (
                 {"is_shared": None},
                 {"is_shared": False, "public_access": True},
@@ -265,10 +270,15 @@ class Personal(unittest.TestCase):
                 )
             return json.loads(json.dumps(task))
 
-        def move():
+        def move(basis="clear_task_context"):
             return json.loads(
                 registry.dispatch(
-                    "personal_tasks", {"action": "reschedule", "task_id": "a"}
+                    "personal_tasks",
+                    {
+                        "action": "reschedule",
+                        "task_id": "a",
+                        "flexibility_basis": basis,
+                    },
                 )
             )
 
@@ -282,6 +292,13 @@ class Personal(unittest.TestCase):
             handler.return_value.side_effect = lambda window: json.dumps(
                 {"result": {"window": window, "busy": [], "count": 0}}
             )
+            for basis in (None, "overdue"):
+                self.assertIn("ask Hugo", move(basis)["error"])
+            unclear = registry.dispatch(
+                "personal_tasks",
+                {"action": "organize", "task_id": "a", "due_date": target},
+            )
+            self.assertIn("ask Hugo", unclear)
             project["is_shared"] = True
             self.assertIn("error", move())
             project["is_shared"] = False
@@ -299,6 +316,8 @@ class Personal(unittest.TestCase):
             self.assertIn("error", move())
             self.assertIn("rückgängig", command("task-undo", edit["undo"].split()[1]))
             self.assertEqual(writes[-1], {"due_date": today.isoformat()})
+            task["labels"] = []
+            self.assertIn("undo", move("hugo_instruction"))
 
     def test_service_health(self):
         from unittest.mock import patch
@@ -326,6 +345,8 @@ class Routines(unittest.TestCase):
         import runpy
 
         from cron import jobs
+        from persistence.conversation.sessions import NewSession
+        from persistence_assembly import open_persistence, profile_scope
 
         job = jobs.create_job(
             prompt="Original", name="morning-briefing", schedule="0 7 * * *"
@@ -338,8 +359,22 @@ class Routines(unittest.TestCase):
             model="gpt-6-luna",
         )
         other = jobs.create_job(prompt="Other", name="unrelated", schedule="every 2h")
+        scope = profile_scope(home=HERMES)
+        with open_persistence(scope, eager=True) as db:
+            sid = db.sessions.create(
+                NewSession(
+                    session_id="matrix-test", source="matrix", system_prompt="original"
+                )
+            )
+            before = db.sessions.prompt_refresh_epoch(sid)
+        epochs = []
         for _ in range(2):
             runpy.run_path(os.environ["CIEL_ROUTINES"], run_name="__main__")
+            with open_persistence(scope, eager=True) as db:
+                epochs.append(db.sessions.prompt_refresh_epoch(sid))
+                self.assertEqual(db.sessions.get(sid).system_prompt, "original")
+        self.assertGreater(epochs[0], before)
+        self.assertEqual(epochs[0], epochs[1])
         brief = jobs.get_job(job["id"])
         self.assertEqual(brief["schedule"]["expr"], "0 8 * * *")
         self.assertEqual(brief["timezone"], "Europe/Berlin")

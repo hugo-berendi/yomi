@@ -173,9 +173,20 @@ def tasks(params, api, approvals, session, call_mcp, now):
     project = api("projects/" + project_id)
     if task["id"] != params["task_id"] or project["id"] != project_id:
         raise ValueError("Todoist returned a different task or project")
+    if (
+        action == "reschedule" or ("due_date" in body and task.get("due"))
+    ) and params.get("flexibility_basis") not in (
+        "hugo_instruction",
+        "clear_task_context",
+    ):
+        return {
+            "error": "Unclear flexibility. Leave the date unchanged and ask Hugo before moving it."
+        }
     if action == "reschedule":
         if body or not is_private(project):
-            raise ValueError("Reschedule takes only a private task id")
+            raise ValueError(
+                "Reschedule only supports private tasks without other edits"
+            )
         body["due_date"] = next_day(task, api, call_mcp, now)
         if api(path).get("updated_at") != task["updated_at"] or not is_private(
             api("projects/" + project_id)

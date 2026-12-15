@@ -413,6 +413,11 @@ TOOLS = [
             "filter": {"type": "string", "description": "Todoist query for list"},
             "cursor": {"type": "string"},
             "task_id": {"type": "string"},
+            "flexibility_basis": {
+                "type": "string",
+                "enum": ["hugo_instruction", "clear_task_context"],
+                "description": "Required to move a planned date. If unclear, leave it and ask Hugo.",
+            },
             "title": {"type": "string"},
             "priority": {
                 "type": "integer",
@@ -488,7 +493,10 @@ routine runs. Replies to Hugo are always welcome.
 - Use personal_tasks to check Todoist before capturing a task. Organize private
   priorities and planned work dates autonomously when supported by Hugo's plans.
   For an unfinished flexible task displaced by a change, use reschedule with
-  task_id. Never guess flexibility from lateness. Preserve hard deadlines.
+  task_id and flexibility_basis. Follow Hugo's own instructions first, otherwise
+  use clear task context. No special label required. Lateness, low priority or
+  an empty calendar alone prove nothing. If unsure, leave the date alone and
+  ask once with a specific alternative. Preserve hard deadlines.
   Check chores, groceries, meal plans, parcels, maintenance and document dates
   against available sources. Bundle errands and check for duplicates first.
   Report edits with previous values and the exact /task-undo command returned.
