@@ -19,14 +19,13 @@ The same APNG replaces the pet's cached thumbnail ``pets/.thumbs/<pet>.png``,
 which Desktop's pet avatar picker would otherwise send back as a still frame.
 A running Desktop keeps its locally cached picture until it restarts, so restart
 it after installing. Each replaced file is kept next to it as
-``<name>.bak-<UTC time>``; an avatar.png that is already animated is left alone.
+``<name>.bak-<UTC time>``; a file that already holds this animation is left alone.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
-import math
 import os
 import shutil
 import sys
@@ -39,7 +38,10 @@ from PIL import Image, ImageChops
 # agent/pet/constants.py: FRAME_W, FRAME_H, FRAMES_PER_STATE; atlas.py: ("idle", 0, 6).
 FRAME_W, FRAME_H, IDLE_ROW, IDLE_FRAMES = 192, 208, 0, 6
 ASSET_EXTS = ("png", "jpg", "webp")  # methods_profiles._ASSET_EXTS, in lookup order
-MAX_BYTES = 2_000_000  # the limit profiles.set_asset enforces
+LOOP_MS = 1100  # agent/pet/constants.py: one full loop of a state
+# profiles.set_asset allows 2 MB, but every client keeps the picture as a data URL
+# in its local profile cache; a compact loop keeps that cheap.
+MAX_BYTES = 100_000
 
 
 def profile_dir(hermes_home: Path, profile: str) -> Path:
@@ -60,22 +62,6 @@ def idle_frames(
     if not frames:
         raise ValueError("the idle row of the spritesheet is empty")
     return frames
-
-
-def blink_frame(frames: list[Image.Image]) -> int | None:
-    """The idle frame that differs most from the first in the upper half, where the eyes are."""
-    if len(frames) < 2:
-        return None
-    w, h = frames[0].size
-    box = (0, 0, w, h // 2)
-    base = frames[0].crop(box)
-
-    def score(img: Image.Image) -> int:
-        diff = ImageChops.difference(base, img.crop(box)).convert("L")
-        return sum(v * n for v, n in enumerate(diff.histogram()))
-
-    best = max(range(1, len(frames)), key=lambda i: score(frames[i]))
-    return best if score(frames[best]) > 0 else None
 
 
 def fit(frames: list[Image.Image], size: int) -> list[Image.Image]:
@@ -108,43 +94,15 @@ def fit(frames: list[Image.Image], size: int) -> list[Image.Image]:
     return out
 
 
-def breathe(img: Image.Image, amount: float) -> Image.Image:
-    """Stretch the picture vertically by ``amount`` with its bottom edge fixed."""
-    if amount <= 0:
-        return img
-    w, h = img.size
-    tall = img.resize((w, round(h * (1 + amount))), Image.LANCZOS)
-    out = Image.new("RGBA", img.size, (0, 0, 0, 0))
-    out.alpha_composite(tall, (0, h - tall.height))
-    return out
-
-
 def build_animation(
     frames: list[Image.Image], size: int
 ) -> tuple[list[Image.Image], list[int]]:
-    """A 4 s loop: the clean first idle frame, slow breathing, one short blink."""
-    fitted = fit(frames, size)
-    base = fitted[0]
-    blink = blink_frame(frames)
-    steps = 20
-    images, durations = [], []
-    for i in range(steps):
-        # 0 → 1.2 % → 0: the chest rises once per loop.
-        images.append(
-            breathe(base, 0.012 * (1 - math.cos(2 * math.pi * i / steps)) / 2)
-        )
-        durations.append(200)
-    if blink is not None:
-        at = steps // 2 + 3
-        images.insert(
-            at,
-            breathe(
-                fitted[blink], 0.012 * (1 - math.cos(2 * math.pi * at / steps)) / 2
-            ),
-        )
-        durations.insert(at, 120)
-    durations[0] = 900  # the first frame doubles as the still picture; let it stand
-    return images, durations
+    """The pet's own idle loop at its own pace (constants.LOOP_MS over the row).
+
+    A breathing stretch with one 120 ms blink, the first version, changed at most
+    15 of 1024 pixels at 32 px outside the blink and read as a still picture."""
+    step = round(LOOP_MS / len(frames))
+    return fit(frames, size), [step] * len(frames)
 
 
 def encode_apng(images: list[Image.Image], durations: list[int]) -> bytes:
@@ -162,14 +120,6 @@ def encode_apng(images: list[Image.Image], durations: list[int]) -> bytes:
         )
         buf.seek(0)
         return buf.read()
-
-
-def is_animated(path: Path) -> bool:
-    try:
-        with Image.open(path) as im:
-            return bool(getattr(im, "is_animated", False))
-    except OSError:
-        return False
 
 
 def install(target: Path, blob: bytes, stamp: str) -> list[Path]:
@@ -249,33 +199,32 @@ def run(hermes_home: Path, profile: str, pet: str, size: int, dry_run: bool) -> 
     blob = encode_apng(images, durations)
     if len(blob) > MAX_BYTES:
         raise RuntimeError(
-            f"animation is {len(blob)} bytes, over the 2 MB asset limit; lower --size"
+            f"animation is {len(blob)} bytes, over {MAX_BYTES}; lower --size"
         )
     assets = profile_dir(hermes_home, profile) / "assets"
-    if is_animated(assets / "avatar.png"):
-        raise RuntimeError(
-            f"{assets / 'avatar.png'} is already animated; not replacing it"
-        )
-    result = {
-        "target": str(assets / "avatar.png"),
-        "frames": len(images),
-        "bytes": len(blob),
-        "idle_frames": len(frames),
-        "blink_frame": blink_frame(frames),
-        "backups": [],
-    }
-    if dry_run:
-        return result
-    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     # Desktop's pet avatar picker sends pet.thumb's output through profiles.set_asset,
     # and pet.thumb serves pets/.thumbs/<slug>.png as is when it exists
     # (agent/pet/store.py thumbnail_png). On 2026-12-16 a still 96x104 thumb, byte
     # for byte that file, replaced the APNG 53 s after install. Make the thumb the APNG too.
     thumb = hermes_home / "pets" / ".thumbs" / f"{pet}.png"
-    result["backups"] = [
-        str(b) for t in (assets / "avatar.png", thumb) for b in install(t, blob, stamp)
+    stale = [
+        t
+        for t in (assets / "avatar.png", thumb)
+        if not t.is_file() or t.read_bytes() != blob
     ]
-    result["thumb"] = str(thumb)
+    result = {
+        "target": str(assets / "avatar.png"),
+        "frames": len(images),
+        "bytes": len(blob),
+        "idle_frames": len(frames),
+        "thumb": str(thumb),
+        "unchanged": not stale,
+        "backups": [],
+    }
+    if dry_run or not stale:
+        return result
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    result["backups"] = [str(b) for t in stale for b in install(t, blob, stamp)]
     result["verified_frames"] = verify(assets / "avatar.png", images[0])
     return result
 
@@ -289,7 +238,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     ap.add_argument("--profile", default="default")
     ap.add_argument("--pet", default="ciel")
-    ap.add_argument("--size", type=int, default=256)
+    ap.add_argument("--size", type=int, default=112)
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args(argv)
     print(
