@@ -72,8 +72,9 @@ in {
         api_mode = "codex_responses";
       };
       # The settings type replaces lists instead of joining them, so every
-      # opt-in plugin is listed here: ciel comes from workflows.nix.
-      plugins.enabled = [pluginId "ciel"];
+      # opt-in plugin is listed here: ciel comes from workflows.nix,
+      # hermes-mobile-app-connector from mobile.nix.
+      plugins.enabled = [pluginId "ciel" "hermes-mobile-app-connector"];
       plugins.entries.${pluginId} = {
         enabled = true;
         settings.upstream_url = proxyUrl;
