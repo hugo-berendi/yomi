@@ -179,8 +179,8 @@ in {
         })
       ];
 
-      # The inbox is where Hugo drops a file or recording for one approved
-      # call; setgid so his CLI writes files the service can read.
+      # The inbox is where Hugo drops a file or recording for the
+      # content tools; setgid so his CLI writes files the service can read.
       systemd.tmpfiles.rules = [
         "d ${stateDir} 2770 ${hermes.user} ${hermes.group} - -"
         "d ${stateDir}/inbox 2770 ${hermes.user} ${hermes.group} - -"

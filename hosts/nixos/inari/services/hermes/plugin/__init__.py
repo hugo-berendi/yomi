@@ -1,9 +1,9 @@
 """Ciel's assistant workflows as a Hermes plugin.
 
 - /activity: one timeline over kanban tasks, cron runs and results, background
-  delegations, T3 coding work, approvals, commitments and demonstrations.
-- /grant and /reject, or a direct "Ja"/"Nein" reply to the posted prompt:
-  one-off approvals for gated tools (approvals.py).
+  delegations, T3 coding work, direct requests, commitments and demonstrations.
+- The gate for tools with effects outside Hermes (gate.py): routine T3 work and
+  Hugo's direct requests run, everything else is refused without an approval step.
 - /browser-fallback: the agent's browser runs on the Bot Screen only, unless
   Hugo explicitly allows a headless local browser for a limited time.
 - /teach: record a demonstration on the Bot Screen into a skill draft (demo.py).
@@ -20,9 +20,9 @@ from functools import partial
 from pathlib import Path
 
 from . import personal, planning, routine
-from .approvals import Approvals, is_gated
 from .demo import Demos
 from .direct import DirectRequests
+from .gate import Gate, is_gated
 from .store import Store
 from .timeline import Timeline, t3_status
 
@@ -76,17 +76,12 @@ class Ciel:
         self.in_delegated_child = ctx.in_delegated_child
         self.fork_origin = ctx.fork_origin
         self.direct = DirectRequests(cfg)
-        self.inject = ctx.inject_message
         self.home, self.cfg = home, cfg
         self.store = Store(home / "ciel" / "ciel.db")
         self.timeline = Timeline(
             home, self.store, cfg.get("timezone", "Europe/Berlin"), _delegations()
         )
-        self.post_message = ctx.post_message
-        self.approvals = Approvals(self.store, cfg, prompt=self.post_prompt)
-        # Matrix replies seen before Hermes' admission, by event id: decided
-        # only once Hermes admitted that same event (post_gateway_admission).
-        self.replies: dict[str, tuple] = {}
+        self.gate = Gate(self.store, cfg)
         self.demos = Demos(home, self.store, cfg)
         self.fallback_file = home / "ciel" / "browser-fallback-until"
         self.commitments_file = home / "cron" / "commitments.json"
@@ -97,7 +92,7 @@ class Ciel:
 
     # {{{ Hooks
 
-    def pre_tool_call(self, tool_name="", args=None, session_id="", **_):
+    def pre_tool_call(self, tool_name="", args=None, **_):
         args = args or {}
         if tool_name.startswith("browser_"):
             blocked = self.browser_gate(local=bool(args.get("local")))
@@ -112,11 +107,11 @@ class Ciel:
             return None
         # Hermes treats an exception from pre_tool_call as permission to proceed.
         try:
-            return self.approvals.check(tool_name, args, session_id)
+            return self.gate.check(tool_name, args)
         except (sqlite3.Error, OSError, ValueError, TypeError):
             return {
                 "action": "block",
-                "message": "Freigabe nicht prüfbar. Aktion gestoppt.",
+                "message": "Grenze nicht prüfbar. Aktion gestoppt.",
             }
 
     def browser_gate(self, local: bool = False):
@@ -224,103 +219,6 @@ class Ciel:
             return self.timeline.result(words[1] if len(words) > 1 else "")
         return self.timeline.render(raw, compact=not words)
 
-    def resumer(self, session_key: str):
-        def resume(rid):
-            # Neither arbitrary arguments nor tool output become a user message.
-            return self.inject(
-                f"Freigabe {rid} erteilt. Führe nur den zugehörigen unveränderten Aufruf einmal aus. "
-                "Fehlt der Kontext oder ist der Auftrag überholt, halte an. Berichte kurz das geprüfte Ergebnis.",
-                session_key=session_key,
-            )
-
-        return resume
-
-    def cmd_grant(
-        self, raw: str, source=None, session_id="", session_key="", platform="", **_
-    ) -> str:
-        return self.approvals.decide(
-            raw.strip(),
-            getattr(source, "user_id", None),
-            True,
-            session_id=session_id,
-            resume=self.resumer(session_key)
-            if platform == "matrix" and session_key
-            else None,
-        )
-
-    # {{{ Approval by reply
-
-    def post_prompt(self, text: str) -> dict | None:
-        """Post an approval prompt into the calling Matrix session; its event, room and key."""
-        from gateway.session_context import bound_session_key
-
-        session_key = bound_session_key()
-        if not session_key:
-            return None
-        handle = self.post_message(text)
-        target = getattr(handle, "_target", None)
-        if not (
-            getattr(handle, "ok", False)
-            and getattr(handle, "message_id", None)
-            and getattr(target, "platform", "") == "matrix"
-            and getattr(target, "chat_id", "")
-        ):
-            return None
-        return {
-            "event_id": str(handle.message_id),
-            "room": str(target.chat_id),
-            "session_key": session_key,
-        }
-
-    def pre_gateway_dispatch(self, event=None, **_):
-        """Note a strict Ja/Nein reply to a posted prompt; decide nothing before admission."""
-        try:
-            reply = self._reply(event)
-        except Exception as exc:  # noqa: BLE001 - never stop dispatch
-            log.info("approval reply ignored: %s", exc)
-            reply = None
-        if reply:
-            now = time.time()
-            self.replies = {k: v for k, v in self.replies.items() if now - v[-1] < 300}
-            if len(self.replies) < 100:
-                self.replies[event.message_id] = (*reply, now)
-
-    def _reply(self, event):
-        source = getattr(event, "source", None)
-        platform = getattr(getattr(source, "platform", None), "value", "")
-        raw = getattr(event, "raw_message", None)
-        if (
-            platform != "matrix"
-            or getattr(event, "internal", True)
-            or getattr(event, "media_urls", None)
-            or not getattr(event, "message_id", None)
-            or not isinstance(raw, dict)
-        ):
-            return None
-        relation = raw.get("m.relates_to") or {}
-        in_reply_to = (relation.get("m.in_reply_to") or {}).get("event_id")
-        if (
-            raw.get("msgtype") != "m.text"
-            or "m.new_content" in raw
-            or relation.get("rel_type") == "m.replace"
-            # A thread message's reply fallback is not a reply to the prompt.
-            or relation.get("is_falling_back")
-            or not in_reply_to
-            or in_reply_to != getattr(event, "reply_to_message_id", None)
-        ):
-            return None
-        user, room = (
-            getattr(event, "user_id", None),
-            str(getattr(source, "chat_id", "")),
-        )
-        decision = self.approvals.reply_decision(
-            reply_to=in_reply_to,
-            user=user,
-            room=room,
-            text=getattr(event, "text", None),
-        )
-        return (*decision, user, room, event.text.strip()) if decision else None
-
     def direct_request(self, tool: str, args: dict) -> bool:
         """True when Hugo's own admitted message in this very turn proves this call (direct.py)."""
         try:
@@ -340,59 +238,30 @@ class Ciel:
                 background=background,
                 now=time.time(),
             )
-            return bool(message_id) and self.approvals.use_direct(
+            return bool(message_id) and self.gate.use_direct(
                 tool,
                 args,
                 message_id,
                 turn.user_id,
                 self.cfg["direct_requests"]["max_calls"],
             )
-        except Exception as exc:  # noqa: BLE001 - the approval stays
+        except Exception as exc:  # noqa: BLE001 - the call stays refused
             log.info("direct request not proven: %s", exc)
             return False
 
     def post_gateway_admission(
         self, session_key="", platform="", source=None, message_id=None, text="", **_
     ):
-        """Decide a noted reply once Hermes admitted the same event from the same user and room;
-        otherwise remember Hugo's DM message for direct_request()."""
-        noted = self.replies.pop(message_id, None) if message_id else None
-        if not noted:
-            if platform == "matrix" and isinstance(source, dict):
-                self.direct.note(
-                    message_id=message_id,
-                    session_key=session_key,
-                    source=source,
-                    text=text,
-                    trusted=set(self.cfg["trusted_requesters"]),
-                    now=time.time(),
-                )
-            return None
-        rid, grant, user, room, reply_text, seen = noted
-        source = source if isinstance(source, dict) else {}
-        if (
-            platform != "matrix"
-            or time.time() - seen >= 300
-            or source.get("user_id") != user
-            or str(source.get("chat_id")) != room
-            or (text or "").strip() != reply_text
-        ):
-            return None
-        answer = self.approvals.decide(
-            rid,
-            user,
-            grant,
-            session_key=session_key,
-            resume=self.resumer(session_key) if grant and session_key else None,
-        )
-        return {"action": "handled", "reply": answer}
-
-    # }}}
-
-    def cmd_reject(self, raw: str, source=None, **_) -> str:
-        return self.approvals.decide(
-            raw.strip(), getattr(source, "user_id", None), False
-        )
+        """Remember Hugo's admitted DM message for direct_request()."""
+        if platform == "matrix" and isinstance(source, dict):
+            self.direct.note(
+                message_id=message_id,
+                session_key=session_key,
+                source=source,
+                text=text,
+                trusted=set(self.cfg["trusted_requesters"]),
+                now=time.time(),
+            )
 
     def cmd_undo(self, raw: str, source=None, **_) -> str:
         if not self.trusted(source):
@@ -493,7 +362,7 @@ class Ciel:
         except (OSError, ValueError, KeyError, TypeError):
             return json.dumps({"error": "Gatus status unavailable"})
 
-    def tool_tasks(self, params, session_id="", **_):
+    def tool_tasks(self, params, **_):
         token = os.environ.get("CIEL_TODOIST_TOKEN")
         if not token:
             return json.dumps({"error": "Todoist is not connected"})
@@ -503,8 +372,7 @@ class Ciel:
                 personal.tasks(
                     params,
                     api,
-                    self.approvals,
-                    session_id,
+                    self.store,
                     self.call_mcp,
                     datetime.now(self.timeline.tz),
                     scheduled=self.current_cron_execution() is not None,
@@ -573,7 +441,7 @@ TOOLS = [
     (
         "personal_tasks",
         "tool_tasks",
-        "Todoist: list (default today and overdue), capture in private Inbox, organize by task_id, or reschedule one flexible unfinished task to its next available day. Shared changes require a grant. Never retry a capture blindly.",
+        "Todoist: list (default today and overdue), capture in private Inbox, organize by task_id, or reschedule one flexible unfinished task to its next available day. Shared projects are read-only. Never retry a capture blindly.",
         {
             "action": {
                 "type": "string",
@@ -602,7 +470,7 @@ TOOLS = [
         "activity_timeline",
         "tool_timeline",
         "Ciel's activity timeline: kanban tasks, cron runs and results, background work, T3 coding work, "
-        "approvals, commitments and demonstrations, each with a ref.",
+        "direct requests, commitments and demonstrations, each with a ref.",
         {
             "filter": {
                 "type": "string",
@@ -614,7 +482,7 @@ TOOLS = [
     (
         "activity_result",
         "tool_result",
-        "Open the stored result behind a timeline ref (cron:..., kanban:..., t3:..., delegation:..., demo:..., approval:...).",
+        "Open the stored result behind a timeline ref (cron:..., kanban:..., t3:..., delegation:..., demo:..., direct:...).",
         {"ref": {"type": "string"}},
         ["ref"],
     ),
@@ -682,21 +550,20 @@ routine runs. Replies to Hugo are always welcome.
 Your work is visible to Hugo with /activity (running, waiting, done; /activity show <ref>).
 - When you hand coding work to T3, mention the thread; the timeline records it.
 - When Hugo promises or owes something by a date, record it with commitment_track.
-- Routine T3 coding runs without approval when it stays in its boundary: a new
+- Routine T3 coding runs on its own when it stays in its boundary: a new
   worktree of a project (or scratch), runtimeMode "auto-accept-edits", and
   modelSelection or target.providerInstanceId "codex" or "claudeAgent" without
   options. Follow-ups to those threads are routine too. Anything wider, other
-  threads, other machines and everything else in T3 still needs approval.
+  threads (also older ones you started with more access), other machines and
+  everything else in T3 is not yours to do.
   Tell a Claude child to run tests as `sandboxed-test <command>` from its
   worktree: offline, no secrets, nothing written back, and no prompt for Hugo.
-  Anything else it runs in the shell waits for him.
+  Anything else it runs in the shell waits for him in T3.
 - When Hugo asks you directly for a calendar entry, use his own words for the title
-  and place and the date and time he wrote: then it needs no prompt.
-- When a refused call says Hugo was asked in the chat, he answers that prompt with
-  Ja or Nein; do not ask again, and never write Ja or Nein for him.
-- Some tools need Hugo's one-off approval. A refused call names a request id: tell
-  him what the action does and why, keep working on other things, and repeat the
-  identical call once after /grant. Never ask him to approve in bulk.
+  and place and the date and time he wrote: then it runs.
+- There is no approval step. A refused call stays refused: do not retry it, do not
+  ask Hugo to approve or confirm it, and never answer for him. Tell him in one
+  sentence what you could not do, and carry on with other work.
 - Your browser is the Bot Screen on inari, which Hugo can watch and take over in
   the web app. At a login, 2FA, CAPTCHA or payment, stop and ask him to take over.
   Never ask for his passwords and never use his own browser profiles.
@@ -710,7 +577,6 @@ def register(ctx):
     ctx.register_system_prompt_section("ciel-workflows", GUIDE)
     ctx.register_hook("pre_tool_call", ciel.pre_tool_call)
     ctx.register_hook("post_tool_call", ciel.post_tool_call)
-    ctx.register_hook("pre_gateway_dispatch", ciel.pre_gateway_dispatch)
     ctx.register_hook("post_gateway_admission", ciel.post_gateway_admission)
     for name, fn, help_text, hint in [
         (
@@ -725,8 +591,6 @@ def register(ctx):
             "Eine private Todoist-Änderung zurücknehmen",
             "<id>",
         ),
-        ("grant", ciel.cmd_grant, "Einmal freigeben und fortsetzen", "<id>"),
-        ("reject", ciel.cmd_reject, "Anfrage ablehnen", "<id>"),
         (
             "browser-fallback",
             ciel.cmd_fallback,

@@ -1,4 +1,4 @@
-"""Routine T3 coding work that runs without a /grant, inside a fixed boundary.
+"""Routine T3 coding work that Ciel may do on her own, inside a fixed boundary.
 
 Exempt, and nothing else:
 - reading and waiting on any thread, and listing or reading pending questions;
@@ -19,15 +19,15 @@ classifier mode. Ciel cannot answer a child's permission request
 (t3_pending_request refuses to), so pushes, switches, deletions outside the
 worktree and network access reach Hugo in T3.
 
-Anything not recognised here falls back to the one-off approval: an unknown
+Anything not recognised here is refused, with no approval step: an unknown
 argument, an inherited mode, another machine, an existing checkout, a thread
-Ciel did not start this way.
+Ciel did not start this way (including older ones started with full access).
 """
 
 import re
 
 # Arguments a routine launch may carry. Anything else (attachments,
-# delegatedFrom, workflowRun, environmentId, ...) keeps the approval.
+# delegatedFrom, workflowRun, environmentId, ...) is refused.
 LAUNCH_KEYS = {
     "title",
     "message",
@@ -134,7 +134,7 @@ def delegate_ok(args: dict, cfg: dict) -> str | None:
 
 
 def allowed(tool: str, args: dict, cfg: dict, scoped) -> str | None:
-    """None when `tool` may run without a grant; otherwise the reason it may not.
+    """None when `tool` may run as routine; otherwise the reason it may not.
 
     `scoped(ref)` says whether Ciel started that thread or task within the boundary.
     """

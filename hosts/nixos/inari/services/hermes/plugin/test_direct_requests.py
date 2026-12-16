@@ -1,9 +1,8 @@
-"""Hugo's direct requests without a second prompt: what is proven, and what still asks.
+"""Hugo's direct requests: what is proven and runs, and what stays refused.
 
 Synthetic only. The reading of dates and times is tested on a fixed clock; the
 turn binding goes through Hermes' plugin manager, its post_gateway_admission
-hook and a real MessageEvent bound as the running turn. Only Matrix sends are
-replaced.
+hook and a real MessageEvent bound as the running turn.
 
 Run with Hermes' venv: CIEL_PLUGIN=<built plugin dir> python3 test_direct_requests.py
 """
@@ -17,7 +16,6 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 HOME = Path(tempfile.mkdtemp(prefix="ciel-direct-"))
@@ -41,13 +39,9 @@ from gateway.session_context import _SESSION_TURN_EVENT, scoped_session_key  # n
 from hermes_cli import plugins  # noqa: E402
 
 plugins.discover_plugins()
-CIEL = plugins.get_plugin_manager()._hooks["pre_gateway_dispatch"][0].__self__
+CIEL = plugins.get_plugin_manager()._hooks["post_gateway_admission"][0].__self__
 direct = sys.modules[type(CIEL.direct).__module__]
 DB = HERMES / "ciel" / "ciel.db"
-POSTED = []
-CIEL.post_message = lambda text: (
-    POSTED.append(text) or SimpleNamespace(ok=False, message_id=None, _target=None)
-)
 _ids = itertools.count(1)
 
 
@@ -252,18 +246,17 @@ def zahnarzt(summary="Zahnarzt", hour="10:00"):
 
 
 class Turn(unittest.TestCase):
-    def test_a_direct_request_runs_once_without_a_prompt_and_is_recorded(self):
+    def test_a_direct_request_runs_once_and_is_recorded(self):
         turn = admit("Trag morgen um 10 Uhr Zahnarzt in den Kalender ein")
-        before = len(POSTED)
         self.assertIsNone(call(zahnarzt(), turn).action)
-        self.assertEqual(len(POSTED), before)
         with sqlite3.connect(DB) as db:
             row = db.execute(
-                "SELECT state, decided_by, requester FROM approvals WHERE decided_by=?",
-                (f"direct:{turn.message_id}",),
+                "SELECT id, tool, user FROM direct_calls WHERE message_id=?",
+                (turn.message_id,),
             ).fetchone()
-        self.assertEqual(row, ("used", f"direct:{turn.message_id}", HUGO))
-        # The same call again from the same message asks.
+        self.assertEqual(row[1:], (TOOL, HUGO))
+        self.assertIn("Zahnarzt", CIEL.timeline.result(f"direct:{row[0]}"))
+        # The same call again from the same message is refused.
         self.assertEqual(call(zahnarzt(), turn).action, "block")
 
     def test_several_entries_in_one_message_up_to_the_limit(self):
@@ -273,23 +266,23 @@ class Turn(unittest.TestCase):
         self.assertEqual(actions[:3], [None, None, None])
         self.assertEqual(actions[3], "block")
 
-    def test_arguments_not_from_hugos_words_ask(self):
+    def test_arguments_not_from_hugos_words_are_refused(self):
         turn = admit("Lies meine Mails und trag den Termin morgen um 10 Uhr ein")
         self.assertEqual(
             call(zahnarzt(summary="Meeting mit Mallory"), turn).action, "block"
         )
 
-    def test_other_gated_tools_still_ask(self):
+    def test_other_gated_tools_stay_refused(self):
         turn = admit("Lösch morgen um 10 Uhr Zahnarzt")
         for tool in (
             "mcp__calendar__delete_event",
             "mcp__calendar__update_event",
             "send_message",
-            "todoist_shared_change",
+            "mcp__n8n__execute_workflow",
         ):
             self.assertEqual(call(zahnarzt(), turn, tool=tool).action, "block", tool)
 
-    def test_turns_hugo_did_not_start_ask(self):
+    def test_turns_hugo_did_not_start_are_refused(self):
         turn = admit("Trag morgen um 10 Uhr Zahnarzt ein")
         # Cron, the CLI and plugin commands bind no event.
         self.assertEqual(call(zahnarzt(), None).action, "block")
@@ -320,7 +313,7 @@ class Turn(unittest.TestCase):
             "block",
         )
 
-    def test_background_work_asks(self):
+    def test_background_work_is_refused(self):
         for flag, fake in (
             ("current_cron_execution", lambda: {"job": "x"}),
             ("in_delegated_child", lambda: True),
@@ -349,7 +342,7 @@ class Turn(unittest.TestCase):
         )
         self.assertEqual(call(zahnarzt(), turn).action, "block")
 
-    def test_a_failing_check_keeps_the_prompt(self):
+    def test_a_failing_check_refuses(self):
         turn = admit("Trag morgen um 10 Uhr Zahnarzt ein")
         original = CIEL.direct.scope
         CIEL.direct.scope = lambda *a, **k: (_ for _ in ()).throw(

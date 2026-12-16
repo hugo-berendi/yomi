@@ -134,7 +134,7 @@ def edit_summary(task, restore):
     return f"„{title}“ · {', '.join(changes)}"
 
 
-def tasks(params, api, approvals, session, call_mcp, now, *, scheduled=False):
+def tasks(params, api, store, call_mcp, now, *, scheduled=False):
     action = params.get("action", "list")
     if action == "list":
         query = {"query": params.get("filter") or "today | overdue", "limit": 50}
@@ -213,10 +213,10 @@ def tasks(params, api, approvals, session, call_mcp, now, *, scheduled=False):
             raise ValueError("Preserve recurring or timed due dates")
     private = is_private(project)
     if not private:
-        request = {"project_id": project_id, "task_id": task["id"], "changes": body}
-        blocked = approvals.check("todoist_shared_change", request, session)
-        if blocked:
-            return {"approval_required": blocked["message"]}
+        # Others see shared projects; Ciel never changes them.
+        return {
+            "error": "Shared project: not yours to change. Tell Hugo what you would change."
+        }
     before = {k: task.get(k) for k in ("priority", "due")}
     updated = api(path, body)
     if (
@@ -228,7 +228,7 @@ def tasks(params, api, approvals, session, call_mcp, now, *, scheduled=False):
             "error": "Todoist did not confirm the requested values. Check before retrying."
         }
     result = {"previous": before, "task": updated}
-    if private and updated.get("updated_at"):
+    if updated.get("updated_at"):
         restore = {}
         if "priority" in body:
             restore["priority"] = task["priority"]
@@ -238,7 +238,7 @@ def tasks(params, api, approvals, session, call_mcp, now, *, scheduled=False):
             else:
                 restore.update(due_string="no date", due_lang="en")
         report = edit_summary(updated, restore) if scheduled else None
-        edit_id = approvals.store.record_edit(updated, restore, report)
+        edit_id = store.record_edit(updated, restore, report)
         if report:
             result["report_queued"] = True
         result["undo"] = f"/task-undo {edit_id}"

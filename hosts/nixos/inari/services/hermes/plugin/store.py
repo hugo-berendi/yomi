@@ -1,4 +1,4 @@
-"""Ciel's own durable records: T3 work, approval requests, commitments, demonstrations.
+"""Ciel's own durable records: T3 work, direct requests, commitments, demonstrations.
 
 Kanban, cron and background delegations keep their own stores; the timeline reads
 those in place. Only what Hermes does not record lives here, in one SQLite file.
@@ -15,13 +15,14 @@ CREATE TABLE IF NOT EXISTS t3_work (
   ref TEXT PRIMARY KEY, title TEXT, status TEXT NOT NULL, link TEXT,
   session_id TEXT, created_at REAL NOT NULL, updated_at REAL NOT NULL, result TEXT
 );
-CREATE TABLE IF NOT EXISTS approvals (
-  id TEXT PRIMARY KEY, tool TEXT NOT NULL, digest TEXT NOT NULL, summary TEXT NOT NULL,
-  requester TEXT NOT NULL, session_id TEXT, state TEXT NOT NULL,
-  created_at REAL NOT NULL, expires_at REAL NOT NULL, decided_by TEXT, decided_at REAL,
-  consumed_at REAL
+-- One-off grants are gone: a pending or granted row must never let a call through.
+DROP TABLE IF EXISTS approvals;
+-- Calls Hugo asked for in his own words (direct.py), at most once each per message.
+CREATE TABLE IF NOT EXISTS direct_calls (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, message_id TEXT NOT NULL, tool TEXT NOT NULL,
+  digest TEXT NOT NULL, summary TEXT NOT NULL, user TEXT NOT NULL, at REAL NOT NULL
 );
-CREATE INDEX IF NOT EXISTS approvals_digest ON approvals(digest, state);
+CREATE INDEX IF NOT EXISTS direct_calls_message ON direct_calls(message_id);
 CREATE TABLE IF NOT EXISTS commitments (
   id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, due TEXT, source TEXT,
   done INTEGER NOT NULL DEFAULT 0, created_at REAL NOT NULL
@@ -53,15 +54,6 @@ class Store:
         conn = sqlite3.connect(path, timeout=10)
         try:
             conn.executescript(SCHEMA)
-            # The reply prompt's Matrix event, room and session (approvals.py).
-            have = {r[1] for r in conn.execute("PRAGMA table_info(approvals)")}
-            for column in ("prompt_event", "prompt_room", "prompt_session"):
-                if column not in have:
-                    conn.execute(f"ALTER TABLE approvals ADD COLUMN {column} TEXT")
-            conn.execute(
-                "CREATE UNIQUE INDEX IF NOT EXISTS approvals_prompt ON approvals(prompt_event)"
-            )
-            conn.commit()
         finally:
             conn.close()
 

@@ -397,26 +397,13 @@ def browser():
     assert "Gruppenraum" not in skill and "{room}" in skill and "{day}" in skill, skill
 
     values = {"room": "Werkraum", "day": "2027-01-08"}
+    # Ciel's own replay is refused, with nothing to approve; Hugo replays it himself.
     blocked = pre("demo_replay", {"demo_id": second, "values": values})
-    assert blocked.action == "block", blocked
-    rid = blocked.message.split("(request ")[1].split(")")[0]
-    followups = []
-    plugins.publish_gateway_message_host(
-        hugo, lambda **kw: followups.append(kw) or True
+    assert blocked.action == "block" and "no approval step" in blocked.message, blocked
+    assert "Only Hugo" in cmd(
+        "teach", f"replay {second} {json.dumps(values)}", stranger
     )
-    try:
-        assert "Ich mache weiter" in cmd("grant", rid)
-        assert len(followups) == 1 and followups[0]["session_key"] == "k"
-        assert (
-            rid in followups[0]["content"] and "Werkraum" not in followups[0]["content"]
-        )
-    finally:
-        plugins.clear_published_gateway_message_host(hugo)
-    print("MATRIX GRANT QUEUED", flush=True)
-    assert pre("demo_replay", {"demo_id": second, "values": values}).action is None
-    result = json.loads(
-        registry.dispatch("demo_replay", {"demo_id": second, "values": values})
-    )
+    result = json.loads(cmd("teach", f"replay {second} {json.dumps(values)}"))
     print("demo_replay:", result, flush=True)
     assert result["ok"], result
     log = [
@@ -427,12 +414,10 @@ def browser():
         "path": "/book",
         "form": {"room": ["Werkraum"], "day": ["2027-01-08"]},
     }, log
-    assert (
-        pre("demo_replay", {"demo_id": second, "values": values}).action == "block"
-    )  # one-off
+    assert pre("demo_replay", {"demo_id": second, "values": values}).action == "block"
 
     timeline = cmd("activity", "all")
-    for ref in (f"demo:{first}", f"demo:{second}", f"approval:{rid}"):
+    for ref in (f"demo:{first}", f"demo:{second}"):
         assert ref in timeline, ref
     print("BROWSER FLOW OK", flush=True)
 

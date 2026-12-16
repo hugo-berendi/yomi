@@ -106,12 +106,11 @@ in
           name = "ciel-plugin-source";
         }}/test_routine.py
         ${cfg.package.hermesVenv}/bin/python3 -I ${../hosts/nixos/inari/services/hermes/plugin/test_plugin.py}
-        ${cfg.package.hermesVenv}/bin/python3 -I ${../hosts/nixos/inari/services/hermes/plugin/test_reply_approvals.py}
         ${cfg.package.hermesVenv}/bin/python3 -I ${../hosts/nixos/inari/services/hermes/plugin/test_direct_requests.py}
         touch "$out"
       '';
     # Ciel's OpenAI client against loopback mocks, inari's generated settings
-    # (live off), and the opt-in wiring: the MCP server and the /grant gate
+    # (live off), and the opt-in wiring: the MCP server and the plugin's gate
     # appear only when enabled; live without a verified hard limit, or with
     # one above the allocation, fails evaluation, and with both a limit and
     # the stored key it passes.

@@ -1,15 +1,15 @@
-# Which of Hugo's direct requests Ciel may carry out without a second prompt.
+# Which of Hugo's direct requests Ciel may carry out; other gated calls stay refused.
 # The proof lives in plugin/direct.py; workflows.nix passes these settings to
 # the plugin. Imported from default.nix.
 {lib, ...}: {
   options.yomi.ciel.directRequests = {
     enable =
-      lib.mkEnableOption "calendar entries Hugo asks for in his own words in the DM without a second prompt"
+      lib.mkEnableOption "calendar entries Hugo asks for in his own words in the DM"
       // {default = true;};
     calendars = lib.mkOption {
       type = lib.types.listOf (lib.types.strMatching "[A-Za-z0-9._-]+");
       # radicale/default.nix: "general". The others (concerts, series,
-      # programming) are filled by their own routines and keep the prompt.
+      # programming) are filled by their own routines and stay closed to Ciel.
       default = ["dd967f56-e6d7-572f-06ab-60142b423e22"];
       description = "Radicale collection ids (the last path segment) a direct request may write to.";
     };

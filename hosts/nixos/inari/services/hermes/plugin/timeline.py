@@ -2,7 +2,7 @@
 
 kanban.db (tasks), cron/executions.db and cron/output (scheduled runs), the
 in-process ledger of background delegations, and Ciel's own store (T3 work,
-approval requests, commitments, demonstrations). Every entry carries a ref that
+direct requests, commitments, demonstrations). Every entry carries a ref that
 `result()` turns back into its full record.
 """
 
@@ -16,7 +16,6 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from .approvals import STATES, approval_state
 from .store import Store
 
 RESULT_LIMIT = 3500
@@ -212,21 +211,16 @@ class Timeline:
                 "SELECT * FROM t3_work ORDER BY updated_at DESC LIMIT 50"
             )
         ]
-        now = time.time()
         for r in self.store.rows(
-            "SELECT * FROM approvals ORDER BY created_at DESC LIMIT 30"
+            "SELECT * FROM direct_calls ORDER BY at DESC LIMIT 30"
         ):
-            state = approval_state(r, now)
-            status = {"pending": "waiting", "granted": "waiting"}.get(
-                state, "completed"
-            )
             out.append(
                 Entry(
-                    status,
-                    f"approval {state}",
-                    f"approval:{r['id']}",
-                    f"Freigabe {STATES[state]} · {r['tool']}",
-                    r["decided_at"] or r["created_at"],
+                    "completed",
+                    "direct request",
+                    f"direct:{r['id']}",
+                    f"Auf Hugos Bitte · {r['tool']}",
+                    r["at"],
                 )
             )
         for r in self.store.rows("SELECT * FROM commitments WHERE done=0"):
@@ -376,16 +370,13 @@ class Timeline:
                     f"{rows[0]['title'] or key} [{rows[0]['status']}]\n{rows[0]['link'] or ''}\n\n{rows[0]['result'] or ''}"
                 )
             )
-        if kind == "approval":
-            rows = self.store.rows("SELECT * FROM approvals WHERE id=?", key)
-            if not rows:
-                return None
-            row = rows[0]
-            state = approval_state(row, time.time())
-            detail = f"Freigabe {STATES[state]} · {row['summary']}"
-            if state == "pending":
-                detail += f"\nBis {local_time(row['expires_at'], self.tz)} Uhr · /grant {key} oder /reject {key}"
-            return detail
+        if kind == "direct":
+            rows = self.store.rows("SELECT * FROM direct_calls WHERE id=?", key)
+            return (
+                None
+                if not rows
+                else f"Auf Hugos Bitte · {local_time(rows[0]['at'], self.tz)} Uhr\n{rows[0]['summary']}"
+            )
         if kind == "demo":
             rows = self.store.rows("SELECT * FROM demos WHERE id=?", key)
             if not rows:

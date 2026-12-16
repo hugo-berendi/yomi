@@ -1,4 +1,4 @@
-"""Gated calls Hugo asked for in so many words run without a second prompt.
+"""Gated calls Hugo asked for in so many words run; nothing else does.
 
 Only when all of this is proven, never from what the model says:
 - the running turn is the one Hermes started for a message Hugo sent in his
@@ -13,8 +13,8 @@ Only when all of this is proven, never from what the model says:
   exempted twice for one message.
 
 Anything else (a word it cannot read, a field the rule does not allow, text
-from mail or the web that Hugo did not type, a background turn) keeps the
-prompt. Every exemption is recorded as a used approval.
+from mail or the web that Hugo did not type, a background turn) leaves the
+call refused. Every call that runs this way is recorded in direct_calls.
 """
 
 import datetime as dt
@@ -155,7 +155,7 @@ def calendar_create(
     """None when every argument follows from Hugo's message and the rule, else why not."""
     allowed = set(rule["fields"])
     if not set(args) <= allowed:
-        return f"fields {sorted(set(args) - allowed)} need a prompt"
+        return f"fields {sorted(set(args) - allowed)} are not covered"
     if not {"calendar_id", "summary", "start"} <= set(args):
         return "calendar, title and start must be given"
     calendar = str(args["calendar_id"]).rstrip("/").rsplit("/", 1)[-1]
@@ -167,7 +167,7 @@ def calendar_create(
         return "the place is not in Hugo's words"
     zone = ZoneInfo(rule["timezone"])
     if args.get("timezone", rule["timezone"]) != rule["timezone"]:
-        return "another timezone needs a prompt"
+        return "another timezone is not covered"
     local = sent_at.astimezone(zone)
     dates, times = dates_in(message, local.date()), times_in(message)
     start = _instant(args["start"], zone)

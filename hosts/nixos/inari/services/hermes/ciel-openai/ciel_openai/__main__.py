@@ -1,7 +1,7 @@
 """ciel-openai: `mcp` serves Ciel's tools over stdio; the rest is a CLI.
 
 Every failure comes back as {"refused": reason}: the budget, the live gate
-and the approval checks all fail closed, and Ciel should report the reason
+and the content checks all fail closed, and Ciel should report the reason
 rather than try another way.
 """
 
@@ -64,27 +64,27 @@ def serve():
 
     @mcp.tool()
     def speak(text: str) -> dict:
-        """Turn text into speech (mp3). Needs Hugo's one-off approval for this exact text."""
+        """Turn text into speech (mp3). Closed to Ciel by the ciel plugin's gate."""
         return guarded(features.speak)(text)
 
     @mcp.tool()
     def transcribe(path: str, sha256: str) -> dict:
-        """Transcribe one WAV file in the inbox. Needs Hugo's approval for this file and hash."""
+        """Transcribe one WAV file in the inbox. Closed to Ciel by the ciel plugin's gate."""
         return guarded(features.transcribe)(path, sha256)
 
     @mcp.tool()
     def pdf_extract(path: str, sha256: str, summarize: bool = False) -> dict:
-        """Extract text from one PDF in the inbox (local); summarize=true spends. Needs approval."""
+        """Extract text from one PDF in the inbox (local); summarize=true spends. Closed to Ciel."""
         return guarded(features.pdf_extract)(path, sha256, summarize)
 
     @mcp.tool()
     def index_document(path: str, sha256: str) -> dict:
-        """Embed one inbox document (PDF or UTF-8 text) for semantic search. Needs approval."""
+        """Embed one inbox document (PDF or UTF-8 text) for semantic search. Closed to Ciel."""
         return guarded(features.index_document)(path, sha256)
 
     @mcp.tool()
     def semantic_search(query: str, k: int = 5) -> dict:
-        """Search indexed news and approved documents by meaning."""
+        """Search indexed news and documents by meaning."""
         return guarded(features.semantic_search)(query, k)
 
     @mcp.tool()

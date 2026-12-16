@@ -5,7 +5,8 @@
 #    stays silent otherwise, and changes neither;
 #  - the Bot Screen starts on demand, Hermes' browser opens a local page on
 #    it, a takeover stops the agent, and a demonstration becomes a draft, a
-#    skill only on approval, and a replay only on a one-off grant.
+#    skill only on approval, and Ciel's own replay is refused while Hugo's
+#    /teach replay runs.
 {
   pkgs,
   config,

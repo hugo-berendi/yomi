@@ -445,7 +445,9 @@ class Files(Base):
             "synthetische Aufnahme",
         )
         self.assertEqual(self.used("voice"), 2 * PRICES["transcribe_per_minute"])
-        (self.tmp / "inbox" / name).write_bytes(wav(5))  # changed after approval
+        (self.tmp / "inbox" / name).write_bytes(
+            wav(5)
+        )  # changed after the hash was taken
         with self.assertRaises(features.Refused):
             features.transcribe(self.settings(), name, digest)
         self.assertEqual(len(self.mock.posts("/audio/transcriptions")), 1)

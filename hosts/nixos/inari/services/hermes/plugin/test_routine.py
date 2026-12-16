@@ -317,7 +317,7 @@ class Recording(unittest.TestCase):
             ),
             ["task-two"],
         )
-        # A launch Hugo granted outside the boundary stays outside it.
+        # An older launch outside the boundary (full access) never comes into scope.
         self.assertEqual(
             self.refs(
                 "t3_thread_launch",

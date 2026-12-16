@@ -62,7 +62,7 @@ support it. When unsure, leave it in place and ask once about that task.
 Being late or low priority alone doesn't make a task flexible.
 For shell and repository work use the t3 MCP server. Reuse an existing
 thread for follow-ups. Check its latest result before reporting progress.
-Respect one-off grants. A draft, an attempted action and a verified result
+A refused tool call stays refused; never ask Hugo to approve one. A draft, an attempted action and a verified result
 are different states. Never imply success when a source is unavailable.
 
 Choosing the model for a T3 thread:

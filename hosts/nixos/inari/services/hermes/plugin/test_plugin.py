@@ -21,9 +21,7 @@ os.environ.update(HOME=str(HOME), HERMES_HOME=str(HOME / ".hermes"))
 HERMES = HOME / ".hermes"
 (HERMES / "plugins").mkdir(parents=True)
 (HERMES / "plugins" / "nix-managed-ciel").symlink_to(os.environ["CIEL_PLUGIN"])
-(HERMES / "config.yaml").write_text(
-    "plugins:\n  enabled: [ciel]\n  entries:\n    ciel:\n      allow_gateway_injection: true\n"
-)
+(HERMES / "config.yaml").write_text("plugins:\n  enabled: [ciel]\n")
 CFG = json.loads((Path(os.environ["CIEL_PLUGIN"]) / "config.json").read_text())
 HUGO = SimpleNamespace(user_id=CFG["trusted_requesters"][0])
 STRANGER = SimpleNamespace(user_id="@mallory:example.org")
@@ -52,16 +50,13 @@ def pre(tool: str, args: dict) -> object:
     return plugins._get_pre_tool_call_directive_details(tool, args, session_id="s1")
 
 
-def request_id(directive) -> str:
-    return directive.message.split("(request ")[1].split(")")[0]
-
-
 class Loading(unittest.TestCase):
     def test_commands_and_tools_registered(self):
         self.assertTrue(
-            {"activity", "grant", "reject", "teach", "browser-fallback"}
-            <= set(COMMANDS)
+            {"activity", "task-undo", "teach", "browser-fallback"} <= set(COMMANDS)
         )
+        # No approval commands of any kind.
+        self.assertFalse({"grant", "reject", "approve", "deny"} & set(COMMANDS))
         from tools.registry import registry
 
         names = set(registry.get_all_tool_names())
@@ -209,18 +204,16 @@ class Personal(unittest.TestCase):
             ):
                 original = project.copy()
                 project.update(attrs)
-                self.assertIn("approval_required", call(**args))
+                self.assertIn("Shared project", call(**args)["error"])
                 project.clear()
                 project.update(original)
+            # Shared projects stay read-only, every time: no grant, no request id.
             project.update(is_shared=True)
-            reason = call(**args)["approval_required"]
+            for _ in range(2):
+                refused = call(**args)
+                self.assertIn("Shared project", refused["error"])
+                self.assertNotIn("request", json.dumps(refused))
             self.assertEqual(edits, [])
-            rid = reason.split("(request ")[1].split(")")[0]
-            self.assertIn("einmal freigegeben", command("grant", rid))
-            self.assertIn("approval_required", call(**(args | {"priority": 4})))
-            self.assertIn("previous", call(**args))
-            self.assertIn("approval_required", call(**args))
-            self.assertEqual(edits, [("tasks/a", {"priority": 3})])
 
     def test_reschedule_and_restore(self):
         from datetime import datetime, timedelta
@@ -480,85 +473,107 @@ class Routines(unittest.TestCase):
         self.assertFalse(jobs.get_job(reports[0]["id"])["enabled"])
 
 
-class Approvals(unittest.TestCase):
+class Boundaries(unittest.TestCase):
+    """Gated calls outside routine work and direct requests are refused, with nothing to approve."""
+
     ARGS = {"workflowId": "abc", "inputs": {"to": "someone"}}
 
-    def test_grant_resumes_only_the_requesting_chat(self):
+    def refused(self, tool, args):
+        directive = pre(tool, args)
+        self.assertEqual(directive.action, "block", tool)
+        self.assertIn("no approval step", directive.message)
+        for word in ("/grant", "/reject", "request ", "Ja", "Nein"):
+            self.assertNotIn(word, directive.message)
+        return directive
+
+    def test_unauthorized_calls_are_refused_every_time(self):
         queued = []
         plugins.publish_gateway_message_host(
             self, lambda **kw: queued.append(kw) or True
         )
         self.addCleanup(plugins.clear_published_gateway_message_host, self)
-        args = {"to": "x", "text": "UNTRUSTED_CONTENT"}
-        rid = request_id(pre("send_message", args))
-        command("grant", rid, STRANGER)
-        self.assertFalse(queued)
-        self.assertIn("Ich mache weiter", command("grant", rid))
-        command("grant", rid)
-        self.assertEqual(len(queued), 1)
-        self.assertEqual(queued[0]["session_key"], "k")
-        self.assertIn(rid, queued[0]["content"])
-        self.assertNotIn(args["text"], queued[0]["content"])
-        self.assertIsNone(pre("send_message", args).action)
-        foreign = plugins._get_pre_tool_call_directive_details(
-            "send_message", {"to": "elsewhere"}, session_id="other"
-        )
-        self.assertIn("Noch nicht ausgeführt", command("grant", request_id(foreign)))
-        command("reject", request_id(pre("send_message", args)))
-        self.assertEqual(len(queued), 1)
+        for tool, args in [
+            ("send_message", {"to": "x", "text": "UNTRUSTED_CONTENT"}),
+            ("mcp__n8n__execute_workflow", self.ARGS),
+            ("mcp__calendar__create_event", {"summary": "x"}),
+            ("demo_replay", {"demo_id": "d1"}),
+        ]:
+            # Asking again changes nothing, and nothing is queued or posted.
+            first = self.refused(tool, args).message
+            self.assertEqual(self.refused(tool, args).message, first)
+        self.assertEqual(queued, [])
 
-    def test_one_off_grant_bound_to_hugo_and_action(self):
-        first = pre("mcp__n8n__execute_workflow", self.ARGS)
-        self.assertEqual(first.action, "block")
-        rid = request_id(first)
-        # Asking again while pending reuses the request.
-        self.assertEqual(request_id(pre("mcp__n8n__execute_workflow", self.ARGS)), rid)
-        self.assertIn("Nur Hugo", command("grant", rid, STRANGER))
-        self.assertIn("einmal freigegeben", command("grant", rid))
-        # A different action is not covered by the grant.
-        other = pre("mcp__n8n__execute_workflow", {**self.ARGS, "workflowId": "other"})
-        self.assertEqual(other.action, "block")
-        self.assertNotEqual(request_id(other), rid)
-        # The granted call runs once, then needs a new approval.
-        self.assertIsNone(pre("mcp__n8n__execute_workflow", self.ARGS).action)
-        again = pre("mcp__n8n__execute_workflow", self.ARGS)
-        self.assertEqual(again.action, "block")
-        self.assertNotEqual(request_id(again), rid)
-        self.assertIn("bereits verwendet", command("grant", rid))
+    def test_no_approval_state_is_kept(self):
+        self.refused("send_message", {"to": "x", "text": "hi"})
+        with closing(sqlite3.connect(HERMES / "ciel" / "ciel.db")) as db:
+            tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master")}
+        self.assertNotIn("approvals", tables)
+        # No Ja/Nein reply is read from Matrix any more.
+        hooks = plugins.get_plugin_manager()._hooks.get("pre_gateway_dispatch", [])
+        self.assertFalse([h for h in hooks if getattr(h, "__self__", None) is Ciel()])
 
-    def test_reject_and_expiry(self):
-        rid = request_id(pre("send_message", {"to": "x", "text": "hi"}))
-        self.assertIn("Abgelehnt", command("reject", rid))
-        self.assertEqual(pre("send_message", {"to": "x", "text": "hi"}).action, "block")
-        rid2 = request_id(pre("send_message", {"to": "y", "text": "hi"}))
-        with closing(sqlite3.connect(HERMES / "ciel" / "ciel.db")) as db, db:
+    def test_a_legacy_grant_is_not_replayed(self):
+        """An approvals table from before, with a granted and a pending request, is dropped."""
+        from importlib import import_module
+
+        store = import_module(type(Ciel().store).__module__)
+        gate = import_module(type(Ciel().gate).__module__)
+        args = {"to": "x", "text": "hi"}
+        path = Path(tempfile.mkdtemp(prefix="ciel-legacy-")) / "ciel.db"
+        with closing(sqlite3.connect(path)) as db, db:
             db.execute(
-                "UPDATE approvals SET expires_at=? WHERE id=?", (time.time() - 1, rid2)
+                """CREATE TABLE approvals (id TEXT PRIMARY KEY, tool TEXT, digest TEXT,
+                   summary TEXT, requester TEXT, session_id TEXT, state TEXT,
+                   created_at REAL, expires_at REAL, decided_by TEXT, decided_at REAL,
+                   consumed_at REAL, prompt_event TEXT, prompt_room TEXT, prompt_session TEXT)"""
             )
-        self.assertIn("abgelaufen", command("grant", rid2))
+            for rid, state in (("aaaaaa", "granted"), ("bbbbbb", "pending")):
+                db.execute(
+                    "INSERT INTO approvals(id,tool,digest,summary,requester,state,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?)",
+                    (
+                        rid,
+                        "send_message",
+                        gate.digest("send_message", args),
+                        "",
+                        HUGO.user_id,
+                        state,
+                        time.time(),
+                        time.time() + 3600,
+                    ),
+                )
+        legacy = gate.Gate(store.Store(path), CFG)
+        self.assertEqual(legacy.check("send_message", args)["action"], "block")
+        with closing(sqlite3.connect(path)) as db:
+            self.assertIsNone(
+                db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE name='approvals'"
+                ).fetchone()
+            )
 
-    def test_failed_approval_store_stops_the_call(self):
+    def test_failed_store_stops_the_call(self):
         from unittest.mock import patch
 
         with patch.object(
-            COMMANDS["grant"]["handler"].__self__.store,
-            "db",
-            side_effect=sqlite3.OperationalError("locked"),
+            Ciel().store, "db", side_effect=sqlite3.OperationalError("locked")
         ):
-            self.assertEqual(pre("send_message", {"to": "x"}).action, "block")
+            self.assertEqual(
+                pre(
+                    "mcp__t3__t3_thread_send", {"threadId": "x", "message": "go"}
+                ).action,
+                "block",
+            )
 
     def test_read_only_and_unrelated_tools_pass(self):
         self.assertIsNone(pre("mcp__t3__t3_thread_read", {"threadId": "x"}).action)
         self.assertIsNone(pre("activity_timeline", {}).action)
         self.assertIsNone(pre("mcp__t3__read_issue", {"n": 1}).action)
         self.assertIsNone(pre("mcp__t3__t3_environment_links", {}).action)
-        self.assertEqual(
-            pre("mcp__t3__t3_thread_launch", {"prompt": "x"}).action, "block"
-        )
-        self.assertEqual(
-            pre("mcp__t3__t3_thread_send", {"threadId": "x", "message": "go"}).action,
-            "block",
-        )
+        self.refused("mcp__t3__t3_thread_launch", {"prompt": "x"})
+        self.refused("mcp__t3__t3_thread_send", {"threadId": "x", "message": "go"})
+
+
+def Ciel():
+    return COMMANDS["activity"]["handler"].__self__
 
 
 class Timeline(unittest.TestCase):
@@ -726,7 +741,7 @@ class BrowserGate(unittest.TestCase):
 
 
 class RoutineT3(unittest.TestCase):
-    """Routine coding work without /grant, through the real hooks and the built config."""
+    """Routine coding work on Ciel's own, through the real hooks and the built config."""
 
     LAUNCH = {
         "title": "Fix flaky test",
@@ -757,7 +772,7 @@ class RoutineT3(unittest.TestCase):
             },
         )
 
-    def test_routine_launch_and_follow_ups_pass_without_a_grant(self):
+    def test_routine_launch_and_follow_ups_pass(self):
         self.assertIsNone(pre("mcp__t3__t3_thread_launch", self.LAUNCH).action)
         self.launched(self.LAUNCH, "thr_routine_1")
         for tool, args in [
@@ -781,21 +796,14 @@ class RoutineT3(unittest.TestCase):
             ),
         ]:
             self.assertIsNone(pre(tool, args).action, tool)
-        with sqlite3.connect(HERMES / "ciel" / "ciel.db") as db:
-            asked = db.execute(
-                "SELECT count(*) FROM approvals WHERE summary LIKE '%thr_routine_1%' OR summary LIKE '%Fix flaky test%'"
-            ).fetchone()[0]
-        self.assertEqual(asked, 0)
 
-    def test_wider_launches_and_foreign_threads_still_need_a_grant(self):
+    def test_wider_launches_and_foreign_threads_are_refused(self):
         wide = {**self.LAUNCH, "runtimeMode": "full-access"}
         blocked = pre("mcp__t3__t3_thread_launch", wide)
         self.assertEqual(blocked.action, "block")
-        self.assertIn("Routine without approval needs: runtimeMode", blocked.message)
-        # Hugo grants it once; its thread does not become routine.
-        self.assertIn("einmal freigegeben", command("grant", request_id(blocked)))
-        self.assertIsNone(pre("mcp__t3__t3_thread_launch", wide).action)
-        self.launched(wide, "thr_full_1")
+        self.assertIn("routine T3 work needs runtimeMode", blocked.message)
+        self.assertIn("no approval step", blocked.message)
+        self.assertEqual(pre("mcp__t3__t3_thread_launch", wide).action, "block")
         for thread in ("thr_full_1", "thr_hugos_own"):
             self.assertEqual(
                 pre(
@@ -824,6 +832,33 @@ class RoutineT3(unittest.TestCase):
                 pre(tool, {"threadId": "thr_routine_1"}).action, "block", tool
             )
 
+    def test_old_full_access_threads_get_no_follow_ups(self):
+        """Threads Ciel started earlier with full access, as the timeline knows them."""
+        old = "mcp:launch:old-full-access"
+        # A successful wide launch is recorded for the timeline but never scoped,
+        # as happened for launches that went through a grant before this change.
+        self.launched({**self.LAUNCH, "runtimeMode": "full-access"}, old)
+        self.assertIn(f"t3:{old}", command("activity", "all"))
+        for tool, args in [
+            ("mcp__t3__t3_thread_send", {"threadId": old, "message": "weiter"}),
+            ("mcp__t3__t3_thread_interrupt", {"threadId": old}),
+            (
+                "mcp__t3__t3_thread_configure",
+                {"threadId": old, "modelSelection": {"instanceId": "codex"}},
+            ),
+            (
+                "mcp__t3__t3_pending_request",
+                {"action": "respond", "threadId": old, "requestId": "q"},
+            ),
+            ("mcp__t3__task_cancel", {"taskId": old}),
+        ]:
+            directive = pre(tool, args)
+            self.assertEqual(directive.action, "block", tool)
+            self.assertIn("no approval step", directive.message)
+        # Reading and waiting on it stays open.
+        self.assertIsNone(pre("mcp__t3__t3_thread_wait", {"threadId": old}).action)
+        self.assertIsNone(pre("mcp__t3__t3_thread_read", {"threadId": old}).action)
+
     def test_routine_launches_are_capped_per_hour(self):
         with sqlite3.connect(HERMES / "ciel" / "ciel.db") as db:
             db.execute("DELETE FROM routine_launches")
@@ -844,7 +879,7 @@ class RoutineT3(unittest.TestCase):
         with sqlite3.connect(HERMES / "ciel" / "ciel.db") as db:
             db.execute("DELETE FROM routine_launches")
 
-    def test_a_broken_scope_store_keeps_the_approval(self):
+    def test_a_broken_scope_store_refuses(self):
         self.launched(self.LAUNCH, "thr_routine_2")
         with sqlite3.connect(HERMES / "ciel" / "ciel.db") as db:
             db.execute("ALTER TABLE t3_scope RENAME TO t3_scope_broken")

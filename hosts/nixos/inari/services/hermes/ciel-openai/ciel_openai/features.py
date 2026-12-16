@@ -2,9 +2,8 @@
 
 Files and audio come only from the inbox directory, are named by the caller
 together with their SHA-256, and are refused when the content differs. The
-sha256 is part of the tool arguments, so Hugo's one-off /grant (bound to the
-tool and its argument digest by the ciel plugin) covers exactly that content
-and that action. Nothing here reads the vault, mail or any other private
+ciel plugin's gate keeps the tools that take a file or free text closed to
+Ciel (workflows.nix). Nothing here reads the vault, mail or any other private
 store on its own.
 """
 
@@ -56,7 +55,7 @@ def authorized_file(settings: Settings, path: str, digest: str, limit: int) -> b
         raise Refused(f"file is larger than {limit} bytes")
     data = resolved.read_bytes()
     if not re.fullmatch(r"[0-9a-f]{64}", digest or "") or sha256(data) != digest:
-        raise Refused("content does not match the approved sha256")
+        raise Refused("content does not match the given sha256")
     return data
 
 
