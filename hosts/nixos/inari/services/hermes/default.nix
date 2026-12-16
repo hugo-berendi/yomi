@@ -108,6 +108,8 @@ in {
     enable = true;
     package = inputs.hermes-agent.packages.${pkgs.stdenv.hostPlatform.system}.default.override {
       inherit pmPackages;
+      # Upstream defaults to 0.0.0 even for release archives without Git metadata.
+      version = lib.removePrefix "v" (builtins.fromJSON (builtins.readFile ../../../../../flake.lock)).nodes.hermes-agent.original.ref;
       callPackage = hermesCallPackage;
     };
     # mautrix with olm for the Matrix gateway. The default package leaves it

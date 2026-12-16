@@ -57,7 +57,7 @@
     # Ciel on inari (hosts/nixos/inari/services/hermes). No nixpkgs follows:
     # its build patches the patchelf of its own pin, and that patch does not
     # apply to the older patchelf in our nixpkgs-unstable.
-    hermes-agent.url = "github:NousResearch/hermes-agent";
+    hermes-agent.url = "github:NousResearch/hermes-agent/v1.0.5";
     hermes-agent.inputs.home-manager.follows = "home-manager";
 
     nixtop.url = "git+https://git.hugo-berendi.de/hugo-berendi/nixtop.git";
