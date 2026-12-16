@@ -15,7 +15,8 @@
   cfg = config.services.hermes-agent;
   runtime = cfg.package.override {inherit (cfg) extraPythonPackages;};
   python = "${runtime.hermesVenv}/bin/python3";
-  plugin = builtins.head cfg.extraPlugins;
+  # Hermes loads more than one plugin (mobile.nix), so pick Ciel's by name.
+  plugin = lib.findFirst (p: p.name == "ciel") (throw "no ciel plugin") cfg.extraPlugins;
   cert = pkgs.runCommand "imap-test-cert" {nativeBuildInputs = [pkgs.openssl];} ''
     mkdir $out
     openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj /CN=127.0.0.1 \

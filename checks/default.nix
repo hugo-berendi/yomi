@@ -7,6 +7,8 @@
   optionsDoc,
 }: let
   hosts = builtins.attrNames self.nixosConfigurations;
+  # Hermes loads more than one plugin (mobile.nix), so pick Ciel's by name.
+  cielPlugin = config: pkgs.lib.findFirst (p: p.name == "ciel") (throw "no ciel plugin") config.services.hermes-agent.extraPlugins;
   testSource = paths:
     pkgs.lib.fileset.toSource {
       root = ../.;
@@ -93,7 +95,7 @@ in
       cfg = self.nixosConfigurations.inari.config.services.hermes-agent;
     in
       pkgs.runCommand "hermes-ciel-unit-tests" {
-        CIEL_PLUGIN = builtins.head cfg.extraPlugins;
+        CIEL_PLUGIN = cielPlugin self.nixosConfigurations.inari.config;
         CIEL_PROACTIVE = ../hosts/nixos/inari/services/hermes/proactive;
       } ''
         export PATH=${cfg.package}/bin:$PATH
@@ -152,8 +154,8 @@ in
       assert lib.any (lib.hasInfix "needs billingHardLimit") (failed overLimit);
         pkgs.runCommand "hermes-ciel-openai-tests" {
           CIEL_OPENAI_CONFIG_JSON = settings;
-          DISABLED_PLUGIN = builtins.head inari.config.services.hermes-agent.extraPlugins;
-          ENABLED_PLUGIN = builtins.head enabled.services.hermes-agent.extraPlugins;
+          DISABLED_PLUGIN = cielPlugin inari.config;
+          ENABLED_PLUGIN = cielPlugin enabled;
         } ''
           cp -r ${builtins.path {
             path = ../hosts/nixos/inari/services/hermes/ciel-openai;
