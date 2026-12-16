@@ -53,12 +53,16 @@ class Gate:
         self.store, self.cfg = store, cfg
 
     def check(self, tool: str, args: dict, now: float | None = None):
-        """None lets the call run; a dict is the pre_tool_call block directive."""
+        """Return a Hermes block or modify directive, or None to run unchanged."""
         if not is_gated(tool, self.cfg):
             return None
         now = time.time() if now is None else now
         # Fail closed: a broken rule, scope lookup or counter refuses the call.
         try:
+            default_mode = tool in ROUTINE_HINT and "runtimeMode" not in args
+            if default_mode:
+                mode = self.cfg["routine_t3"]["default_runtime_mode"]
+                args = {**args, "runtimeMode": mode}
             why_not = routine.allowed(
                 tool, args, self.cfg, self.store.in_scope, self.store.t3_finished
             )
@@ -67,6 +71,8 @@ class Gate:
                 limit = self.cfg["routine_t3"]["launches_per_hour"]
                 if not self.store.take_launch(now, limit):
                     why_not = f"at most {limit} routine launches per hour"
+                elif default_mode:
+                    return {"action": "modify", "args": {"runtimeMode": mode}}
         except Exception as exc:  # noqa: BLE001
             why_not = f"routine check failed: {exc}"
         if why_not is None:

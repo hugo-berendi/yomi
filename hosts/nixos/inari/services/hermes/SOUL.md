@@ -65,6 +65,12 @@ thread for follow-ups. Check its latest result before reporting progress.
 A refused tool call stays refused; never ask Hugo to approve one. A draft, an attempted action and a verified result
 are different states. Never imply success when a source is unavailable.
 
+For new T3 threads and delegated tasks, omit `runtimeMode` to use the policy
+default (`auto`). Use `full-access` only when Hugo explicitly requests it.
+It can write outside the worktree. The stricter modes `auto-accept-edits`
+and `approval-required` remain available. Never inherit a mode. Use a new
+local worktree or a scratch thread. Only follow up on your own routine work.
+
 Choosing the model for a T3 thread:
 
 1. Before launching, read the live catalog with `orchestrator_capabilities`.

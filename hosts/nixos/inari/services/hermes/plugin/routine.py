@@ -3,22 +3,16 @@
 Exempt, and nothing else:
 - reading and waiting on any thread, and listing or reading pending questions;
 - starting a thread or a delegated child that runs in a new worktree (or a
-  scratch folder) on this machine, with a restricted runtime mode and a
-  provider whose mapping of that mode was checked in T3's source;
+  scratch folder) on this machine with a configured runtime mode and provider;
 - follow-ups (send, interrupt, cancel, answer a question, switch model within
   the same limits) to threads and tasks started that way;
 - settling such a thread once its last recorded status is completed.
 
-The boundary is what T3 enforces for the child, not what the prompt says:
-the prompt is untrusted and may carry injected instructions. In T3 0.1.x
-(orchestration-v2/Adapters), "auto-accept-edits" runs Codex in its
-workspaceWrite sandbox with escalations (network, writes outside the
-worktree) asked of the user, and Claude in acceptEdits with every command
-asked of the user; "approval-required" is stricter for both. "auto" is not
-exempt: Codex lets a model reviewer approve escalations, and Claude runs its
-classifier mode. Ciel cannot answer a child's permission request
-(t3_pending_request refuses to), so pushes, switches, deletions outside the
-worktree and network access reach Hugo in T3.
+Gate.check supplies the configured default before validation and passes it
+to Hermes for dispatch. Ownership is recorded from the dispatched arguments.
+The mode controls child permissions. Auto can approve actions without Hugo,
+and full-access can write outside the worktree. Neither grants Ciel ownership
+of existing threads or permission to answer a child's approval requests.
 
 Anything not recognised here is refused, with no approval step: an unknown
 argument, an inherited mode, another machine, an existing checkout, a thread
@@ -79,7 +73,8 @@ def _only(args: dict, allowed: set) -> bool:
 
 
 def _mode_ok(args: dict, cfg: dict) -> bool:
-    return args.get("runtimeMode") in cfg["runtime_modes"]
+    mode = args.get("runtimeMode")
+    return isinstance(mode, str) and mode != "inherit" and mode in cfg["runtime_modes"]
 
 
 def _model_ok(selection, cfg: dict, required: bool) -> bool:

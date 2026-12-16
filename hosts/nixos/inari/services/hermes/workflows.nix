@@ -44,12 +44,11 @@
     # could otherwise spend on them. Public news, search and the synthetic
     # experiment only spend from their capped budgets.
     gated_tools = ["mcp__calendar__*" "mcp__t3__*" "mcp__n8n__*" "send_message" "demo_replay"] ++ lib.optional openai "mcp__openai__*";
-    # Routine T3 coding Ciel may do on her own (plugin/routine.py): new worktrees,
-    # these runtime modes and these providers only, whose mapping was checked
-    # in T3 0.1.x: Codex workspaceWrite sandbox with escalations asked of the
-    # user, Claude acceptEdits. "auto" lets a model approve escalations.
+    # Both launch tools use default_runtime_mode when runtimeMode is absent.
+    # A worktree separates checkouts but cannot sandbox a full-access child.
     routine_t3 = {
-      runtime_modes = ["auto-accept-edits" "approval-required"];
+      default_runtime_mode = "auto";
+      runtime_modes = ["auto" "full-access" "auto-accept-edits" "approval-required"];
       providers = ["codex" "claudeAgent"];
       launches_per_hour = 6;
     };

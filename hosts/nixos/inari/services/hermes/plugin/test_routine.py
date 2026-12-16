@@ -13,7 +13,13 @@ spec.loader.exec_module(routine)
 
 CFG = {
     "routine_t3": {
-        "runtime_modes": ["auto-accept-edits", "approval-required"],
+        "default_runtime_mode": "auto",
+        "runtime_modes": [
+            "auto",
+            "full-access",
+            "auto-accept-edits",
+            "approval-required",
+        ],
         "providers": ["codex", "claudeAgent"],
     }
 }
@@ -34,14 +40,14 @@ LAUNCH = {
         "baseRef": "main",
         "startFromOrigin": False,
     },
-    "runtimeMode": "auto-accept-edits",
+    "runtimeMode": "auto",
     "modelSelection": CODEX,
 }
 DELEGATE = {
     "task": INJECTED,
     "role": "test",
     "isolation": "worktree",
-    "runtimeMode": "auto-accept-edits",
+    "runtimeMode": "auto",
     "target": {"providerInstanceId": "claudeAgent", "projectId": "yomi"},
 }
 
@@ -192,10 +198,14 @@ class Refused(unittest.TestCase):
     def assertRefused(self, tool, args, cfg=CFG):
         self.assertIsNotNone(check(tool, args, cfg), (tool, args))
 
-    def test_wider_modes(self):
+    def test_unconfigured_modes(self):
+        for tool, args in (("t3_thread_launch", LAUNCH), ("delegate_task", DELEGATE)):
+            full = {**args, "runtimeMode": "full-access"}
+            self.assertIsNone(check(tool, full))
+            restricted = {**CFG["routine_t3"], "runtime_modes": ["auto"]}
+            self.assertRefused(tool, full, {"routine_t3": restricted})
         for mode in (
-            "full-access",
-            "auto",
+            "unknown",
             "inherit",
             None,
             ["auto-accept-edits"],
@@ -376,11 +386,11 @@ class Recording(unittest.TestCase):
             ),
             ["task-two"],
         )
-        # An older launch outside the boundary (full access) never comes into scope.
+        # Full access cannot bring a remote launch into scope.
         self.assertEqual(
             self.refs(
                 "t3_thread_launch",
-                {**LAUNCH, "runtimeMode": "full-access"},
+                {**LAUNCH, "runtimeMode": "full-access", "environmentId": "remote"},
                 {"threadId": "t-full"},
             ),
             [],
