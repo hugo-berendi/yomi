@@ -20,15 +20,3 @@
          try:
              adapter = self._runner._delivery_adapter_for(ctx.source)
          except Exception:
---- a/gateway/platforms/base.py
-+++ b/gateway/platforms/base.py
-@@ -1981,7 +1981,8 @@
-         if not isinstance(event, ToolCallChunk):
-             return None
-         from agent.display import get_tool_emoji, prepare_tool_preview, verbose_tool_args_text
--        emoji, tool = get_tool_emoji(event.tool_name, default='⚙️'), event.tool_name
-+        emoji = '·' if self.platform == Platform.MATRIX else get_tool_emoji(event.tool_name, default='⚙️')
-+        tool = event.tool_name
-         if mode == "verbose" and event.args:
-             args_str = verbose_tool_args_text(event.args, preview_max_len, self.supports_code_blocks)
-             return t("gateway.progress.tool_verbose", emoji=emoji, tool=tool, keys=list(event.args.keys()), args=args_str)

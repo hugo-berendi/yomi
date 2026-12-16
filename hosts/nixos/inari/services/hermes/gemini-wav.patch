@@ -1,9 +1,9 @@
---- a/tools/tts_tool_providers.py
-+++ b/tools/tts_tool_providers.py
-@@ -561 +561 @@
+--- a/speech/synthesis/providers.py
++++ b/speech/synthesis/providers.py
+@@ -565 +565 @@
 -    base64 24kHz mono 16-bit PCM, wrapped as WAV and ffmpeg-converted to the requested container."""
 +    base64 WAV or 24kHz mono 16-bit PCM, ffmpeg-converted to the requested container."""
-@@ -617 +617,6 @@
+@@ -621 +621,6 @@
 -    return _write_wav_bytes_as(_wrap_pcm_as_wav(base64.b64decode(audio_b64)), output_path)
 +    audio_bytes = base64.b64decode(audio_b64)
 +    # Gemini can return a WAV containing non-audio chunks (e.g. C2PA).

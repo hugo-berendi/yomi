@@ -9,7 +9,6 @@ from gateway.config import Platform
 from gateway.platforms.base import BasePlatformAdapter
 from gateway.run_inbound import GatewayInboundMixin
 from gateway.run_turn_progress import GatewayTurnProgressMixin
-from gateway.stream_events import ToolCallChunk
 from plugins.platforms.matrix.adapter import MatrixAdapter
 
 
@@ -37,9 +36,6 @@ def check(platform):
             None, adapter, source, ["private words"]
         )
     )
-    rendered = adapter.format_tool_event(
-        ToolCallChunk("terminal", "ls", {"command": "ls"})
-    )
     ctx = SimpleNamespace(
         source=source,
         progress_mode="all",
@@ -53,10 +49,10 @@ def check(platform):
     line = progress._progress_build_message("terminal", "ls", {"command": "ls"})
     if platform == Platform.MATRIX:
         assert count == 0 and adapter.send.await_count == 0
-        assert rendered.startswith("·") and line.startswith("·")
+        assert line.startswith("·")
     else:
         assert count == 1 and adapter.send.await_count == 1
-        assert not rendered.startswith("·") and not line.startswith("·")
+        assert not line.startswith("·")
 
 
 check(Platform.MATRIX)

@@ -23,7 +23,7 @@ if provider_path:
     sys.modules[spec.name] = provider
     spec.loader.exec_module(provider)
 else:
-    from tools import tts_tool_providers as provider
+    from speech.synthesis import providers as provider
 
 
 class GeminiWavTest(unittest.TestCase):
