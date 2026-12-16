@@ -67,6 +67,14 @@ in {
       # display.tool_progress_command and would write the Nix-managed config.
       display.platforms.matrix.tool_progress = "off";
 
+      # Ciel's animated avatar in Hermes Desktop. The pet lives in
+      # ~/.hermes/pets/ciel (pet.json, spritesheet.png); choosing it with the
+      # CLI writes config.yaml, which Nix overwrites on the next switch.
+      display.pet = {
+        enabled = true;
+        slug = "ciel";
+      };
+
       # Gateway lifecycle pings bypass the Berlin schedules on every rebuild.
       # Keep the home room for briefings, replies and actionable failures.
       platforms.matrix.gateway_restart_notification = false;
