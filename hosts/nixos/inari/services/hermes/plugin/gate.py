@@ -59,7 +59,9 @@ class Gate:
         now = time.time() if now is None else now
         # Fail closed: a broken rule, scope lookup or counter refuses the call.
         try:
-            why_not = routine.allowed(tool, args, self.cfg, self.store.in_scope)
+            why_not = routine.allowed(
+                tool, args, self.cfg, self.store.in_scope, self.store.t3_finished
+            )
             if why_not is None and tool in ROUTINE_HINT:
                 # Injected text could otherwise start threads without end.
                 limit = self.cfg["routine_t3"]["launches_per_hour"]

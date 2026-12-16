@@ -107,6 +107,11 @@ class Store:
                 is not None
             )
 
+    def t3_finished(self, ref) -> bool:
+        """The last status post_tool_call recorded for this thread is completed."""
+        rows = self.rows("SELECT status FROM t3_work WHERE ref=?", ref)
+        return bool(rows) and rows[0]["status"] == "completed"
+
     def upsert_t3(
         self, ref, status, title=None, link=None, session_id=None, result=None
     ):

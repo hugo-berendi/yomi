@@ -6,7 +6,8 @@ Exempt, and nothing else:
   scratch folder) on this machine, with a restricted runtime mode and a
   provider whose mapping of that mode was checked in T3's source;
 - follow-ups (send, interrupt, cancel, answer a question, switch model within
-  the same limits) to threads and tasks started that way.
+  the same limits) to threads and tasks started that way;
+- settling such a thread once its last recorded status is completed.
 
 The boundary is what T3 enforces for the child, not what the prompt says:
 the prompt is untrusted and may carry injected instructions. In T3 0.1.x
@@ -133,10 +134,13 @@ def delegate_ok(args: dict, cfg: dict) -> str | None:
     return None
 
 
-def allowed(tool: str, args: dict, cfg: dict, scoped) -> str | None:
+def allowed(
+    tool: str, args: dict, cfg: dict, scoped, finished=lambda _ref: False
+) -> str | None:
     """None when `tool` may run as routine; otherwise the reason it may not.
 
-    `scoped(ref)` says whether Ciel started that thread or task within the boundary.
+    `scoped(ref)` says whether Ciel started that thread or task within the boundary;
+    `finished(ref)` whether its last recorded status is completed.
     """
     rules = cfg.get("routine_t3")
     if not rules or not tool.startswith("mcp__t3__"):
@@ -179,6 +183,17 @@ def allowed(tool: str, args: dict, cfg: dict, scoped) -> str | None:
         ):
             return None
         return "only Ciel's own routine threads, and only to an allowed provider"
+    if name == "t3_thread_organize":
+        # Settling only files a finished thread away; every other organize
+        # action, another machine or the calling thread (no threadId) is not routine.
+        if (
+            _only(args, {"action", "threadId"})
+            and args.get("action") == "settle"
+            and _mine(scoped, args.get("threadId"))
+            and finished(args["threadId"])
+        ):
+            return None
+        return "only settling Ciel's own completed routine threads"
     return "not routine"
 
 

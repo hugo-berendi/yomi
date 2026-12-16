@@ -129,6 +129,65 @@ class Allowed(unittest.TestCase):
         )
 
 
+class Settle(unittest.TestCase):
+    """t3_thread_organize: only settle, only Ciel's own routine threads, only completed ones."""
+
+    DONE = {MINE, HUGOS, "thread-ciel-running"}.__contains__
+
+    def organize(self, args, scoped=SCOPE, finished=DONE):
+        return routine.allowed(
+            "mcp__t3__t3_thread_organize", args, CFG, scoped, finished
+        )
+
+    def test_own_completed_thread_settles(self):
+        self.assertIsNone(self.organize({"action": "settle", "threadId": MINE}))
+
+    def test_everything_else_is_refused(self):
+        running = "thread-ciel-running"
+        for args, scoped, finished in [
+            # Not completed (running, waiting on a request, failed, unknown).
+            ({"action": "settle", "threadId": MINE}, SCOPE, lambda _r: False),
+            # Without a status lookup nothing counts as completed.
+            ({"action": "settle", "threadId": MINE}, SCOPE, None),
+            # Completed but not Ciel's: Hugo's own or an older full-access thread.
+            ({"action": "settle", "threadId": HUGOS}, SCOPE, self.DONE),
+            # Ciel's, recorded completed elsewhere, but not in scope.
+            ({"action": "settle", "threadId": running}, SCOPE, self.DONE),
+            # The calling thread, another machine, extra fields.
+            ({"action": "settle"}, SCOPE, self.DONE),
+            (
+                {"action": "settle", "threadId": MINE, "environmentId": "tsukuyomi"},
+                SCOPE,
+                self.DONE,
+            ),
+            # A task id is not a thread.
+            ({"action": "settle", "threadId": "task-ciel-1"}, SCOPE, lambda _r: False),
+        ] + [
+            ({"action": action, "threadId": MINE}, SCOPE, self.DONE)
+            for action in (
+                "archive",
+                "unarchive",
+                "pin",
+                "unpin",
+                "snooze",
+                "unsnooze",
+                "unsettle",
+                "mark_unread",
+            )
+        ]:
+            reason = (
+                routine.allowed("mcp__t3__t3_thread_organize", args, CFG, scoped)
+                if finished is None
+                else self.organize(args, scoped, finished)
+            )
+            self.assertIsNotNone(reason, args)
+        self.assertIsNotNone(
+            self.organize(
+                {"action": "snooze", "threadId": MINE, "snoozedUntil": "2027-01-01"}
+            )
+        )
+
+
 class Refused(unittest.TestCase):
     def assertRefused(self, tool, args, cfg=CFG):
         self.assertIsNotNone(check(tool, args, cfg), (tool, args))

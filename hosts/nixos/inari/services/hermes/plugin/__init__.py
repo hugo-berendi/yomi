@@ -553,7 +553,8 @@ Your work is visible to Hugo with /activity (running, waiting, done; /activity s
 - Routine T3 coding runs on its own when it stays in its boundary: a new
   worktree of a project (or scratch), runtimeMode "auto-accept-edits", and
   modelSelection or target.providerInstanceId "codex" or "claudeAgent" without
-  options. Follow-ups to those threads are routine too. Anything wider, other
+  options. Follow-ups to those threads are routine too, and settling one once
+  it is completed (t3_thread_organize settle with its threadId). Anything wider, other
   threads (also older ones you started with more access), other machines and
   everything else in T3 is not yours to do.
   Tell a Claude child to run tests as `sandboxed-test <command>` from its

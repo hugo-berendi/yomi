@@ -859,6 +859,53 @@ class RoutineT3(unittest.TestCase):
         self.assertIsNone(pre("mcp__t3__t3_thread_wait", {"threadId": old}).action)
         self.assertIsNone(pre("mcp__t3__t3_thread_read", {"threadId": old}).action)
 
+    def test_settle_only_own_completed_routine_threads(self):
+        def read(thread, status):
+            plugins.invoke_hook(
+                "post_tool_call",
+                tool_name="mcp__t3__t3_thread_read",
+                args={"threadId": thread},
+                result=json.dumps({"threadId": thread, "status": status}),
+                session_id="s1",
+            )
+
+        def settle(thread, **extra):
+            return pre(
+                "mcp__t3__t3_thread_organize",
+                {"action": "settle", "threadId": thread, **extra},
+            ).action
+
+        self.launched(self.LAUNCH, "thr_settle_1")
+        # Running, then waiting on an open question: not yet.
+        self.assertEqual(settle("thr_settle_1"), "block")
+        read("thr_settle_1", "waiting")
+        self.assertEqual(settle("thr_settle_1"), "block")
+        read("thr_settle_1", "completed")
+        self.assertIsNone(settle("thr_settle_1"))
+        # Only settle: no other organize action, no other machine.
+        for action in ("archive", "pin", "unsettle", "mark_unread"):
+            self.assertEqual(
+                pre(
+                    "mcp__t3__t3_thread_organize",
+                    {"action": action, "threadId": "thr_settle_1"},
+                ).action,
+                "block",
+                action,
+            )
+        self.assertEqual(settle("thr_settle_1", environmentId="tsukuyomi"), "block")
+        self.assertEqual(
+            pre("mcp__t3__t3_thread_organize", {"action": "settle"}).action, "block"
+        )
+        # Completed threads Ciel did not start within the boundary stay Hugo's.
+        self.launched({**self.LAUNCH, "runtimeMode": "full-access"}, "thr_full_done")
+        read("thr_full_done", "completed")
+        read("thr_hugos_done", "completed")
+        for thread in ("thr_full_done", "thr_hugos_done"):
+            self.assertEqual(settle(thread), "block", thread)
+        # A follow-up that starts it again closes the window.
+        read("thr_settle_1", "running")
+        self.assertEqual(settle("thr_settle_1"), "block")
+
     def test_routine_launches_are_capped_per_hour(self):
         with sqlite3.connect(HERMES / "ciel" / "ciel.db") as db:
             db.execute("DELETE FROM routine_launches")
