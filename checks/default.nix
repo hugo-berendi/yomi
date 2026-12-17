@@ -82,6 +82,21 @@ in
       inherit pkgs;
       configuration = self.nixosConfigurations.inari;
     };
+    hermes-avatar = let
+      webapp = self.nixosConfigurations.inari.config.services.hermes-agent.package.hermesWebapp;
+      renderer = webapp.overrideAttrs (old: {
+        preBuild =
+          (old.preBuild or "")
+          + ''
+            cp ${../tests/hermes-avatar.tsx} apps/desktop/src/main.tsx
+          '';
+      });
+    in
+      pkgs.runCommand "hermes-avatar" {} ''
+        export HOME=$TMPDIR
+        ${pkgs.nodejs}/bin/node ${../tests/hermes-avatar.cjs} ${renderer} ${pkgs.playwright-driver} ${pkgs.chromium}/bin/chromium
+        touch $out
+      '';
     hermes-gemini-wav = pkgs.runCommand "hermes-gemini-wav-tests" {} ''
       ${self.nixosConfigurations.inari.config.services.hermes-agent.package.hermesVenv}/bin/python3 ${../hosts/nixos/inari/services/hermes/test_gemini_wav.py}
       touch "$out"

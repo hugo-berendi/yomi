@@ -20,21 +20,33 @@
   # upstream builds again.
   hermesPkgs = inputs.hermes-agent.inputs.nixpkgs.legacyPackages.${pkgs.stdenv.hostPlatform.system};
   patchelfWithFix = hermesPkgs.patchelfUnstable // {overrideAttrs = _: hermesPkgs.patchelfUnstable;};
-  # Gemini may return WAV with a C2PA chunk; upstream treats the whole file as PCM.
   hermesCallPackage = path: args:
-    hermesPkgs.callPackage path (
-      if toString path == "${inputs.hermes-agent}/nix/python.nix"
-      then
-        args
-        // {
-          pythonSrc = hermesPkgs.applyPatches {
-            name = "hermes-python-source";
-            src = args.pythonSrc;
-            patches = [./gemini-wav.patch ./matrix-declutter.patch ./cron-script-id.patch];
-          };
-        }
-      else args
-    );
+    if toString path == "${inputs.hermes-agent}/nix/webapp.nix"
+    then
+      (hermesPkgs.callPackage path args).overrideAttrs (old: {
+        patches = (old.patches or []) ++ [./ciel-face.patch];
+        patchFlags = ["-p1" "--fuzz=0"];
+        postPatch =
+          (old.postPatch or "")
+          + ''
+            cp ${./ciel-face.tsx} apps/desktop/src/plugins/hermes-bots/ciel-face.tsx
+          '';
+      })
+    else
+      hermesPkgs.callPackage path (
+        # Gemini may return WAV with a C2PA chunk; upstream treats the whole file as PCM.
+        if toString path == "${inputs.hermes-agent}/nix/python.nix"
+        then
+          args
+          // {
+            pythonSrc = hermesPkgs.applyPatches {
+              name = "hermes-python-source";
+              src = args.pythonSrc;
+              patches = [./gemini-wav.patch ./matrix-declutter.patch ./cron-script-id.patch];
+            };
+          }
+        else args
+      );
   # Gateway discovery rejects the upstream group-writable home.
   upstreamModule = builtins.readFile "${inputs.hermes-agent}/nix/nixosModules.nix";
   upstreamPatterns = [
