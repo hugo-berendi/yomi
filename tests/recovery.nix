@@ -27,6 +27,7 @@ in
     printf '%s' "$TMPDIR/repository" > "$CREDENTIALS_DIRECTORY/repository"
     export RESTIC_PASSWORD_FILE="$CREDENTIALS_DIRECTORY/password"
     export RESTIC_REPOSITORY_FILE="$CREDENTIALS_DIRECTORY/repository"
+    export RESTIC_CACHE_DIR="$CACHE_DIRECTORY/restic"
     restic init
 
     export SUWAYOMI_JAR=${restore.environment.SUWAYOMI_JAR}
