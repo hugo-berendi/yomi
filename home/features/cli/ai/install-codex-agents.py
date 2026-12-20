@@ -33,7 +33,7 @@ agents["default_subagent_reasoning_effort"] = effort
 agents.setdefault("max_concurrent_threads_per_session", 2)
 agents.setdefault("max_depth", 1)
 agents["fast_task"] = {
-    "description": "Cheap bounded lookup, triage, mechanical change or targeted test.",
+    "description": "Bounded implementation, targeted tests or independent code review.",
     "config_file": str(home / ".codex/agents/fast-task.toml"),
 }
 new = tomlkit.dumps(doc)

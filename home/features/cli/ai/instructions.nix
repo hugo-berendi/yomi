@@ -121,19 +121,14 @@ in {
         cheap = lib.mkDefault "claude-haiku-5-5";
       };
       codex = {
-        cheap = lib.mkDefault "gpt-6-luna";
-        cheapEffort = lib.mkDefault "low";
+        cheap = lib.mkDefault "gpt-6.2-sol";
+        cheapEffort = lib.mkDefault "medium";
       };
       opencode.main = lib.mkDefault "openai/gpt-5.3-codex";
     };
 
     yomi.ai.instructions = {
-      skill-usage = {
-        source = ./instructions/skill-usage.md;
-        # The skills flake writes its own skill-usage block once its module
-        # has one; two writers of one block would overwrite each other.
-        enable = lib.mkDefault (!(config.home.activation ? skillUsagePolicy));
-      };
+      skill-usage.source = ./instructions/skill-usage.md;
       linux-test.source = ./instructions/linux-test.md;
       reliability.source = ./instructions/reliability.md;
       pull-requests.source = ./instructions/pull-requests.md;
@@ -153,6 +148,11 @@ in {
       })
       enabled;
 
+    # Use the same selection policy on activation and ai-sync. The skills
+    # module still owns skill links and the separate authoring policy.
+    home.activation.skillUsagePolicy =
+      lib.mkIf cfg.instructions.skill-usage.enable
+      (lib.mkForce (lib.hm.dag.entryAfter ["linkGeneration"] ""));
     home.packages = [installer];
     home.activation.yomiAgentInstructions = lib.hm.dag.entryAfter ["linkGeneration"] ''
       run ${lib.getExe installer}
