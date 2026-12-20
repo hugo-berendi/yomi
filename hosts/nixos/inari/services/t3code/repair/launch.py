@@ -2,6 +2,7 @@
 
 import argparse
 import fcntl
+import hashlib
 import json
 import re
 import shutil
@@ -46,6 +47,18 @@ def eligible_pr(pulls, repository):
     return candidates[0] if candidates else None
 
 
+def failure_key(reason):
+    # The update scripts name the failed step in ::warning:: lines; the rest of
+    # the log tail differs on every run. Do not key on the PR head alone: an
+    # update that fails before committing leaves the head where it was, and
+    # every new failure on it would be skipped.
+    lines = sorted(
+        {line.strip() for line in reason.splitlines() if "::warning::" in line}
+    )
+    text = "\n".join(lines) if lines else reason
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
 def run_command(*args, **kwargs):
     return subprocess.check_output(args, text=True, timeout=120, **kwargs).strip()
 
@@ -54,7 +67,11 @@ def launch(args, request, pulls, *, run=run_command):
     pr = eligible_pr(pulls, args.repository)
     state = Path(args.state_dir)
     state.mkdir(parents=True, exist_ok=True)
-    head_marker = state / f"head-{pr['head']['sha']}.json" if pr else None
+    head_marker = (
+        state / f"head-{pr['head']['sha']}-{failure_key(request['reason'])}.json"
+        if pr
+        else None
+    )
     if head_marker and head_marker.exists():
         return json.loads(head_marker.read_text())
     marker = state / f"run-{request['run_id']}.json"
@@ -146,7 +163,9 @@ Fix the update on the update-packages branch, run required lint and Nix checks, 
 dry-build the affected package or NixOS host. Commit only your fixes, then push using a
 normal push (never force push). If there is no PR, create one after the fix and assign
 Hugo. Do not merge, switch NixOS, modify secrets, weaken checks, or start other agents.
-Use the isolated test VM for heavy tests. If the remote moved, stop and report it.
+Run Nix builds and checks on this host with Nix, as CI does; the test VM is too
+small for them. Use the isolated test VM only for heavy non-Nix tests. If the remote
+moved, stop and report it.
 Report the PR link, commit and validation in this thread.
 <failure-report>
 {request["reason"]}

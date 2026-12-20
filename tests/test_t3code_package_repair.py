@@ -98,6 +98,45 @@ class RepairTest(unittest.TestCase):
             self.assertEqual(repair.launch(args, request, [pull()], run=run), result)
             self.assertEqual(len(calls), count)
 
+    def test_a_new_failure_on_the_same_head_launches_again(self):
+        with tempfile.TemporaryDirectory() as directory:
+            args = SimpleNamespace(
+                state_dir=directory,
+                repository="hugo-berendi/yomi",
+                remote="fixed-remote",
+                t3_base_dir="/home/pilot/.t3",
+                forgejo="https://git.example",
+            )
+            starts = []
+
+            def run(*argv):
+                if "rev-parse" in argv:
+                    return "a" * 40
+                if "start" in argv:
+                    starts.append(argv)
+                    return json.dumps({"threadId": f"repair-{len(starts)}"})
+                return ""
+
+            def request(run_id, warning, noise):
+                reason = (
+                    f"log {noise}\n::warning::{warning}; left at 0.1.16\nmore {noise}"
+                )
+                return {"run_id": run_id, "reason": reason}
+
+            repair.launch(
+                args, request("1", "t3code 0.1.16: build", "a"), [pull()], run=run
+            )
+            # Same failure with a different log tail: no second agent.
+            repair.launch(
+                args, request("2", "t3code 0.1.16: build", "b"), [pull()], run=run
+            )
+            self.assertEqual(len(starts), 1)
+            # A new failure on the unchanged head gets its own repair.
+            repair.launch(
+                args, request("3", "t3code 0.1.17: patch", "c"), [pull()], run=run
+            )
+            self.assertEqual(len(starts), 2)
+
     def test_moved_pr_head_stops_before_starting_agent(self):
         with tempfile.TemporaryDirectory() as directory:
             args = SimpleNamespace(
