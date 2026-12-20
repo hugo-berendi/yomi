@@ -64,7 +64,7 @@ in {
     markLegacyFlush = pkgs.writeShellScript "nftables-mark-legacy-flush" ''
       set -eu
       marker=/run/nftables/legacy-flush
-      if [ -f /var/lib/nftables/deletions.nft ] && ${lib.getExe pkgs.gnugrep} -Eq '^[[:space:]]*flush ruleset' /var/lib/nftables/deletions.nft; then
+      if [ -f /run/nftables/deletions.nft ] && ${lib.getExe pkgs.gnugrep} -Eq '^[[:space:]]*flush ruleset' /run/nftables/deletions.nft; then
         touch "$marker"
       else
         rm -f "$marker"

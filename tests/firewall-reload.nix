@@ -39,10 +39,11 @@ in
       machine.succeed("systemctl reload nftables")
       machine.succeed("nft list chain ip docker_owned sentinel | grep 'counter.*accept'")
       machine.succeed("test $(wc -l < /run/docker-starts) -eq 1")
-      # An existing installation still has the old global deletion script.
-      machine.succeed("printf 'flush ruleset\\n' > /var/lib/nftables/deletions.nft")
+      # Simulate the deletion script left by a unit with flushRuleset enabled.
+      machine.succeed("printf 'flush ruleset\\n' > /run/nftables/deletions.nft")
       machine.succeed("systemctl reload nftables")
       machine.wait_until_succeeds("test $(wc -l < /run/docker-starts) -eq 2")
+      machine.fail("nft list table ip docker_owned")
       machine.succeed("nft add table ip docker_owned")
       machine.succeed("nft add chain ip docker_owned sentinel")
       machine.succeed("nft add rule ip docker_owned sentinel counter accept")
