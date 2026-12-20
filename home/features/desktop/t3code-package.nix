@@ -1,8 +1,9 @@
+# T3 Code from t3code-nix, the same patched release that inari serves.
 {
   inputs,
   pkgs,
   providerPackages,
 }:
-inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}.t3code.override {
+inputs.t3code-nix.packages.${pkgs.stdenv.hostPlatform.system}.default.override {
   inherit providerPackages;
 }
