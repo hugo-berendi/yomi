@@ -125,6 +125,8 @@ in {
         cheapEffort = lib.mkDefault "medium";
       };
       opencode.main = lib.mkDefault "openai/gpt-5.3-codex";
+      antigravity.worker = lib.mkDefault "gemini-helium";
+      copilot.router = lib.mkDefault "auto";
     };
 
     yomi.ai.instructions = {
