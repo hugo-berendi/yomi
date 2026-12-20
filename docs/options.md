@@ -113,7 +113,7 @@ true
 
 ## yomi\.ciel\.directRequests\.enable
 
-Whether to enable calendar entries Hugo asks for in his own words in the DM without a second prompt\.
+Whether to enable calendar entries Hugo asks for in his own words in the DM\.
 
 *Type:*
 boolean
