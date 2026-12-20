@@ -564,7 +564,7 @@ upgrade-ai host=hostname:
     echo "T3 Code and the agent CLIs are already current."
     exit 0
   fi
-  diff <(echo "$before") <(versions) || true
+  diff <(echo "$before") <(echo "$(versions)") || true
   just nixos-rebuild build {{host}}
   git commit -m "Update T3 Code and the agent CLIs" -- flake.lock
   echo "Switching {{host}} restarts t3code-web where it runs, which ends running turns."
