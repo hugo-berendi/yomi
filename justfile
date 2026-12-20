@@ -544,6 +544,38 @@ ai-explain host=hostname:
 ai-sync:
   "$(nix build --no-link --print-out-paths .#nixosConfigurations.{{hostname}}.config.home-manager.users.$(whoami).yomi.ai.installInstructions)/bin/yomi-ai-instructions"
 
+[doc("Update T3 Code and the agent CLIs now: show the version changes, build, commit flake.lock, then push and switch on confirmation")]
+[group("ai")]
+upgrade-ai host=hostname:
+  #!/usr/bin/env bash
+  set -euo pipefail
+  if ! git diff --quiet -- flake.lock || ! git diff --cached --quiet -- flake.lock; then
+    echo "flake.lock has uncommitted changes; commit or drop them first" >&2
+    exit 1
+  fi
+  # inari's service lists every package T3 Code runs; the inputs are the same on every host.
+  versions() {
+    nix eval --raw .#nixosConfigurations.inari.config.services.t3code \
+      --apply 'c: builtins.concatStringsSep "\n" (map (p: if p ? pname then "${p.pname}-${p.version}" else p.name) ([c.package] ++ c.providerPackages))'
+  }
+  before=$(versions)
+  nix flake update llm-agents t3code-nix
+  if git diff --quiet -- flake.lock; then
+    echo "T3 Code and the agent CLIs are already current."
+    exit 0
+  fi
+  diff <(echo "$before") <(versions) || true
+  just nixos-rebuild build {{host}}
+  git commit -m "Update T3 Code and the agent CLIs" -- flake.lock
+  echo "Switching {{host}} restarts t3code-web where it runs, which ends running turns."
+  read -rp "Push and switch {{host}} now? [y/N] " answer
+  if [[ $answer == [yY] ]]; then
+    git push
+    just nixos-rebuild switch {{host}}
+  else
+    echo "Committed only. Push before inari's 04:00 auto-upgrade, which builds main."
+  fi
+
 [doc("Update only the skills flake input")]
 [group("ai")]
 bump-skills:
