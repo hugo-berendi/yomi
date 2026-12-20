@@ -11,3 +11,8 @@ Apply these defaults directly. Load the full guides when the task needs them.
 - ponytail: reuse existing mechanisms and make the smallest complete change.
 - verification-before-completion: inspect current evidence for every claimed
   outcome. Repeat checks only when inputs or the relevant risk changed.
+
+When only skill names are visible, route by intent. Use implement for issue
+work, recall for status or takeover, finishing-a-development-branch for PR
+updates, watching or merge, sol-review for independent rechecks and arena
+for multiple opinions. Load only the workflow needed at the current step.

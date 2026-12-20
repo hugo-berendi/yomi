@@ -1611,11 +1611,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796037400,
-        "narHash": "sha256-b17tFpY3ZNvV81oLHFUYYQvw11L/0V6LAYANzDKYJDQ=",
+        "lastModified": 1797771259,
+        "narHash": "sha256-tprinbpQFVgzUfM8P6CBG+WilsX3GzLxnHLBr6FzzOo=",
         "ref": "refs/heads/main",
-        "rev": "9ecd8b1916ceb307fdb84ff6714ea76177e0d004",
-        "revCount": 33,
+        "rev": "9a2561cc4f58f25dfecf907078961caad6831f82",
+        "revCount": 34,
         "type": "git",
         "url": "ssh://forgejo@ssh.git.hugo-berendi.de/hugo-berendi/skills.git"
       },
