@@ -69,6 +69,27 @@ class InstallerTests(unittest.TestCase):
         self.path.write_text(usage)
         self.assertIn(usage, self.install([block("a", "x")], legacy=[]))
 
+    def test_updates_delegation_block_between_user_text(self):
+        self.path.parent.mkdir()
+        self.path.write_text(
+            "User rules before\n\n"
+            "<!-- BEGIN YOMI delegation -->\n"
+            "Old delegation rule\n"
+            "<!-- END YOMI delegation -->\n\n"
+            "User rules after\n"
+        )
+        updated = [block("delegation", "New delegation rule")]
+        text = self.install(updated)
+        self.assertEqual(
+            text,
+            "User rules before\n\n"
+            "<!-- BEGIN YOMI delegation -->\n"
+            "New delegation rule\n"
+            "<!-- END YOMI delegation -->\n\n"
+            "User rules after\n",
+        )
+        self.assertEqual(self.install(updated), text)
+
     def test_dropped_block_disappears(self):
         self.install([block("a", "one"), block("b", "two")])
         text = self.install([block("b", "two")])
