@@ -1,8 +1,6 @@
-# Claude Code at the upstream release pinned in pkgs/claude-code.nix.
+# Claude Code from llm-agents, which the daily update-flake-inputs run moves.
 {
   inputs,
   pkgs,
 }:
-pkgs.callPackage ../../../../pkgs/claude-code.nix {
-  inherit (inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}) claude-code;
-}
+inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}.claude-code

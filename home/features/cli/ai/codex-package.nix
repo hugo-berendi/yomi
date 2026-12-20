@@ -1,7 +1,8 @@
-# Codex at the upstream release pinned in pkgs/codex.nix.
+# Codex from llm-agents, which the daily update-flake-inputs run moves.
 {
+  inputs,
   pkgs,
-  codex ? pkgs.callPackage ../../../../pkgs/codex.nix {},
+  codex ? inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}.codex,
   ...
 }:
 # Keep the existing in-process execution used by headless T3 sessions.
