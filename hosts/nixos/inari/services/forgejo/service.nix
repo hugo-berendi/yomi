@@ -130,7 +130,7 @@ in {
       # creates and drops the forgejo user each time, and switch-to-configuration,
       # which reloads every logged-in user's units, fails with "Failed to get
       # GID for forgejo" when it meets the user while it closes. Lingering
-      # keeps the user, as it does for hermes.
+      # keeps the user.
       users.users.forgejo.linger = true;
       # }}}
       # {{{ Actions runner

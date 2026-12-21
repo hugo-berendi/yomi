@@ -73,31 +73,6 @@
     (!(disabled.yomi.expose.at ? web-fixture))
     (valid proxied && signsIn proxied "web-fixture" && !signsIn nginx "web-fixture")
     (rejects proxiedOverPangolin "needs the nginx transport")
-    # The retired API must have no listener configuration, endpoint or key.
-    (!(live.yomi.ports ? hermes-api)
-      && !(live.yomi.web.at ? hermes-api)
-      && !(live.sops.templates ? "hermes-app-authorization.conf")
-      && !(live.sops.secrets ? hermes_api_server_key)
-      && !lib.hasInfix "API_SERVER_" live.sops.templates."hermes.env".content)
-    (live.yomi.web.at.hermes-app.authentication
-      == "application"
-      && !signsIn live "hermes-app"
-      && live.services.hermes-agent.settings.webapp.enabled
-      && live.services.hermes-agent.settings.webapp.host == "127.0.0.1"
-      && live.services.hermes-agent.settings.webapp.port == live.yomi.ports.hermes-app
-      && live.services.hermes-agent.settings.webapp.public_url == live.yomi.web.at.hermes-app.url
-      && live.services.nginx.virtualHosts.${live.yomi.web.at.hermes-app.host}.locations."/".proxyPass == "http://localhost:${toString live.yomi.ports.hermes-app}")
-    # Native Hermes clients need application sessions, not oauth2-proxy cookies.
-    (live.yomi.web.at.hermes.authentication
-      == "application"
-      && !signsIn live "hermes"
-      && live.services.hermes-agent.backend.host == "127.0.0.1"
-      && live.services.hermes-agent.settings.dashboard.public_url == live.yomi.web.at.hermes.url
-      && live.services.hermes-agent.settings.dashboard.oauth.provider == "self-hosted"
-      && live.services.hermes-agent.settings.dashboard.oauth.self_hosted.issuer == live.yomi.web.at.pocket-id.url
-      && live.services.hermes-agent.settings.dashboard.oauth.self_hosted.client_id != ""
-      && lib.hasInfix "offline_access" live.services.hermes-agent.settings.dashboard.oauth.self_hosted.scopes
-      && live.services.nginx.virtualHosts.${live.yomi.web.at.hermes.host}.locations."/".recommendedProxySettings)
     # Beszel: the hub behind the sign-in, its agents and health check past it.
     (signsIn live "monitoring"
       && !skipsSignIn beszel "/"

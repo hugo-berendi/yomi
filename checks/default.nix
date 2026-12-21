@@ -7,8 +7,6 @@
   optionsDoc,
 }: let
   hosts = builtins.attrNames self.nixosConfigurations;
-  # Hermes loads more than one plugin (mobile.nix), so pick Ciel's by name.
-  cielPlugin = config: pkgs.lib.findFirst (p: p.name == "ciel") (throw "no ciel plugin") config.services.hermes-agent.extraPlugins;
   testSource = paths:
     pkgs.lib.fileset.toSource {
       root = ../.;
@@ -81,121 +79,6 @@ in
     web-endpoints = import ../tests/web-endpoints.nix {
       inherit pkgs;
       configuration = self.nixosConfigurations.inari;
-    };
-    hermes-avatar = let
-      webapp = self.nixosConfigurations.inari.config.services.hermes-agent.package.hermesWebapp;
-      renderer = webapp.overrideAttrs (old: {
-        preBuild =
-          (old.preBuild or "")
-          + ''
-            cp ${../tests/hermes-avatar.tsx} apps/desktop/src/main.tsx
-          '';
-      });
-    in
-      pkgs.runCommand "hermes-avatar" {} ''
-        export HOME=$TMPDIR
-        ${pkgs.nodejs}/bin/node ${../tests/hermes-avatar.cjs} ${renderer} ${pkgs.playwright-driver} ${pkgs.chromium}/bin/chromium
-        touch $out
-      '';
-    hermes-gemini-wav = pkgs.runCommand "hermes-gemini-wav-tests" {} ''
-      ${self.nixosConfigurations.inari.config.services.hermes-agent.package.hermesVenv}/bin/python3 ${../hosts/nixos/inari/services/hermes/test_gemini_wav.py}
-      touch "$out"
-    '';
-    hermes-runtime = import ../tests/hermes-runtime.nix {
-      inherit pkgs;
-      config = self.nixosConfigurations.inari.config;
-    };
-    # The cross-check rules, and the ciel plugin loaded by Hermes' own plugin manager.
-    hermes-ciel-units = let
-      cfg = self.nixosConfigurations.inari.config.services.hermes-agent;
-    in
-      pkgs.runCommand "hermes-ciel-unit-tests" {
-        CIEL_PLUGIN = cielPlugin self.nixosConfigurations.inari.config;
-        CIEL_PROACTIVE = ../hosts/nixos/inari/services/hermes/proactive;
-      } ''
-        export PATH=${cfg.package}/bin:$PATH
-        ${cfg.package.hermesVenv}/bin/python3 -I ${builtins.path {
-          path = ../hosts/nixos/inari/services/hermes/proactive;
-          name = "ciel-proactive";
-        }}/test_crosscheck_rules.py
-        ${cfg.package.hermesVenv}/bin/python3 -I ${builtins.path {
-          path = ../hosts/nixos/inari/services/hermes/plugin;
-          name = "ciel-plugin-source";
-        }}/test_routine.py
-        ${cfg.package.hermesVenv}/bin/python3 -I ${../hosts/nixos/inari/services/hermes/plugin/test_plugin.py}
-        ${cfg.package.hermesVenv}/bin/python3 -I ${../hosts/nixos/inari/services/hermes/plugin/test_direct_requests.py}
-        touch "$out"
-      '';
-    # Ciel's OpenAI client against loopback mocks, inari's generated settings
-    # (live off), and the opt-in wiring: the MCP server and the plugin's gate
-    # appear only when enabled; live without a verified hard limit, or with
-    # one above the allocation, fails evaluation, and with both a limit and
-    # the stored key it passes.
-    hermes-ciel-openai = let
-      inherit (pkgs) lib;
-      inari = self.nixosConfigurations.inari;
-      variant = settings: (inari.extendModules {modules = [{yomi.ciel.openai = settings;}];}).config;
-      enabled = variant {enable = true;};
-      failed = config: map (a: a.message) (lib.filter (a: !a.assertion) config.assertions);
-      live = variant {
-        enable = true;
-        live = true;
-      };
-      liveReady = variant {
-        enable = true;
-        live = true;
-        billingHardLimit = {
-          usdCents = 1600;
-          scope = "project";
-          verifiedOn = "2026-12-15";
-        };
-      };
-      overLimit = variant {
-        enable = true;
-        live = true;
-        billingHardLimit = {
-          usdCents = 1601;
-          scope = "project";
-          verifiedOn = "2026-12-15";
-        };
-      };
-      inherit (inari.config.system.build.ciel-openai) app settings;
-    in
-      assert !(inari.config.services.hermes-agent.mcpServers ? openai);
-      assert enabled.services.hermes-agent.mcpServers.openai.args == ["mcp"];
-      assert failed enabled == [];
-      assert lib.any (lib.hasInfix "needs billingHardLimit") (failed live);
-      assert failed liveReady == [];
-      assert lib.any (lib.hasInfix "needs billingHardLimit") (failed overLimit);
-        pkgs.runCommand "hermes-ciel-openai-tests" {
-          CIEL_OPENAI_CONFIG_JSON = settings;
-          DISABLED_PLUGIN = cielPlugin inari.config;
-          ENABLED_PLUGIN = cielPlugin enabled;
-        } ''
-          cp -r ${builtins.path {
-            path = ../hosts/nixos/inari/services/hermes/ciel-openai;
-            name = "ciel-openai-tests";
-          }} src
-          chmod -R u+w src
-          ${lib.getExe app.python} -I src/test_ciel_openai.py
-          ${lib.getExe app.python} -I - <<'EOF'
-          import fnmatch, json, os
-          def gated(plugin, tool):
-              cfg = json.load(open(os.path.join(os.environ[plugin], "config.json")))
-              match = lambda ps: any(fnmatch.fnmatchcase(tool, p) for p in ps)
-              return match(cfg["gated_tools"]) and not match(cfg["ungated_tools"])
-          for tool in ("speak", "transcribe", "pdf_extract", "index_document", "some_future_tool"):
-              assert gated("ENABLED_PLUGIN", f"mcp__openai__{tool}"), tool
-          for tool in ("budget_status", "news_digest", "semantic_search", "experiment_run"):
-              assert not gated("ENABLED_PLUGIN", f"mcp__openai__{tool}"), tool
-          assert "openai" not in open(os.path.join(os.environ["DISABLED_PLUGIN"], "config.json")).read()
-          print("gate ok")
-          EOF
-          touch "$out"
-        '';
-    hermes-ciel-workflows = import ../tests/hermes-ciel-workflows.nix {
-      inherit pkgs;
-      config = self.nixosConfigurations.inari.config;
     };
     deployment-health = pkgs.runCommand "deployment-health-tests" {nativeBuildInputs = [pkgs.python3];} ''
       mkdir -p tests scripts/ops

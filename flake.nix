@@ -54,12 +54,6 @@
     # Its own bot moves main to each T3 Code release; update-flake-inputs follows.
     t3code-nix.url = "git+https://git.hugo-berendi.de/hugo-berendi/t3code-nix.git";
 
-    # Ciel on inari (hosts/nixos/inari/services/hermes). No nixpkgs follows:
-    # its build patches the patchelf of its own pin, and that patch does not
-    # apply to the older patchelf in our nixpkgs-unstable.
-    hermes-agent.url = "github:NousResearch/hermes-agent/v1.0.5";
-    hermes-agent.inputs.home-manager.follows = "home-manager";
-
     nixtop.url = "git+https://git.hugo-berendi.de/hugo-berendi/nixtop.git";
     nixtop.inputs.nixpkgs.follows = "nixpkgs";
     nixtop.inputs.rust-overlay.inputs.nixpkgs.follows = "nixpkgs";

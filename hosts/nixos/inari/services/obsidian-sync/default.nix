@@ -7,7 +7,6 @@
   port = config.yomi.ports.obsidian-sync;
   vaultRoot = "/raid5pool/data/obsidian";
   vault = "${vaultRoot}/wiki";
-  cfg = config.services.hermes-agent;
   seeds = {
     "SCHEMA.md" = pkgs.writeText "wiki-schema.md" ''
       # Wiki-Konventionen
@@ -60,7 +59,8 @@ in {
     isSystemUser = true;
     group = "obsidian-wiki";
   };
-  users.users.${cfg.user}.extraGroups = ["obsidian-wiki"];
+  # T3 Code runs as the pilot and edits the vault directly.
+  users.users.${config.yomi.pilot.name}.extraGroups = ["obsidian-wiki"];
 
   systemd.tmpfiles.rules =
     [
@@ -71,33 +71,26 @@ in {
     ]
     ++ lib.mapAttrsToList (name: source: "C ${vault}/${name} 0660 obsidian-sync obsidian-wiki - ${source}") seeds;
 
-  systemd.services =
-    {
-      obsidian-sync = {
-        description = "Obsidian Wiki WebDAV sync endpoint";
-        wantedBy = ["multi-user.target"];
-        after = ["network.target"];
-        unitConfig.RequiresMountsFor = [vault];
-        restartTriggers = [(lib.getExe pkgs.rclone)];
-        serviceConfig = {
-          Type = "simple";
-          User = "obsidian-sync";
-          Group = "obsidian-wiki";
-          UMask = "0007";
-          # Hermes edits the backing files directly; cached sizes truncate reads.
-          ExecStart = "${lib.getExe pkgs.rclone} serve webdav --dir-cache-time 0s --addr 127.0.0.1:${toString port} --htpasswd ${config.sops.secrets.obsidian_sync_htpasswd.path} ${vaultRoot}";
-          Restart = "on-failure";
-          ProtectSystem = "strict";
-          ProtectHome = true;
-          PrivateTmp = true;
-          PrivateDevices = true;
-          NoNewPrivileges = true;
-          ReadWritePaths = [vaultRoot];
-        };
-      };
-    }
-    // lib.genAttrs ["hermes-agent" "hermes-backend"] (_: {
-      unitConfig.RequiresMountsFor = [vault];
-      serviceConfig.ReadWritePaths = [vault];
-    });
+  systemd.services.obsidian-sync = {
+    description = "Obsidian Wiki WebDAV sync endpoint";
+    wantedBy = ["multi-user.target"];
+    after = ["network.target"];
+    unitConfig.RequiresMountsFor = [vault];
+    restartTriggers = [(lib.getExe pkgs.rclone)];
+    serviceConfig = {
+      Type = "simple";
+      User = "obsidian-sync";
+      Group = "obsidian-wiki";
+      UMask = "0007";
+      # Agents edit the backing files directly; cached sizes truncate reads.
+      ExecStart = "${lib.getExe pkgs.rclone} serve webdav --dir-cache-time 0s --addr 127.0.0.1:${toString port} --htpasswd ${config.sops.secrets.obsidian_sync_htpasswd.path} ${vaultRoot}";
+      Restart = "on-failure";
+      ProtectSystem = "strict";
+      ProtectHome = true;
+      PrivateTmp = true;
+      PrivateDevices = true;
+      NoNewPrivileges = true;
+      ReadWritePaths = [vaultRoot];
+    };
+  };
 }
