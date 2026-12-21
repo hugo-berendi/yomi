@@ -31,27 +31,29 @@
     '';
     meta.mainProgram = "cliproxyapi";
   });
-  # The proxy refuses a whole catalog when a section repeats a model id
-  # (validateModelSection in internal/registry/model_updater.go, still so in
-  # 8.1.21) and keeps its built-in one, which predates gpt-6.2-sol. Upstream's
-  # models.json listed gpt-6.3-astra twice under codex-plus and codex-pro on
-  # 2026-12-12, so the proxy reads a copy with each id once, keeping the last
-  # entry (the one matching codex-team). It rereads the file every three hours.
+  # The proxy reads upstream's catalog through a copy that catalog.py repairs
+  # (no repeated ids) and completes with the Claude models the subscription
+  # already serves. The proxy rereads the file only every three hours, so
+  # "restart" restarts it when the copy gained a model; that drops requests
+  # in flight, so it happens only then.
   catalogFile = "${config.users.users.${pilot}.home}/.cache/cliproxyapi/models.json";
+  catalogScript = builtins.path {
+    path = ./catalog.py;
+    name = "cliproxyapi-catalog.py";
+  };
   fetchCatalog = lib.getExe (pkgs.writeShellApplication {
     name = "cliproxyapi-fetch-catalog";
-    runtimeInputs = [pkgs.coreutils pkgs.curl pkgs.jq];
+    runtimeInputs = [pkgs.systemd];
     text = ''
-      mkdir -p "$(dirname ${catalogFile})"
-      tmp="$(mktemp ${catalogFile}.XXXXXX)"
-      trap 'rm -f "$tmp"' EXIT
-      curl -fsS --connect-timeout 5 -m 30 \
-        https://raw.githubusercontent.com/router-for-me/models/refs/heads/main/models.json |
-        jq -e 'with_entries(if (.value | type) == "array" then .value |= (
-          . as $all | [range(length) as $i | $all[$i]
-            | select(. as $m | all($all[$i + 1:][]; .id != $m.id))]
-        ) else . end)' > "$tmp"
-      mv "$tmp" ${catalogFile}
+      status=0
+      ${lib.getExe pkgs.python3} -I ${catalogScript} ${catalogFile} ${toString port} ${managementKeyPath} || status=$?
+      if [ "$status" = 3 ]; then
+        if [ "''${1:-}" = restart ]; then
+          systemctl --user try-restart cliproxyapi.service
+        fi
+        exit 0
+      fi
+      exit "$status"
     '';
   });
   plugin = pkgs.cliproxyapi-copilot-plugin;
@@ -261,10 +263,10 @@ in {
     };
 
     systemd.user.services.cliproxyapi-catalog = {
-      Unit.Description = "Fetch CLIProxyAPI's model catalog without repeated ids";
+      Unit.Description = "Fetch CLIProxyAPI's model catalog and add new Claude models";
       Service = {
         Type = "oneshot";
-        ExecStart = fetchCatalog;
+        ExecStart = "${fetchCatalog} restart";
       };
     };
     systemd.user.timers.cliproxyapi-catalog = {
