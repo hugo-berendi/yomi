@@ -11,7 +11,7 @@
   pilot = config.yomi.pilot.name;
   port = config.yomi.ports.hermes;
   cfg = config.services.hermes-agent;
-  caldav-mcp = pkgs.callPackage ./caldav-mcp.nix {};
+  caldav-mcp = pkgs.callPackage ../assistant-mcp/caldav-mcp.nix {};
 
   # Upstream patches `patchelf` with NixOS/patchelf#672, written for 0.19.2,
   # but its pinned nixpkgs ships 0.15.2 there, where the patch fails to apply

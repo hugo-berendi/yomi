@@ -1,5 +1,6 @@
-# CalDAV over MCP for Ciel. Chosen because it is tested against Radicale in
-# its CI and expands recurring events itself instead of trusting the server.
+# CalDAV over MCP for the assistant. Chosen because it is tested against
+# Radicale in its CI and expands recurring events itself instead of trusting
+# the server.
 {
   buildNpmPackage,
   fetchFromGitHub,

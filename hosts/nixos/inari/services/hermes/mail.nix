@@ -7,7 +7,7 @@
   pkgs,
   ...
 }: let
-  mail-mcp = pkgs.callPackage ./mail-mcp/package.nix {};
+  mail-mcp = pkgs.callPackage ../assistant-mcp/mail-mcp/package.nix {};
 in {
   sops.secrets = lib.genAttrs ["hermes_proton_bridge_username" "hermes_proton_bridge_password"] (_: {
     sopsFile = ../../secrets.yaml;

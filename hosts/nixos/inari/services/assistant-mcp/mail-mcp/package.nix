@@ -1,5 +1,5 @@
-# Read-only Proton Mail Bridge access over MCP for Ciel. The server is small
-# enough to keep here, on top of nixpkgs' mcp and imap-tools.
+# Read-only Proton Mail Bridge access over MCP for the assistant. The server
+# is small enough to keep here, on top of nixpkgs' mcp and imap-tools.
 {
   lib,
   python3,
