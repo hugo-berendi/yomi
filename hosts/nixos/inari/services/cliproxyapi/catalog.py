@@ -17,6 +17,7 @@ same family (opus, sonnet, ...), which supplies limits and thinking levels.
 
 import json
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 from urllib.request import Request, urlopen
@@ -130,12 +131,13 @@ def add_served(catalog, served):
     return added
 
 
-def main(output, port, key_path):
+def main(output, port, key_path, wait="0"):
     """Exit 3 when the file now offers a Claude model it did not before.
 
     The running proxy rereads the file only every three hours, and neither a
     changed file nor a changed config path makes it reload sooner (tested with
-    8.0.44), so the caller restarts it for a new model.
+    8.0.44), so the caller restarts it for a new model. "wait" gives the
+    proxy that many seconds to answer, for a run started right after it.
     """
     output = Path(output)
     try:
@@ -146,8 +148,23 @@ def main(output, port, key_path):
     if catalog is None:
         print("upstream catalog unreachable; keeping the current file", file=sys.stderr)
         return
+    deadline = time.monotonic() + int(wait)
+    while True:
+        try:
+            served = served_claude_models(port, key_path)
+            break
+        except OSError:
+            if time.monotonic() >= deadline:
+                served = None
+                break
+            time.sleep(2)
+        except ERRORS:
+            served = None
+            break
     try:
-        added = add_served(catalog, served_claude_models(port, key_path))
+        if served is None:
+            raise ValueError("the proxy did not answer")
+        added = add_served(catalog, served)
     except ERRORS as error:
         # Before the proxy is up: keep the models added last time.
         print(f"Anthropic model list unavailable ({error})", file=sys.stderr)

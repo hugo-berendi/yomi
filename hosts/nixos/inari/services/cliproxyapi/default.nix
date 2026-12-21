@@ -45,8 +45,12 @@
     name = "cliproxyapi-fetch-catalog";
     runtimeInputs = [pkgs.systemd];
     text = ''
+      wait=0
+      if [ "''${1:-}" = restart ]; then
+        wait=60
+      fi
       status=0
-      ${lib.getExe pkgs.python3} -I ${catalogScript} ${catalogFile} ${toString port} ${managementKeyPath} || status=$?
+      ${lib.getExe pkgs.python3} -I ${catalogScript} ${catalogFile} ${toString port} ${managementKeyPath} "$wait" || status=$?
       if [ "$status" = 3 ]; then
         if [ "''${1:-}" = restart ]; then
           systemctl --user try-restart cliproxyapi.service
@@ -207,14 +211,21 @@ in {
         # dnsmasq stopped 10:46:45, the wait gave up 10:50:58, dnsmasq
         # started 10:51:00). Start now and let cliproxyapi-dns-retry restart
         # the proxy once DNS answers.
-        ExecStartPost = lib.getExe (pkgs.writeShellApplication {
-          name = "cliproxyapi-check-dns";
-          runtimeInputs = [pkgs.getent pkgs.systemd];
-          text = ''
-            getent hosts raw.githubusercontent.com >/dev/null ||
-              systemctl --user start --no-block cliproxyapi-dns-retry.service
-          '';
-        });
+        ExecStartPost = [
+          (lib.getExe (pkgs.writeShellApplication {
+            name = "cliproxyapi-check-dns";
+            runtimeInputs = [pkgs.getent pkgs.systemd];
+            text = ''
+              getent hosts raw.githubusercontent.com >/dev/null ||
+                systemctl --user start --no-block cliproxyapi-dns-retry.service
+            '';
+          }))
+          # Before the start the proxy cannot ask Anthropic which Claude models
+          # exist, so a copy without them (the first start on 2026-12-22)
+          # lacked claude-opus-5-6 until the hourly run. Ask once it answers;
+          # a new model restarts it once, and that run finds nothing new.
+          "${pkgs.systemd}/bin/systemctl --user start --no-block cliproxyapi-catalog.service"
+        ];
         ExecStartPre = [
           # "-": without DNS the proxy starts on the previous copy or its
           # built-in catalog, and cliproxyapi-dns-retry restarts it later.
