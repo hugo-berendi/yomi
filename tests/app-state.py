@@ -183,7 +183,6 @@ assert set(configured) >= {
     "ntfy",
     "paperless",
     "ssh",
-    "kodama",
     "suwayomi",
 }
 assert configured["suwayomi"]["source"] == (

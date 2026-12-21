@@ -8,7 +8,6 @@
     ./qbittorrent.nix
     ./navidrome.nix
     ./spotify-sync
-    ./kodama.nix
     ./audiomuse.nix
     ./jellyseerr.nix
     ./jellyfin.nix

@@ -34,10 +34,7 @@ in
     mkdir -p "$FIXTURE/raid5pool/media/documents/documents/originals" \
       "$FIXTURE/persist/state/var/backup/postgresql" \
       "$FIXTURE/persist/state/var/backup/app-state/paperless" \
-      "$FIXTURE/persist/state/var/backup/app-state/kodama" \
       "$FIXTURE/persist/state/var/backup/app-state/suwayomi"
-    sqlite3 "$FIXTURE/persist/state/var/backup/app-state/kodama/kodama.db" \
-      'CREATE TABLE plays (id INTEGER PRIMARY KEY); INSERT INTO plays VALUES (1);'
     # A disposable database written by the same H2 engine Suwayomi bundles.
     suwayomi_h2() {
       java -Xmx128m -XX:-UsePerfData -Duser.home="$TMPDIR" -cp "$SUWAYOMI_JAR" org.h2.tools.Shell \
@@ -109,5 +106,5 @@ in
       exit 1
     fi
     test ! -e "$CACHE_DIRECTORY/work"
-    echo 'App-state, restic, PostgreSQL, Paperless and Kodama SQLite, Suwayomi H2 and Immich original recovery checks passed' > "$out"
+    echo 'App-state, restic, PostgreSQL, Paperless SQLite, Suwayomi H2 and Immich original recovery checks passed' > "$out"
   ''

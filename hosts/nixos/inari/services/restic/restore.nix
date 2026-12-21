@@ -10,7 +10,7 @@ in {
   # A repository check cannot prove that a SQL dump can actually be imported.
   # Use the production extensions, but a disposable cluster with no TCP listener.
   systemd.services.restic-offsite-restore = lib.mkIf enabled {
-    description = "Restore a B2 document, an Immich original, Paperless and Kodama SQLite, Suwayomi H2 and PostgreSQL dump";
+    description = "Restore a B2 document, an Immich original, Paperless SQLite, Suwayomi H2 and PostgreSQL dump";
     wants = ["network-online.target"];
     after = ["network-online.target" "restic-backups-offsite.service" "restic-backups-offsite-check.service"];
     restartIfChanged = false;
@@ -87,10 +87,6 @@ in {
       test "$(sqlite3 -readonly "$work/paperless.sqlite3" 'PRAGMA integrity_check')" = ok
       count=$(sqlite3 -readonly "$work/paperless.sqlite3" 'SELECT count(*) FROM documents_document')
       test "$count" -gt 0
-      restic --retry-lock=30m dump "$snapshot" /persist/state/var/backup/app-state/kodama/kodama.db > "$work/kodama.db"
-      test "$(sqlite3 -readonly "$work/kodama.db" 'PRAGMA integrity_check')" = ok
-      count=$(sqlite3 -readonly "$work/kodama.db" 'SELECT count(*) FROM plays')
-      test "$count" -gt 0
 
       # Open the restored Suwayomi library with the server's own H2 version.
       # COUNT(*) comes from table metadata, so SCRIPT TO /dev/null reads every
@@ -138,7 +134,7 @@ in {
       # An empty or truncated-but-valid SQL file must not count as recovery.
       count=$(psql -XAt --dbname=immich -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'")
       test "$count" -gt 0
-      echo "Restored one document and one Immich original, validated Paperless and Kodama SQLite and Suwayomi H2 and imported the PostgreSQL dump successfully."
+      echo "Restored one document and one Immich original, validated Paperless SQLite and Suwayomi H2 and imported the PostgreSQL dump successfully."
     '';
   };
   systemd.timers.restic-offsite-restore = lib.mkIf enabled {

@@ -64,9 +64,6 @@
     nixtop.inputs.nixpkgs.follows = "nixpkgs";
     nixtop.inputs.rust-overlay.inputs.nixpkgs.follows = "nixpkgs";
 
-    kodama.url = "git+https://git.hugo-berendi.de/hugo-berendi/kodama.git";
-    kodama.inputs.nixpkgs.follows = "nixpkgs";
-
     # Private like skills, so fetched over SSH.
     immortal-rising-farm.url = "git+ssh://forgejo@ssh.git.hugo-berendi.de/hugo-berendi/immortal-rising-farm.git";
     immortal-rising-farm.inputs.nixpkgs.follows = "nixpkgs";

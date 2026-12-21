@@ -929,26 +929,6 @@
         "type": "github"
       }
     },
-    "kodama": {
-      "inputs": {
-        "nixpkgs": [
-          "nixpkgs"
-        ]
-      },
-      "locked": {
-        "lastModified": 1794924485,
-        "narHash": "sha256-ah15o1cIl9weNfAulf8bEf95WFUzPD1yY27qEXI8EHc=",
-        "ref": "refs/heads/main",
-        "rev": "3561f7f7f353949a898703d6e3e2717faf459ed3",
-        "revCount": 11,
-        "type": "git",
-        "url": "https://git.hugo-berendi.de/hugo-berendi/kodama.git"
-      },
-      "original": {
-        "type": "git",
-        "url": "https://git.hugo-berendi.de/hugo-berendi/kodama.git"
-      }
-    },
     "llm-agents": {
       "inputs": {
         "bun2nix": "bun2nix",
@@ -1539,7 +1519,6 @@
         "hyprland": "hyprland",
         "immortal-rising-farm": "immortal-rising-farm",
         "impermanence": "impermanence",
-        "kodama": "kodama",
         "llm-agents": "llm-agents",
         "mcp-nixos": "mcp-nixos",
         "nix-flatpak": "nix-flatpak",

@@ -51,7 +51,7 @@ in {
       # own (from Spotify, against another release) split it: on 2026-11-17
       # 14 albums showed twice or more, "All Eyez on Me" four times. Changing
       # this gave the 65 songs without a MusicBrainz track ID new IDs, and
-      # with them new play counts; Kodama keeps the history. A changed PID
+      # with them new play counts. A changed PID
       # makes Navidrome rescan everything at its next start.
       PID.Album = "albumartistid,album,albumversion";
       EnableInsightsCollector = false;

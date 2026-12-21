@@ -1,7 +1,6 @@
 {config, ...}: {
   # {{{ Secrets
-  # Readable by every user, because sendmail runs as whoever sends (kodama as
-  # its own user, ZED as root), and /etc/msmtprc points each at these files.
+  # Sendmail runs as the caller, so each sender needs to read these files.
   # Nobody but sops-nix writes them.
   sops.secrets = {
     msmtp_aliases = {
