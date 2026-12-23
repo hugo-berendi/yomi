@@ -62,6 +62,11 @@
     immortal-rising-farm.url = "git+ssh://forgejo@ssh.git.hugo-berendi.de/hugo-berendi/immortal-rising-farm.git";
     immortal-rising-farm.inputs.nixpkgs.follows = "nixpkgs";
 
+    # Private like immortal-rising-farm, so fetched over SSH.
+    hakari.url = "git+ssh://forgejo@ssh.git.hugo-berendi.de/hugo-berendi/hakari.git";
+    hakari.inputs.nixpkgs.follows = "nixpkgs";
+    hakari.inputs.llm-agents.follows = "llm-agents";
+
     # No `inputs.nixpkgs.follows` on purpose: the site's node_modules is a
     # fixed-output derivation whose hash depends on the bun from the site's own
     # pinned nixpkgs, so following ours would break that hash.

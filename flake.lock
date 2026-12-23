@@ -418,6 +418,29 @@
         "type": "gitlab"
       }
     },
+    "hakari": {
+      "inputs": {
+        "llm-agents": [
+          "llm-agents"
+        ],
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798050469,
+        "narHash": "sha256-CWtX2nfQuT05AEEzK5XJ+6vnIGdtuBxQ+OLDjM/8Cfw=",
+        "ref": "refs/heads/main",
+        "rev": "c3e92b0a3f6195eb9632884231d60e2366892c20",
+        "revCount": 24,
+        "type": "git",
+        "url": "ssh://forgejo@ssh.git.hugo-berendi.de/hugo-berendi/hakari.git"
+      },
+      "original": {
+        "type": "git",
+        "url": "ssh://forgejo@ssh.git.hugo-berendi.de/hugo-berendi/hakari.git"
+      }
+    },
     "home-manager": {
       "inputs": {
         "nixpkgs": [
@@ -1400,6 +1423,7 @@
       "inputs": {
         "disko": "disko",
         "flake-parts": "flake-parts",
+        "hakari": "hakari",
         "home-manager": "home-manager",
         "hugo-berendi-de": "hugo-berendi-de",
         "hyprland": "hyprland",
