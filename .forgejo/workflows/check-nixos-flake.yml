@@ -81,7 +81,24 @@ jobs:
             echo "CACHIX_AUTH_TOKEN is not set, skipping the cache push"
             exit 0
           fi
-          for host in $HOSTS; do
+          systems=$(for host in $HOSTS; do
             nix build --accept-flake-config --no-link --print-out-paths \
               ".#checks.x86_64-linux.nixos-$host"
-          done | nix run nixpkgs#cachix -- push hugo-berendi
+          done)
+          # Anyone can read this cache, and hakari is a private benchmark whose
+          # package and source hold the hidden solutions. Leave out both and all
+          # that refers to them, inari's toplevel included; inari builds those
+          # itself (hosts/nixos/inari/auto-upgrade.nix). Written to a file first,
+          # so a failure stops the step instead of pushing everything.
+          private=$(nix eval --accept-flake-config --raw .#nixosConfigurations.inari.config \
+            --apply 'c: toString ([c.services.hakari.package] ++ c.system.extraDependencies)')
+          : >"$RUNNER_TEMP/private-paths"
+          for path in $private; do
+            nix-store --query --referrers-closure "$path" >>"$RUNNER_TEMP/private-paths"
+          done
+          grep -q -- '-hakari-' "$RUNNER_TEMP/private-paths"
+          grep -q -- '-source$' "$RUNNER_TEMP/private-paths"
+          # shellcheck disable=SC2086 # one path per word
+          nix-store --query --requisites $systems |
+            grep -vxFf "$RUNNER_TEMP/private-paths" |
+            nix run nixpkgs#cachix -- push hugo-berendi
