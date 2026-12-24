@@ -3152,6 +3152,76 @@ string
 *Declared by:*
  - [modules/nixos/nginx\.nix](../modules/nixos/nginx.nix)
 
+## yomi\.nullstart-publish\.enable
+
+Whether to enable the daily upload of queued Nullstart films to YouTube\.
+
+*Type:*
+boolean
+
+*Default:*
+
+```nix
+false
+```
+
+*Example:*
+
+```nix
+true
+```
+
+*Declared by:*
+ - [hosts/nixos/inari/services/nullstart-publish](../hosts/nixos/inari/services/nullstart-publish)
+
+## yomi\.nullstart-publish\.startDate
+
+Day 1 of the experiment\. Nothing is posted after 90 days\.
+
+*Type:*
+string matching the pattern \[0-9]{4}-\[0-9]{2}-\[0-9]{2}
+
+*Example:*
+
+```nix
+"2026-12-24"
+```
+
+*Declared by:*
+ - [hosts/nixos/inari/services/nullstart-publish](../hosts/nixos/inari/services/nullstart-publish)
+
+## yomi\.nullstart-publish\.time
+
+Local time of the daily upload\.
+
+*Type:*
+string matching the pattern \[0-2]\[0-9]:\[0-5]\[0-9]
+
+*Default:*
+
+```nix
+"18:00"
+```
+
+*Declared by:*
+ - [hosts/nixos/inari/services/nullstart-publish](../hosts/nixos/inari/services/nullstart-publish)
+
+## yomi\.nullstart-publish\.visibility
+
+Visibility of new uploads\.
+
+*Type:*
+one of “private”, “unlisted”, “public”
+
+*Default:*
+
+```nix
+"private"
+```
+
+*Declared by:*
+ - [hosts/nixos/inari/services/nullstart-publish](../hosts/nixos/inari/services/nullstart-publish)
+
 ## yomi\.persistence\.enable
 
 Whether to enable system persistence\.

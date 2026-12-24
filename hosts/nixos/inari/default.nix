@@ -29,6 +29,11 @@
   yomi.diabetes.enable = true;
   # The imported weeks were checked against Glooko's CGM web summary.
   yomi.diabetes.weeklyEmailEnable = true;
+  yomi.nullstart-publish = {
+    enable = true;
+    startDate = "2026-12-25";
+    visibility = "public";
+  };
   yomi.machine.interactible = true;
   yomi.containers.enable = true;
   yomi.postgres.enable = true;
