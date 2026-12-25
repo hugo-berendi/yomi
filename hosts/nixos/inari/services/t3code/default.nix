@@ -10,6 +10,7 @@
   # Forge CLIs t3code's Forgejo/Gitea integration looks for. tea needs 0.16+, stable has 0.14.
   forgeClis = [upkgs.forgejo-cli upkgs.tea];
   package = import ../../../../../pkgs/t3code-tools.nix {inherit pkgs inputs;};
+  agentTools = import ../../../../../home/features/cli/ai/agent-tools.nix pkgs;
 in {
   # {{{ Ports
   yomi.ports = {
@@ -22,7 +23,7 @@ in {
     user = pilot;
     inherit port;
     providerPackages = package.providers;
-    extraPackages = [package] ++ forgeClis;
+    extraPackages = [package] ++ forgeClis ++ agentTools;
     memory.enable = true;
     oidc = {
       enable = true;
