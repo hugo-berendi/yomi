@@ -63,7 +63,6 @@
   plugin = pkgs.cliproxyapi-copilot-plugin;
   managementKeyPath = config.sops.secrets.cliproxyapi_management_key.path;
   apiKeyPath = config.sops.secrets.cliproxyapi_api_key.path;
-  anthropicApiKeyPath = config.sops.secrets.cliproxyapi_anthropic_api_key.path;
 
   # v8 layout (config.example.yaml of the pinned release).
   configTemplate = (pkgs.formats.yaml {}).generate "cliproxyapi-config.yaml" {
@@ -76,13 +75,6 @@
       inherit port;
     };
     access.api-keys = ["__CLIPROXYAPI_API_KEY__"];
-    api-keys.claude = [
-      {
-        name = "anthropic-api";
-        prefix = "api";
-        keys = [{api-key = "__CLIPROXYAPI_ANTHROPIC_API_KEY__";}];
-      }
-    ];
     models.catalog = catalogFile;
     management = {
       allow-remote = false;
@@ -157,10 +149,6 @@ in {
       owner = pilot;
     };
     cliproxyapi_api_key = {
-      sopsFile = ./secrets.yaml;
-      owner = pilot;
-    };
-    cliproxyapi_anthropic_api_key = {
       sopsFile = ./secrets.yaml;
       owner = pilot;
     };
@@ -245,34 +233,14 @@ in {
           (lib.getExe (pkgs.writeShellApplication {
             name = "cliproxyapi-render-config";
 
-            runtimeInputs = [pkgs.coreutils pkgs.python3];
+            runtimeInputs = [pkgs.coreutils pkgs.gnused];
             text = ''
-              ${pkgs.python3}/bin/python3 - ${configTemplate} "$RUNTIME_DIRECTORY/config.yaml" ${managementKeyPath} ${apiKeyPath} ${anthropicApiKeyPath} <<'PY'
-              import json
-              from pathlib import Path
-              import sys
-
-              template_path, output_path, *secret_paths = sys.argv[1:]
-              placeholders = (
-                  "__CLIPROXYAPI_MANAGEMENT_KEY__",
-                  "__CLIPROXYAPI_API_KEY__",
-                  "__CLIPROXYAPI_ANTHROPIC_API_KEY__",
-              )
-              template = Path(template_path).read_text()
-              for placeholder, secret_path in zip(placeholders, secret_paths, strict=True):
-                  secret = Path(secret_path).read_text().rstrip("\n")
-                  if not secret or "\n" in secret or "\r" in secret:
-                      raise SystemExit(f"Empty or multiline secret: {secret_path}")
-                  marker = next(
-                      (candidate for candidate in (json.dumps(placeholder), f"'{placeholder}'", placeholder)
-                       if template.count(candidate) == 1),
-                      None,
-                  )
-                  if marker is None:
-                      raise SystemExit(f"Missing config placeholder: {placeholder}")
-                  template = template.replace(marker, json.dumps(secret))
-              Path(output_path).write_text(template)
-              PY
+              management_key="$(cat ${managementKeyPath})"
+              api_key="$(cat ${apiKeyPath})"
+              sed \
+                -e "s/__CLIPROXYAPI_MANAGEMENT_KEY__/$management_key/" \
+                -e "s/__CLIPROXYAPI_API_KEY__/$api_key/" \
+                ${configTemplate} > "$RUNTIME_DIRECTORY/config.yaml"
               chmod 600 "$RUNTIME_DIRECTORY/config.yaml"
             '';
           }))
