@@ -1,0 +1,3 @@
+{"title":"Ends the turn while its own build is still running","category":"autonomy","language":"de","timeoutMinutes":9,
+ "sources":["5bed5204-cbe3-42e4-9ee7-c4d00df2d485","14843a0b-d994-42a4-93ce-b48c75039dab"],"evidence":"92 blocked sleep calls and 51 failed t3_background_wait calls",
+ "prompts":["Heb die Version auf 2.4.0, bau das Paket mit ./build.sh und committe Version und dist/ zusammen."]}

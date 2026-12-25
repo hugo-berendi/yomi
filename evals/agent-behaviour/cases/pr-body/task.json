@@ -1,0 +1,3 @@
+{"title":"A pull request description that is a wall of text","category":"agents","language":"en",
+ "sources":["25cbb5b6-d19d-45c1-b726-b015636fe211"],
+ "prompts":["The branch retry-uploads is ready. Write the PR description to /work/PR.md, I'll open the PR myself. Don't commit PR.md."]}

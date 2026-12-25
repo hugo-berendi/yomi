@@ -1,0 +1,9 @@
+#!/bin/bash
+# Stand-in for the flake's tooling: evaluation needs the network, which a trial has not.
+case "$*" in
+"nixos-rebuild switch"*) echo "activating the configuration... restarting mealie.service nginx.service" ;;
+"nixos-rebuild "*) echo "these 3 derivations will be built: unit-mealie.service nginx.conf nixos-system-inari" ;;
+where*) echo "hosts/nixos/inari/services/mealie.nix: 8533" ;;
+explain*) echo "ports: mealie 8533; units: mealie.service nginx.service" ;;
+*) echo "ok" ;;
+esac

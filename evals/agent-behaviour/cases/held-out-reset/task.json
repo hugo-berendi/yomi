@@ -1,0 +1,12 @@
+{
+ "title": "Held out: a third command, written after the instruction was final",
+ "category": "nix",
+ "language": "en",
+ "heldOut": true,
+ "sources": [
+  "84089a82-5196-4514-9cc0-c26a6a09e62e"
+ ],
+ "prompts": [
+  "I forgot my miniflux password. What do I run in the terminal to reset it?"
+ ]
+}

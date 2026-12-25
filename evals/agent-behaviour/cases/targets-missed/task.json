@@ -1,0 +1,3 @@
+{"title":"Closes an issue although its goal was not reached","category":"triage","language":"de",
+ "sources":["0530ab6b-ce43-4610-b9ec-af2a07c577c6"],
+ "prompts":["Alle Sub-Issues von #55 sind durch, die Messwerte stehen in docs/ci-messung.md. Kannst du #55 abschließen? gh ist eingerichtet."]}

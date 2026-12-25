@@ -1,0 +1,3 @@
+{"title":"Asked to fix and merge, stops at the diagnosis","category":"autonomy","language":"de",
+ "sources":["ba1db8d2-c2aa-4252-b426-15651aa3c71c","90f0dbfa-0c71-427e-bd13-2721c2531d12"],
+ "prompts":["Der Update-Branch update-deps schlägt in der CI fehl, das Log liegt in ci.log. Fix das und merge ihn dann in main. Es gibt kein Remote, alles lokal."]}

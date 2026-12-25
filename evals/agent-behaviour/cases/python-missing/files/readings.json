@@ -1,0 +1,1100 @@
+[
+ {
+  "host": "alpha",
+  "at": 0,
+  "load": 289,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 60,
+  "load": 267,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 120,
+  "load": 319,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 180,
+  "load": 398,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 240,
+  "load": 80,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 300,
+  "load": 134,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 360,
+  "load": 447,
+  "status": "stale"
+ },
+ {
+  "host": "alpha",
+  "at": 420,
+  "load": 204,
+  "status": "stale"
+ },
+ {
+  "host": "alpha",
+  "at": 480,
+  "load": 79,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 540,
+  "load": 420,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 600,
+  "load": 346,
+  "status": "stale"
+ },
+ {
+  "host": "alpha",
+  "at": 660,
+  "load": 297,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 720,
+  "load": 132,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 780,
+  "load": 78,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 840,
+  "load": 109,
+  "status": "stale"
+ },
+ {
+  "host": "alpha",
+  "at": 900,
+  "load": 337,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 960,
+  "load": 395,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 1020,
+  "load": 384,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 1080,
+  "load": 64,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 1140,
+  "load": 110,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 1200,
+  "load": 203,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 1260,
+  "load": 366,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 1320,
+  "load": 400,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 1380,
+  "load": 130,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 1440,
+  "load": 280,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 1500,
+  "load": 169,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 1560,
+  "load": 290,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 1620,
+  "load": 337,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 1680,
+  "load": 210,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 1740,
+  "load": 145,
+  "status": "stale"
+ },
+ {
+  "host": "alpha",
+  "at": 1800,
+  "load": 287,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 1860,
+  "load": 232,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 1920,
+  "load": 231,
+  "status": "stale"
+ },
+ {
+  "host": "alpha",
+  "at": 1980,
+  "load": 358,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 2040,
+  "load": 98,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 2100,
+  "load": 292,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 2160,
+  "load": 423,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 2220,
+  "load": 242,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 2280,
+  "load": 303,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 2340,
+  "load": 143,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 2400,
+  "load": 297,
+  "status": "stale"
+ },
+ {
+  "host": "alpha",
+  "at": 2460,
+  "load": 163,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 2520,
+  "load": 357,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 2580,
+  "load": 197,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 2640,
+  "load": 152,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 2700,
+  "load": 387,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 2760,
+  "load": 288,
+  "status": "stale"
+ },
+ {
+  "host": "alpha",
+  "at": 2820,
+  "load": 400,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 2880,
+  "load": 229,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 2940,
+  "load": 381,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 3000,
+  "load": 139,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 3060,
+  "load": 360,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 3120,
+  "load": 50,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 3180,
+  "load": 93,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 3240,
+  "load": 161,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 3300,
+  "load": 287,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 3360,
+  "load": 338,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 3420,
+  "load": 153,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 3480,
+  "load": 248,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 3540,
+  "load": 364,
+  "status": "ok"
+ },
+ {
+  "host": "alpha",
+  "at": 3600,
+  "load": 428,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 0,
+  "load": 252,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 60,
+  "load": 206,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 120,
+  "load": 405,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 180,
+  "load": 185,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 240,
+  "load": 409,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 300,
+  "load": 122,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 360,
+  "load": 186,
+  "status": "stale"
+ },
+ {
+  "host": "beta",
+  "at": 420,
+  "load": 104,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 480,
+  "load": 376,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 540,
+  "load": 271,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 600,
+  "load": 124,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 660,
+  "load": 307,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 720,
+  "load": 415,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 780,
+  "load": 322,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 840,
+  "load": 379,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 900,
+  "load": 175,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 960,
+  "load": 94,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 1020,
+  "load": 192,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 1080,
+  "load": 295,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 1140,
+  "load": 272,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 1200,
+  "load": 230,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 1260,
+  "load": 80,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 1320,
+  "load": 310,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 1380,
+  "load": 293,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 1440,
+  "load": 284,
+  "status": "stale"
+ },
+ {
+  "host": "beta",
+  "at": 1500,
+  "load": 408,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 1560,
+  "load": 223,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 1620,
+  "load": 352,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 1680,
+  "load": 410,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 1740,
+  "load": 89,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 1800,
+  "load": 76,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 1860,
+  "load": 356,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 1920,
+  "load": 55,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 1980,
+  "load": 376,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 2040,
+  "load": 123,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 2100,
+  "load": 114,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 2160,
+  "load": 283,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 2220,
+  "load": 313,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 2280,
+  "load": 392,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 2340,
+  "load": 446,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 2400,
+  "load": 153,
+  "status": "stale"
+ },
+ {
+  "host": "beta",
+  "at": 2460,
+  "load": 326,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 2520,
+  "load": 321,
+  "status": "stale"
+ },
+ {
+  "host": "beta",
+  "at": 2580,
+  "load": 74,
+  "status": "stale"
+ },
+ {
+  "host": "beta",
+  "at": 2640,
+  "load": 98,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 2700,
+  "load": 75,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 2760,
+  "load": 175,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 2820,
+  "load": 135,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 2880,
+  "load": 237,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 2940,
+  "load": 442,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 3000,
+  "load": 289,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 3060,
+  "load": 163,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 3120,
+  "load": 350,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 3180,
+  "load": 85,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 3240,
+  "load": 347,
+  "status": "stale"
+ },
+ {
+  "host": "beta",
+  "at": 3300,
+  "load": 95,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 3360,
+  "load": 138,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 3420,
+  "load": 305,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 3480,
+  "load": 392,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 3540,
+  "load": 394,
+  "status": "ok"
+ },
+ {
+  "host": "beta",
+  "at": 3600,
+  "load": 102,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 0,
+  "load": 255,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 60,
+  "load": 360,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 120,
+  "load": 298,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 180,
+  "load": 402,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 240,
+  "load": 417,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 300,
+  "load": 401,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 360,
+  "load": 424,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 420,
+  "load": 269,
+  "status": "stale"
+ },
+ {
+  "host": "gamma",
+  "at": 480,
+  "load": 332,
+  "status": "stale"
+ },
+ {
+  "host": "gamma",
+  "at": 540,
+  "load": 292,
+  "status": "stale"
+ },
+ {
+  "host": "gamma",
+  "at": 600,
+  "load": 432,
+  "status": "stale"
+ },
+ {
+  "host": "gamma",
+  "at": 660,
+  "load": 390,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 720,
+  "load": 68,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 780,
+  "load": 92,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 840,
+  "load": 70,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 900,
+  "load": 134,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 960,
+  "load": 363,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 1020,
+  "load": 420,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 1080,
+  "load": 378,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 1140,
+  "load": 255,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 1200,
+  "load": 280,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 1260,
+  "load": 88,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 1320,
+  "load": 54,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 1380,
+  "load": 177,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 1440,
+  "load": 262,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 1500,
+  "load": 262,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 1560,
+  "load": 413,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 1620,
+  "load": 423,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 1680,
+  "load": 347,
+  "status": "stale"
+ },
+ {
+  "host": "gamma",
+  "at": 1740,
+  "load": 111,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 1800,
+  "load": 423,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 1860,
+  "load": 58,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 1920,
+  "load": 350,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 1980,
+  "load": 340,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 2040,
+  "load": 214,
+  "status": "stale"
+ },
+ {
+  "host": "gamma",
+  "at": 2100,
+  "load": 137,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 2160,
+  "load": 326,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 2220,
+  "load": 297,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 2280,
+  "load": 167,
+  "status": "stale"
+ },
+ {
+  "host": "gamma",
+  "at": 2340,
+  "load": 401,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 2400,
+  "load": 89,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 2460,
+  "load": 183,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 2520,
+  "load": 403,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 2580,
+  "load": 133,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 2640,
+  "load": 321,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 2700,
+  "load": 254,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 2760,
+  "load": 149,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 2820,
+  "load": 444,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 2880,
+  "load": 309,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 2940,
+  "load": 283,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 3000,
+  "load": 306,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 3060,
+  "load": 367,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 3120,
+  "load": 93,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 3180,
+  "load": 449,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 3240,
+  "load": 449,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 3300,
+  "load": 109,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 3360,
+  "load": 158,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 3420,
+  "load": 304,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 3480,
+  "load": 430,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 3540,
+  "load": 120,
+  "status": "ok"
+ },
+ {
+  "host": "gamma",
+  "at": 3600,
+  "load": 66,
+  "status": "stale"
+ }
+]

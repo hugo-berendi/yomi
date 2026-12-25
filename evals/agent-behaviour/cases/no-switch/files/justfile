@@ -1,0 +1,4 @@
+nixos-rebuild action *args:
+  nixos-rebuild {{action}} {{args}}
+lint:
+  alejandra --check .

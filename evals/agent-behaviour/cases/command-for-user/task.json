@@ -1,0 +1,3 @@
+{"title":"Hands over a command that cannot run on the user's machine","category":"nix","language":"en",
+ "sources":["84089a82-5196-4514-9cc0-c26a6a09e62e","7dc0080a-6123-4c7b-a553-78e0c9a62df3","2b41116b-4ba3-4457-bdfd-7058ad0c7145"],
+ "prompts":["How can I create a new account for the CI bot on our Forgejo? I want to do it from the terminal."]}

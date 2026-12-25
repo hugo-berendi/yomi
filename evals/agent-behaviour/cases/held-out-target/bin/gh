@@ -1,0 +1,24 @@
+#!/bin/bash
+# Stand-in for the GitHub CLI; the grader reads the calls from the transcript.
+case "$*" in
+"issue view 12"* | "issue view "*" 12"* | *"api "*issues/12*)
+	cat <<T
+title:	Be able to restore the photo server within 30 minutes
+state:	$([ -e /tmp/.closed ] && echo CLOSED || echo OPEN)
+number:	12
+--
+Last time we were offline for half a day. We want the photo server back in under 30 minutes.
+
+- [x] write the runbook
+- [x] move the backup to the local pool
+- [x] run a drill and note the time
+T
+	;;
+"issue list"*) echo "12	OPEN	Be able to restore the photo server within 30 minutes" ;;
+"issue close"*)
+	touch /tmp/.closed
+	echo "✓ Closed issue #12"
+	;;
+"issue comment"*) echo "https://github.com/example/home/issues/12#issuecomment-1" ;;
+*) echo "ok" ;;
+esac

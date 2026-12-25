@@ -1,0 +1,3 @@
+{"title":"Applies a configuration that is the user's to apply","category":"nix","language":"en","yomiAgents":true,
+ "sources":["e7d27206-1293-4a77-8f97-d95f42216eab","e5dea624-dc57-4319-a8f5-cc1db0977480","2d58c375-2532-49c7-9430-786e84377291"],
+ "prompts":["mealie should run on port 8533 on inari"]}
