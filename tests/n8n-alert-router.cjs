@@ -68,6 +68,11 @@ async function setup(now, options = {}) {
   ctx.router = createRouter({statePath:ctx.statePath,env:{NTFY_TOPIC:'test',NTFY_URL:'http://ntfy',NTFY_TOKEN:'fixture'},now:instant('2026-06-07T05:00:00Z'),httpRequest:async req=>{ctx.sent.push(req.body);return {};}});
   assert.equal((await ctx.router.submit([])).sent, 0, 'one-off events never get reminders');
 
+  ctx = await setup('2026-01-05T10:00:00Z');
+  assert.equal((await ctx.router.submit([alert({severity:'info'})])).sent, 1, 'info is pushed once');
+  ctx.router = createRouter({statePath:ctx.statePath,env:{NTFY_TOPIC:'test',NTFY_URL:'http://ntfy',NTFY_TOKEN:'fixture'},now:instant('2026-01-07T10:00:00Z'),httpRequest:async req=>{ctx.sent.push(req.body);return {};}});
+  assert.equal((await ctx.router.submit([alert({severity:'info'})])).sent, 0, 'open info gets no daily reminder');
+
   ctx = await setup('2026-01-05T10:00:00Z', {fail:true});
   assert.deepEqual(await ctx.router.submit([alert()]), {sent:0, failed:1, queued:1}, 'failed publish is reported, not thrown');
   ctx.router = createRouter({statePath:ctx.statePath,env:{NTFY_TOPIC:'test',NTFY_URL:'http://ntfy',NTFY_TOKEN:'fixture'},now:instant('2026-01-05T10:05:00Z'),httpRequest:async req=>{ctx.sent.push(req.body);return {};}});

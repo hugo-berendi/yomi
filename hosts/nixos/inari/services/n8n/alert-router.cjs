@@ -322,7 +322,8 @@ function createRouter({
       const alert = entry.alert;
       const ntfy = entry.ntfy;
       const resolved = alert.status === 'resolved';
-      const reminder = alert.kind !== 'event' && !resolved && !ntfy.absorbedBy
+      // An info is worth one push; only problems are worth repeating.
+      const reminder = alert.kind !== 'event' && alert.severity !== 'info' && !resolved && !ntfy.absorbedBy
         && ntfy.lastSent && timestamp - ntfy.lastSent >= DAY;
       if (!(ntfy.pending || reminder) || inflight.has(fingerprint)) continue;
       if (quiet && (resolved || alert.severity !== 'critical')) continue;
