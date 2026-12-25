@@ -14,8 +14,11 @@
   summary,
   # A query that returns nothing means "fine" for most rules here.
   noDataState ? "OK",
+  # How long the rule stays firing after its condition clears, so a fault that
+  # comes and goes is one incident instead of a push for each swing.
+  keepFiringFor ? "0s",
 }: {
-  inherit uid title for noDataState;
+  inherit uid title for noDataState keepFiringFor;
   condition = "C";
   data = [
     {

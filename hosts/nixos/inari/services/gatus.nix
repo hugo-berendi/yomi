@@ -53,6 +53,11 @@ in {
     authentication = "none";
   };
   # }}}
+  # The probes that leave the house. While the way to the Fritzbox is bad they
+  # fail together, and the service-status workflow holds them back.
+  services.n8n.environment.GATUS_REMOTE_ENDPOINTS =
+    lib.concatStringsSep "," (["Infrastructure/ebisu"]
+      ++ map (e: "${e.monitor.group}/${e.monitor.name}") (lib.filter (e: e.enable && e.monitor.enable) exposed));
   services.nginx.virtualHosts.${config.yomi.web.at.status.host}.locations."= /metrics".return = "404";
   services.prometheus.scrapeConfigs = [
     {

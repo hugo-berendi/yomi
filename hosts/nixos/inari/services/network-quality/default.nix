@@ -18,6 +18,9 @@
     ebisu = inventory.ebisu.ipv4;
   };
   metricsDir = "/var/lib/restic-metrics";
+  # Everything beyond the Fritzbox is as bad as the way to it, so the internet
+  # rules stay quiet while the LAN rule below reports the fault.
+  unlessLanFault = ''unless on() (max(max_over_time(yomi:network_loss_ratio{target="fritzbox"}[1h])) > 0.05)'';
 in {
   # {{{ Latency and loss
   yomi.ports.prometheus-smokeping-exporter = 8466;
@@ -77,6 +80,7 @@ in {
           title = "Packet loss to the Fritzbox";
           expr = ''yomi:network_loss_ratio{target="fritzbox"} > bool 0.05'';
           for = "5m";
+          keepFiringFor = "1h";
           severity = "critical";
           summary = "More than 5% of pings to the Fritzbox get no answer. The problem is in the LAN: cable, switch or the Fritzbox itself.";
         }
@@ -99,16 +103,20 @@ in {
         {
           uid = "inari-internet-loss";
           title = "Packet loss to the internet";
-          expr = ''max(yomi:network_loss_ratio{target!="fritzbox"}) > bool 0.02'';
+          # The least affected target: a single one can lose every ping for
+          # hours while the others answer.
+          expr = ''min(yomi:network_loss_ratio{target!="fritzbox"}) > bool 0.02 ${unlessLanFault}'';
           for = "15m";
+          keepFiringFor = "1h";
           severity = "warning";
           summary = "More than 2% packet loss to the internet for 15 minutes while the LAN is fine.";
         }
         {
           uid = "inari-internet-latency";
           title = "Internet latency high";
-          expr = ''max(yomi:network_latency_seconds{target=~"quad9|cloudflare"}) > bool 0.1'';
+          expr = ''max(yomi:network_latency_seconds{target=~"quad9|cloudflare"}) > bool 0.1 ${unlessLanFault}'';
           for = "15m";
+          keepFiringFor = "1h";
           severity = "warning";
           summary = "Round trips to Quad9 or Cloudflare took over 100 ms for 15 minutes.";
         }
