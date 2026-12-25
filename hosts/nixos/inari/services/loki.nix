@@ -16,6 +16,12 @@
       # Alloy, Grafana and the watchdog all run locally. Loki has no login.
       server.http_listen_address = "127.0.0.1";
       server.grpc_listen_address = "127.0.0.1";
+      # The queriers return results to the frontend at the address it
+      # advertises, which defaults to br0's. Nothing listens there since gRPC
+      # is on loopback only, and every query then hangs until it times out
+      # while /ready stays 200. common.instance_addr does not work here: a
+      # common block moves the rings without a kvstore to Consul.
+      frontend.address = "127.0.0.1";
       auth_enabled = false;
 
       ingester = {
