@@ -58,6 +58,31 @@ in {
         fi
         exec ${pkg}/bin/claude "$@"
       '';
+    claudeApi = pkg: models:
+      pkgs.writeShellApplication {
+        name = "claude-api";
+        text = ''
+          ${probe}
+          if [[ -z "$key" ]]; then
+            echo "CLIProxyAPI is unavailable; claude-api requires the Anthropic API route." >&2
+            exit 1
+          fi
+          if ! settings="$(printf '%s' "$inventory" | ${pkgs.jq}/bin/jq -ce '
+            {availableModels: ([.data[] | select(.owned_by == "anthropic" and (.id | startswith("api/"))) | .id] | unique)}
+            | select(.availableModels | length > 0)
+          ')"; then
+            echo "CLIProxyAPI exposes no Anthropic API models." >&2
+            exit 1
+          fi
+          export ANTHROPIC_BASE_URL="${url}" ANTHROPIC_AUTH_TOKEN="$key"
+          export ANTHROPIC_MODEL="api/${models.main}"
+          export ANTHROPIC_DEFAULT_OPUS_MODEL="api/${models.main}"
+          export ANTHROPIC_DEFAULT_SONNET_MODEL="api/${models.review}"
+          export ANTHROPIC_DEFAULT_HAIKU_MODEL="api/${models.cheap}"
+          export ANTHROPIC_SMALL_FAST_MODEL="$ANTHROPIC_DEFAULT_HAIKU_MODEL"
+          exec ${pkg}/bin/claude --settings "$settings" "$@"
+        '';
+      };
     # Codex keeps sending its own ChatGPT login, which the proxy ignores; the
     # proxy accepts its key from X-Api-Key alongside it
     # (internal/access/config_access/provider.go).

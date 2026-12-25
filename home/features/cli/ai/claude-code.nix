@@ -8,6 +8,7 @@
   foundryResource = import ./foundry.nix;
   models = config.yomi.ai.models.claude;
   claudeCode = import ./claude-code-package.nix {inherit inputs pkgs;};
+  subscriptionProxy = (import ./subscription-proxy.nix).wrap pkgs;
   foundry = pkgs.writeShellApplication {
     name = "claude-foundry";
     runtimeInputs = [pkgs.coreutils];
@@ -51,7 +52,8 @@
   });
 in {
   home.packages = [
-    (((import ./subscription-proxy.nix).wrap pkgs).claude claudeCode)
+    (subscriptionProxy.claude claudeCode)
+    (subscriptionProxy.claudeApi claudeCode models)
     foundry
     sandboxedTest
   ];
