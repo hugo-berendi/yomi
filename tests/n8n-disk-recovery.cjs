@@ -25,5 +25,7 @@ async function run(metrics, fail = false) {
   assert.equal(projection.json.resolved, false);
   const replacement = await run([series('smart_status', 1),series('wear_pct', 1),series('wear_per_day', 0)]);
   assert(replacement.some(a => a.json.fingerprint === projection.json.fingerprint && a.json.resolved), 'recovered projection stops daily reminders');
+  // NVMe drives also export their limits as temperature series.
+  assert.match(code, /smartctl_device_temperature\{temperature_type="current"\}/, 'only the measured temperature is compared');
   console.log('disk alerts: Prometheus and wear-projection recoveries passed');
 })().catch(error => {console.error(error);process.exitCode=1;});
