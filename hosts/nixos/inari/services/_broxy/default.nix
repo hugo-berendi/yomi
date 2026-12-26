@@ -35,6 +35,8 @@ in {
     broxy-api = 8530;
     broxy = 8531;
     broxy-core = 8532;
+    broxy-protocol = 8533;
+    broxy-queue = 8534;
   };
 
   services.broxy = {
@@ -50,10 +52,38 @@ in {
     credentialsDir = "${user.home}/.cli-proxy-api";
     # CLIProxyAPI refreshes this directory. Broxy reads it without refreshing.
     ownLogins = false;
-    fallback = "http://127.0.0.1:${toString ports.cliproxyapi}";
+    protocolPort = ports.broxy-protocol;
+    queuePort = ports.broxy-queue;
+    managementKeyFile = config.sops.secrets.cliproxyapi_management_key.path;
+    prometheus.enable = true;
+    history.prometheus = {
+      enable = true;
+      url = "http://127.0.0.1:${toString ports.prometheus}";
+      # Match the provider, priority and series names in cliproxyapi/usage.py.
+      accounts = [
+        {
+          provider = "claude";
+          priority = 10;
+          label = "Claude Stamm Phoenix";
+        }
+        {
+          provider = "claude";
+          priority = 0;
+          label = "Claude Work";
+        }
+        {
+          provider = "codex";
+          priority = 10;
+          label = "ChatGPT Stamm Phoenix";
+        }
+        {
+          provider = "codex";
+          priority = 0;
+          label = "ChatGPT Personal";
+        }
+      ];
+    };
   };
-
-  systemd.services.broxy.unitConfig.RequiresMountsFor = [config.services.broxy.credentialsDir];
 
   yomi.persistence.at.state.apps.broxy.directories = [
     {
@@ -76,23 +106,6 @@ in {
       description = "Subscription usage and limits";
     };
   };
-
-  services.prometheus.scrapeConfigs = [
-    {
-      job_name = "broxy";
-      scrape_interval = "15s";
-      static_configs = [{targets = ["127.0.0.1:${toString ports.broxy}"];}];
-      # Broxy exports the legacy metric names. Keep the two data sources distinct while both run.
-      metric_relabel_configs = [
-        {
-          source_labels = ["__name__"];
-          target_label = "__name__";
-          regex = "cliproxyapi_(.*)";
-          replacement = "broxy_\${1}";
-        }
-      ];
-    }
-  ];
 
   environment.systemPackages = [canary];
 }
