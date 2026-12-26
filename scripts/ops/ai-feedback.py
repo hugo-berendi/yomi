@@ -163,7 +163,10 @@ def delegated_worker_metrics(db, start, end):
         except (TypeError, ValueError):
             return None, None
         tool_name = payload.get("toolName")
-        if not isinstance(tool_name, str) or tool_name.rsplit("__", 1)[-1] != "delegate_task":
+        if (
+            not isinstance(tool_name, str)
+            or tool_name.rsplit("__", 1)[-1] != "delegate_task"
+        ):
             continue
         tool_input = payload.get("input")
         if isinstance(tool_input, str):

@@ -265,12 +265,8 @@ class FeedbackTest(unittest.TestCase):
 
         report = self.build()
         metrics = {entry["label"]: entry for entry in report["metrics"]}
-        self.assertEqual(
-            metrics["Repeated worker briefs"]["value"], 1
-        )
-        self.assertEqual(
-            metrics["Review rounds beyond two"]["value"], 1
-        )
+        self.assertEqual(metrics["Repeated worker briefs"]["value"], 1)
+        self.assertEqual(metrics["Review rounds beyond two"]["value"], 1)
         self.assertIsNone(metrics["Unresolved checks"]["value"])
         self.assertIsNone(metrics["Premature completion candidates"]["value"])
         serialized = json.dumps(report)
