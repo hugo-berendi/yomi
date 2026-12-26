@@ -8,10 +8,13 @@ roles. Honor requested models and effort. Report unavailable choices.
 - Lookups and logs → @claude.cheap@ low, medium for synthesis.
 - Bounded edits and tests → @claude.review@ or @codex.cheap@ low to medium.
   Prefer Sol for shell work and Sol medium for independent review.
-- Substantial independent work → @claude.main@ low to medium.
+- Independent investigation → @codex.investigator@ medium. For difficult
+  independent design work use @claude.main@ low to medium.
 - Use Copilot Auto only on explicit request, for read-only work.
 
 Give each worker a distinct scope, relevant paths and an acceptance check.
 Preserve permissions and keep secrets out of briefs. Avoid nested delegation
-and duplicate runs. Ask for concise evidence and open questions. The lead
+and duplicate runs. Check evidence before acting on reviews. Recheck concrete
+risks, then stop when only speculative findings remain. On failure separate
+missing access or quota from reasoning gaps before escalating. The lead
 owns architecture, security, difficult diagnosis and final verification.

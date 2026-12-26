@@ -128,6 +128,7 @@ in {
       };
       codex = {
         cheap = lib.mkDefault "gpt-6.2-sol";
+        investigator = lib.mkDefault "gpt-6-luna";
         cheapEffort = lib.mkDefault "medium";
       };
       opencode.main = lib.mkDefault "openai/gpt-5.3-codex";
