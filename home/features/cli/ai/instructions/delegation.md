@@ -1,26 +1,17 @@
 ## Delegation on Inari
 
-Keep the selected lead model. Handle trivial or dependent steps directly.
-Offload independent work, especially long reads. In T3 use its live catalog
-and orchestration rules. Use delegate_task across providers.
+Keep the selected lead. Delegate independent work when it saves time or
+isolates a review. Handle small or dependent steps directly. In T3 check
+the live catalog and follow its orchestration rules. Elsewhere use native
+roles. Honor requested models and effort. Report unavailable choices.
 
-- Lookups, logs and extraction → @claude.cheap@ low, medium for synthesis.
+- Lookups and logs → @claude.cheap@ low, medium for synthesis.
 - Bounded edits and tests → @claude.review@ or @codex.cheap@ low to medium.
-  Prefer Sol for shell-heavy work. Independent code review → Sol medium.
-- Architecture, security, hard diagnosis and final verification stay with
-  the lead. Use @claude.main@ medium to high for substantial independent work.
+  Prefer Sol for shell work and Sol medium for independent review.
+- Substantial independent work → @claude.main@ low to medium.
+- Use Copilot Auto only on explicit request, for read-only work.
 
-Additional T3 options on Inari, when available. Avoid duplicate runs.
-- Antigravity (@antigravity.worker@) → thought_level low for simple lookups,
-  medium for focused tests, small edits with clear checks or a second opinion.
-  Verify source locations before citing them.
-- Copilot Auto (acpRegistry_copilot, @copilot.router@) → read-only lookups
-  or a focused second opinion when the underlying model may vary.
-  Skip for edits or a required model.
-
-Outside T3 use the matching native role when available. Respect explicit
-model and effort requests. Report unavailable choices without silently
-substituting. Give each worker only the relevant context, skills, scope
-and acceptance check. Preserve permissions, keep secrets out of briefs
-and avoid nested work. Ask for concise
-evidence and unresolved issues. Verify consequential claims yourself.
+Give each worker a distinct scope, relevant paths and an acceptance check.
+Preserve permissions and keep secrets out of briefs. Avoid nested delegation
+and duplicate runs. Ask for concise evidence and open questions. The lead
+owns architecture, security, difficult diagnosis and final verification.

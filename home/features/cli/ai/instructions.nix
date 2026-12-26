@@ -115,9 +115,15 @@ in {
 
   config = {
     yomi.ai.models = {
-      claude = {
+      # Foundry deployments are provisioned independently of the T3 catalog.
+      foundry = {
         main = lib.mkDefault "claude-opus-5-5";
         review = lib.mkDefault "claude-sonnet-5-5";
+        cheap = lib.mkDefault "claude-haiku-5-5";
+      };
+      claude = {
+        main = lib.mkDefault "claude-opus-5-6";
+        review = lib.mkDefault "claude-sonnet-5-6";
         cheap = lib.mkDefault "claude-haiku-5-5";
       };
       codex = {

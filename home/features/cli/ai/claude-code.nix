@@ -6,7 +6,7 @@
   ...
 }: let
   foundryResource = import ./foundry.nix;
-  models = config.yomi.ai.models.claude;
+  models = config.yomi.ai.models.foundry;
   claudeCode = import ./claude-code-package.nix {inherit inputs pkgs;};
   foundry = pkgs.writeShellApplication {
     name = "claude-foundry";

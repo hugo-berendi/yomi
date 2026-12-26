@@ -5,14 +5,12 @@
   evidence of success internally. Check the actual app, repo and host.
   Inari is headless. Hugo's Windows desktop is Tsukuyomi. Ask one focused
   question only for consequential ambiguity you cannot resolve.
-- Answer a question first and change nothing for it. Don't turn “is it
-  possible” into a job or a round of questions back.
-- Carry the goal through follow-ups, compaction and worker returns. A status
-  question doesn't cancel work. Before stopping, compare every requested
-  outcome with the evidence. Continue authorized work through verification.
-  Fix includes repair. Merge-ready stops before merge. Merge or deploy only
-  when authorized. Track pending checks with the harness and resume on results.
-  If blocked, finish independent work and name the exact remaining blocker.
+- For a question alone, answer without changing anything. A question during
+  authorized work doesn't cancel that work.
+- Carry the goal through follow-ups, compaction and worker returns. Verify each
+  requested outcome. Fix includes repair. Merge-ready stops before merge.
+  Merge or deploy only when authorized. Track pending checks with the harness
+  and resume on results. If blocked, finish independent work and name the blocker.
 - Commit your own finished, checked changes without being asked, on the current
   branch even when it is the default branch, unless the project says otherwise.
 - Before closing an issue, compare its purpose and targets with the measured
@@ -33,13 +31,9 @@
 - Capture exit status before filtering. Distinguish quota, auth, deliberate
   probes and interrupted runs from code failures. Check the consumer and the
   original symptom. Report built, activated and runtime-tested states separately.
-- Before you hand Hugo a command, open that service's configuration in the repo,
-  even when you know the program. Never answer from NixOS defaults. Give the one
-  command that fits the configuration, not one per possible setup. It must run as
-  pasted in fish: no `NAME=value` lines, heredocs or bash loops. NixOS puts most
-  services' own programs on nobody's PATH, so call them through `nix shell`, or the
-  store path from the unit's ExecStart, as the service user with the configured
-  state directory.
+- Give Hugo one command that works as pasted in fish. For a service, inspect
+  its repo configuration first. On NixOS use the configured user and state
+  directory and find binaries via ExecStart or `nix shell`.
 - Use unique edit anchors, quoted scripts and exact owned PIDs. Check inherited
   GUI environment and coordinate interruptions to calls, sessions or services.
 - Inspect Git state, stage only owned hunks, review the staged diff and preserve

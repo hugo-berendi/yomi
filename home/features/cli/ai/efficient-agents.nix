@@ -22,7 +22,7 @@ in
       ---
       name: fast-task
       description: Read-only lookup, extraction and log triage.
-      model: ${models.claude.cheap}
+      model: haiku
       ---
       ${worker}
       Do not edit files.
@@ -31,7 +31,7 @@ in
       ---
       name: small-edit
       description: Bounded implementation with focused tests.
-      model: ${models.claude.review}
+      model: sonnet
       ---
       ${worker}
       Preserve concurrent edits. Check the requested behavior.
@@ -40,7 +40,7 @@ in
       ---
       name: quick-review
       description: A bounded independent review needing more reasoning than the fast worker.
-      model: ${models.claude.review}
+      model: sonnet
       ---
       ${worker}
       Review only the supplied scope. Report concrete findings and evidence.

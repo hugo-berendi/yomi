@@ -177,12 +177,10 @@ instead of hand-rolling its job.
 
 | When | Invoke |
 |------|--------|
-| anything is broken, failing, crashing, hanging or slow | `diagnosing-bugs`, before forming a theory |
+| unexpected behavior | `systematic-debugging` for ordinary failures, `diagnosing-bugs` for difficult reproductions or performance regressions |
 | reviewing a diff, or commits from another machine | `code-review` |
-| before pushing changes to sops, ssh, firewall, hardening or backups | `security-review` |
-| tidying up after a change lands | `simplify` |
-| hooks, permissions, env vars, settings.json | `update-config` |
-| Claude/Anthropic model ids, pricing, limits or the API | `claude-api`, never from memory |
+| before pushing changes to sops, ssh, firewall, hardening or backups | Review the diff for security risks with `code-review` and check the evaluated configuration. |
+| hooks, permissions or model IDs | Inspect the installed interface and current provider docs. Check Foundry deployment names separately. |
 | writing prose a human will read | `unslop` |
 
 `gh-fix-ci` and `gh-address-comments` target GitHub, and this repo is on
