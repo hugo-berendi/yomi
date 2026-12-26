@@ -3152,6 +3152,44 @@ string
 *Declared by:*
  - [modules/nixos/nginx\.nix](../modules/nixos/nginx.nix)
 
+## yomi\.nullstart-instagram\.enable
+
+Whether to enable posting Nullstart films to Instagram after YouTube\.
+
+*Type:*
+boolean
+
+*Default:*
+
+```nix
+false
+```
+
+*Example:*
+
+```nix
+true
+```
+
+*Declared by:*
+ - [hosts/nixos/inari/services/nullstart-instagram](../hosts/nixos/inari/services/nullstart-instagram)
+
+## yomi\.nullstart-instagram\.time
+
+Local time of the daily post, after the YouTube upload\.
+
+*Type:*
+string matching the pattern \[0-2]\[0-9]:\[0-5]\[0-9]
+
+*Default:*
+
+```nix
+"18:30"
+```
+
+*Declared by:*
+ - [hosts/nixos/inari/services/nullstart-instagram](../hosts/nixos/inari/services/nullstart-instagram)
+
 ## yomi\.nullstart-publish\.enable
 
 Whether to enable the daily upload of queued Nullstart films to YouTube\.
