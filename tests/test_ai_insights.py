@@ -50,6 +50,45 @@ class InsightsTest(unittest.TestCase):
         self.assertIsNone(row["tokens"])
         self.assertIn("unmatched", row["model"])
 
+    def test_only_unresolved_checkpoints_are_counted(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            ledger = root / "tasks.json"
+            task = {
+                "status": "finished",
+                "events": [{"kind": "failed-check", "text": "private"}],
+                "reviews": [],
+            }
+            ledger.write_text(
+                json.dumps(
+                    {
+                        "a": task,
+                        "b": {
+                            **task,
+                            "events": [
+                                *task["events"],
+                                {"kind": "resolved", "items": ["event-1"]},
+                            ],
+                        },
+                    }
+                )
+            )
+            report = api["enrich"](
+                {
+                    "metrics": [
+                        {"label": name}
+                        for name in (
+                            "Unresolved checks",
+                            "Premature completion candidates",
+                        )
+                    ]
+                },
+                root,
+                ledger,
+            )
+            self.assertEqual([m["value"] for m in report["metrics"][:2]], [1, 1])
+            self.assertNotIn("private", json.dumps(report))
+
     def test_review_aggregates_remain_private(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)

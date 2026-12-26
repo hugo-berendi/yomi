@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -56,7 +57,13 @@ def summarize(run):
             and all(i in cases and 1 <= j <= count for i, j in keys)
             and len(scores) == len(rows)
         ):
-            config = [commits, cases, count, bool(run.get("no-memory"))]
+            config = [
+                commits,
+                cases,
+                count,
+                bool(run.get("no-memory")),
+                run.get("suite"),
+            ]
             cohort = hashlib.sha256(
                 json.dumps(config, sort_keys=True).encode()
             ).hexdigest()[:8]
@@ -83,6 +90,7 @@ def summarize(run):
 
 def enrich(report, results, ledger):
     runs = []
+    comparisons = []
     skipped = retries = 0
     for path in sorted(
         results.glob("*/results.json"), key=lambda p: p.stat().st_mtime, reverse=True
@@ -90,6 +98,11 @@ def enrich(report, results, ledger):
         try:
             run = json.loads(path.read_text())
             runs.append(summarize(run))
+            comparison = run.get("comparison")
+            if isinstance(comparison, dict) and isinstance(
+                comparison.get("alerts"), list
+            ):
+                comparisons.append(len(comparison["alerts"]))
             retries += len(run.get("retries", []))
         except (ValueError, KeyError, TypeError, OSError, AttributeError):
             skipped += 1
@@ -101,6 +114,11 @@ def enrich(report, results, ledger):
         )
 
     metric(
+        "Benchmark regression alerts",
+        sum(comparisons) if comparisons else None,
+        "Flagged cases in comparable saved runs. Unavailable until a matched baseline exists.",
+    )
+    metric(
         "Recorded benchmark retries",
         retries,
         "All saved runs. Earlier harness versions omitted retries. Compare only matching group IDs.",
@@ -108,6 +126,31 @@ def enrich(report, results, ledger):
     if skipped:
         metric("Unreadable runs", skipped, "Excluded from benchmark rows.")
     tasks = json.loads(ledger.read_text()) if ledger.exists() else {}
+    if tasks:
+        outstanding = runpy.run_path(str(Path(__file__).with_name("ai-task.py")))[
+            "outstanding"
+        ]
+        checks = unfinished = 0
+        for task in tasks.values():
+            pending = outstanding({"requirements": [], **task})
+            checks += sum(
+                event["kind"] in {"pending", "failed-check"}
+                and f"event-{index}" in pending
+                for index, event in enumerate(task["events"], 1)
+            )
+            if task["status"] == "finished" and (pending or task.get("workers")):
+                unfinished += 1
+        for item in report["metrics"]:
+            if item["label"] == "Unresolved checks":
+                item.update(
+                    value=checks, note="Pending or failed checks in manual checkpoints."
+                )
+            elif item["label"] == "Premature completion candidates":
+                item.update(
+                    value=unfinished,
+                    unit="tasks",
+                    note="Finished manual checkpoints with outstanding work.",
+                )
     reviews = [r["outcome"] for t in tasks.values() for r in t["reviews"]]
     metric("Review decisions", len(reviews), "All time, manually recorded in ai-task.")
     metric(

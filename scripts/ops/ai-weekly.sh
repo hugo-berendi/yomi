@@ -18,7 +18,7 @@ done
 python_bin=$(readlink -f "$(command -v python3)")
 [[ "$python_bin" == /nix/store/*/bin/python* ]]
 nix-store --add-root "$state/python" --realise "${python_bin%/bin/*}" >/dev/null
-for script in ai-insights ai-feedback ai-audit; do
+for script in ai-insights ai-feedback ai-audit ai-task; do
 	install -m 600 "scripts/ops/$script.py" "$state/$script.py"
 done
 cat >"$units/yomi-ai-insights.service" <<EOF
