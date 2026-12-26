@@ -913,11 +913,11 @@
         "systems": "systems_3"
       },
       "locked": {
-        "lastModified": 1798219361,
-        "narHash": "sha256-4w/8A5LDMsHlaFx7ATNlz0/Qz10XWdRJv6ODoZDULPk=",
+        "lastModified": 1798310974,
+        "narHash": "sha256-H36HK8AQ+dGmR0LjZkMrzTiXBCFW/AtruC/N1LBAoeg=",
         "owner": "numtide",
         "repo": "llm-agents.nix",
-        "rev": "625a2448b4024e59a3142edbf464ddcc052c7730",
+        "rev": "40604455a85dae86622677af601e7bc4e593399c",
         "type": "github"
       },
       "original": {
