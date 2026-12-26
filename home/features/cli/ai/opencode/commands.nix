@@ -5,7 +5,7 @@ _: {
       nix-build = {
         template = ''
           Build the NixOS configuration for host: $ARGUMENTS
-          If no host specified, use 'amaterasu'.
+          Default to the current hostname if configured in this flake. Otherwise ask for the target.
           Run: just nixos-rebuild build <host>
           Report any errors clearly and suggest fixes.
         '';
@@ -15,7 +15,6 @@ _: {
       nix-check = {
         template = ''
           Run flake checks: just check
-          This runs `nix flake check --all-systems`.
           Report any errors and suggest fixes.
         '';
         description = "Run nix flake check";
@@ -45,10 +44,9 @@ _: {
           Create a new NixOS or home-manager module.
           Arguments: $ARGUMENTS (format: <type> <name>, e.g., "nixos myservice" or "home myapp")
 
-          Follow the module pattern from AGENTS.md:
+          Follow the repository’s module conventions. In Yomi:
           - Use the yomi.* namespace
           - Include enable option with mkEnableOption
-          - Use proper fold markers for organization
           - Check similar modules for patterns
         '';
         description = "Create a new NixOS/home-manager module";

@@ -84,7 +84,6 @@ in {
     ./compaction.nix
     ./formatters.nix
     ./commands.nix
-    ./agents.nix
     ./watcher.nix
     ./foundry.nix
   ];
