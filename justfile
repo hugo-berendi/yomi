@@ -581,6 +581,35 @@ ai-eval action="verify" *args:
 ai-benchmark *runs:
   node evals/agent-behaviour/report.mjs "$@"
 
+[doc("Checkpoint work, coordinate paths and prepare an independent review")]
+[group("ai")]
+[positional-arguments]
+ai-task *args:
+  python3 scripts/ops/ai-task.py "$@"
+
+[doc("Discover project checks and focused context without executing project code")]
+[group("ai")]
+[positional-arguments]
+ai-context *args:
+  python3 scripts/ops/ai-context.py "$@"
+
+[doc("Recommend a worker from live --available IDs and local quota data")]
+[group("ai")]
+[positional-arguments]
+ai-route *args:
+  python3 scripts/ops/ai-route.py "$@"
+
+[doc("Export private aggregate JSON for Agent performance in T3 Usage")]
+[group("ai")]
+[positional-arguments]
+ai-insights *args:
+  python3 scripts/ops/ai-insights.py "$@"
+
+[doc("Install or refresh the private weekly T3 insights snapshot on this machine")]
+[group("ai")]
+ai-weekly:
+  bash scripts/ops/ai-weekly.sh
+
 [doc("Rewrite this machine's agent instruction blocks from the working tree, without a switch")]
 [group("ai")]
 ai-sync:

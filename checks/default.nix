@@ -13,8 +13,21 @@
       fileset = pkgs.lib.fileset.unions paths;
     };
   pythonSource = testSource [
+    ../AGENTS.md
+    ../justfile
+    ../.forgejo/workflows/check-nixos-flake.yml
     ../scripts/ops/ai-audit.py
     ../tests/test_ai_audit.py
+    ../scripts/ops/ai-context.py
+    ../tests/test_ai_context.py
+    ../scripts/ops/ai-feedback.py
+    ../tests/test_ai_feedback.py
+    ../scripts/ops/ai-insights.py
+    ../tests/test_ai_insights.py
+    ../scripts/ops/ai-route.py
+    ../tests/test_ai_route.py
+    ../scripts/ops/ai-task.py
+    ../tests/test_ai_task.py
     ../tests/test_package_repair_request.py
     ../tests/test_t3code_package_repair.py
     ../tests/test_t3code_test_workspace.py
