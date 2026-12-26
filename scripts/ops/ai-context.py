@@ -94,13 +94,21 @@ def project_root(path):
 
 
 def agent_files(root):
-    return sorted(path for path in walk_files(root) if path.name == "AGENTS.md")
+    candidate = root / "AGENTS.md"
+    return [candidate] if candidate.is_file() and not candidate.is_symlink() else []
 
 
 def walk_files(root):
     for current, directories, filenames in os.walk(root, followlinks=False):
         directories[:] = sorted(
-            name for name in directories if name not in IGNORED_DIRS
+            name
+            for name in directories
+            if name not in IGNORED_DIRS
+            and not (
+                Path(current) == root
+                and name == ".claude"
+                and (root / name / "worktrees").exists()
+            )
         )
         for filename in filenames:
             path = Path(current) / filename
@@ -111,39 +119,79 @@ def walk_files(root):
 def scoped_agents(root, agents, scopes):
     if not scopes:
         return agents
-    selected = {root / "AGENTS.md"} if root / "AGENTS.md" in agents else set()
+    selected = set(agents)
     for raw_scope in scopes:
-        scope = Path(raw_scope)
-        target = (
-            (root / scope).resolve() if not scope.is_absolute() else scope.resolve()
-        )
-        if not target.is_relative_to(root):
-            raise ValueError(f"scope leaves project: {raw_scope}")
-        if not target.exists():
-            raise ValueError(f"scope does not exist: {raw_scope}")
+        target = resolve_scope(root, raw_scope)
         directory = target if target.is_dir() else target.parent
         for parent in (directory, *directory.parents):
             candidate = parent / "AGENTS.md"
-            if candidate in agents:
+            if (
+                candidate.is_relative_to(root)
+                and candidate.is_file()
+                and not candidate.is_symlink()
+                and candidate.resolve().is_relative_to(root)
+            ):
                 selected.add(candidate)
         if target.is_dir():
-            selected.update(path for path in agents if path.is_relative_to(target))
+            selected.update(
+                path for path in walk_files(target) if path.name == "AGENTS.md"
+            )
     return sorted(selected)
 
 
-def command_files(root, agents):
+def resolve_scope(root, raw_scope):
+    scope = Path(raw_scope)
+    target = (root / scope).resolve() if not scope.is_absolute() else scope.resolve()
+    if not target.is_relative_to(root):
+        raise ValueError(f"scope leaves project: {raw_scope}")
+    if not target.exists():
+        raise ValueError(f"scope does not exist: {raw_scope}")
+    return target
+
+
+def is_command_file(path, root):
+    relative = path.relative_to(root)
+    return (
+        path.name in COMMAND_FILES
+        or path.name in {"README.md", "CONTRIBUTING.md"}
+        or path.suffix in {".yml", ".yaml"}
+        and any(
+            str(relative).startswith(directory + "/") for directory in WORKFLOW_DIRS
+        )
+    )
+
+
+def command_files(root, agents, scopes):
     found = set(agents)
-    for path in walk_files(root):
-        relative = path.relative_to(root)
-        if (
-            path.name in COMMAND_FILES
-            or path.name in {"README.md", "CONTRIBUTING.md"}
-            or path.suffix in {".yml", ".yaml"}
-            and any(
-                str(relative).startswith(directory + "/") for directory in WORKFLOW_DIRS
-            )
-        ):
+    for path in root.iterdir():
+        if path.is_file() and not path.is_symlink() and is_command_file(path, root):
             found.add(path)
+    for directory in WORKFLOW_DIRS:
+        workflow_root = root / directory
+        if workflow_root.is_dir():
+            found.update(
+                path
+                for path in walk_files(workflow_root)
+                if path.suffix in {".yml", ".yaml"}
+            )
+    for raw_scope in scopes:
+        target = resolve_scope(root, raw_scope)
+        directory = target if target.is_dir() else target.parent
+        for parent in (directory, *directory.parents):
+            if parent == root:
+                continue
+            found.update(
+                path
+                for path in parent.iterdir()
+                if path.is_file()
+                and not path.is_symlink()
+                and path.resolve().is_relative_to(root)
+                and is_command_file(path, root)
+            )
+        if target.is_dir():
+            found.update(
+                path for path in walk_files(target) if is_command_file(path, root)
+            )
     return sorted(found)
 
 
@@ -360,12 +408,39 @@ def select_skills(skills, task, overrides, limit):
         for word in TOKEN.findall(task.lower())
         if word not in STOP_WORDS and len(word) > 2
     }
+    generic_terms = {
+        "agent",
+        "build",
+        "check",
+        "checks",
+        "code",
+        "develop",
+        "development",
+        "guide",
+        "help",
+        "lint",
+        "project",
+        "review",
+        "reviews",
+        "skill",
+        "skills",
+        "task",
+        "test",
+        "tests",
+        "testing",
+        "verification",
+        "verify",
+        "work",
+    }
     ranked = []
     for skill in skills:
-        searchable = f"{skill['name']} {skill['description']}".lower()
-        matches = words & set(TOKEN.findall(searchable))
-        terms = set(skill["name"].split("-"))
-        score = len(matches) + 3 * len(words & terms) + 5 * (skill["name"] in words)
+        name_terms = set(TOKEN.findall(skill["name"].lower()))
+        description_terms = set(TOKEN.findall(skill["description"].lower()))
+        matches = words & (description_terms - generic_terms)
+        exact_name = skill["name"].lower() in task.lower()
+        score = 2 * len(matches) + 3 * len(words & name_terms)
+        if exact_name or name_terms and name_terms <= words:
+            score += 6
         if score < 2:
             continue
         ranked.append((score, skill["name"], skill))
@@ -411,7 +486,26 @@ def select_commands(commands, task, limit=32):
             score += 3
         return (-score, entry["kind"] != "ci", entry["source"], entry["line"])
 
-    return sorted(commands, key=rank)[:limit]
+    deduplicated = {}
+    kind_priority = {"ci": 0, "recipe": 1, "project": 2, "inferred": 3}
+    for entry in commands:
+        normalized = re.sub(r"\s+", " ", entry["command"].strip())
+        key = (normalized, str(Path(entry["source"]).parent))
+        previous = deduplicated.get(key)
+        if previous is None:
+            deduplicated[key] = {
+                **entry,
+                "command": normalized,
+                "sources": [entry["source"]],
+            }
+            continue
+        previous["sources"].append(entry["source"])
+        if kind_priority.get(entry["kind"], 99) < kind_priority.get(
+            previous["kind"], 99
+        ):
+            previous.update({**entry, "command": normalized})
+    unique = list(deduplicated.values())
+    return sorted(unique, key=rank)[:limit]
 
 
 def byte_length(value):
@@ -472,15 +566,15 @@ def fit_output(report, max_bytes):
 
 
 def build_report(root, task, scopes, overrides, roots, skill_limit):
-    all_agents = agent_files(root)
-    selected_agents = scoped_agents(root, all_agents, scopes)
-    candidates = command_files(root, all_agents)
+    root_agents = agent_files(root)
+    selected_agents = scoped_agents(root, root_agents, scopes)
+    candidates = command_files(root, selected_agents, scopes)
     all_commands = command_entries(root, candidates)
     commands = select_commands(all_commands, task)
     skills = discover_skills(roots)
     selected_skills = select_skills(skills, task, overrides, skill_limit)
     source_paths = (
-        set(all_agents) | set(candidates) | {skill["path"] for skill in skills}
+        set(selected_agents) | set(candidates) | {skill["path"] for skill in skills}
     )
     agents_output = [
         {"path": str(path.relative_to(root)), "content": read_text(path)}
@@ -502,7 +596,7 @@ def build_report(root, task, scopes, overrides, roots, skill_limit):
         "commands": commands,
         "skills": skills_output,
         "available": {
-            "agents": len(all_agents),
+            "agents": len(selected_agents),
             "commands": len(all_commands),
             "skills": len(skills),
         },

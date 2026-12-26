@@ -163,6 +163,24 @@ class AiContextTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("scope leaves project", result.stderr)
 
+    def test_scoped_agents_ignore_symlinks_outside_project(self):
+        outside = self.root.parent / "outside-agents.md"
+        outside.write_text("Secret outside guidance.\n", encoding="utf-8")
+        try:
+            (self.root / "AGENTS.md").unlink()
+            (self.root / "AGENTS.md").symlink_to(outside)
+            (self.root / "src/nested/AGENTS.md").unlink()
+            (self.root / "src/nested/AGENTS.md").symlink_to(outside)
+            result = self.run_cli("--scope", "src/nested/app.py")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn("Secret outside guidance", result.stdout)
+            self.assertNotIn(
+                "AGENTS.md",
+                {item["path"] for item in json.loads(result.stdout)["agents"]},
+            )
+        finally:
+            outside.unlink(missing_ok=True)
+
     def test_real_yomi_discovers_repository_verification_commands(self):
         result = self.run_cli(
             "--task",
