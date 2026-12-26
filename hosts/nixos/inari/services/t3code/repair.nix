@@ -6,6 +6,7 @@
   ...
 }: let
   pilot = config.yomi.pilot.name;
+  worker = config.home-manager.users.${pilot}.yomi.ai.models.codex;
   home = config.users.users.${pilot}.home;
   package = import ../../../../../pkgs/t3code-tools.nix {inherit pkgs inputs;};
   startUserManager = pkgs.writeShellScript "t3code-repair-user-manager" ''
@@ -18,6 +19,8 @@
     export SSH_AUTH_SOCK="$XDG_RUNTIME_DIR/ssh-agent"
     ${pkgs.systemd}/bin/systemctl --user start ssh-agent.service t3code-web.service
     exec ${pkgs.python313}/bin/python3 ${./repair/launch.py} \
+      --model ${lib.escapeShellArg worker.cheap} \
+      --effort ${lib.escapeShellArg worker.cheapEffort} \
       --repository hugo-berendi/yomi \
       --remote forgejo@ssh.git.hugo-berendi.de:hugo-berendi/yomi.git \
       --t3code-remote forgejo@ssh.git.hugo-berendi.de:hugo-berendi/t3code-nix.git \

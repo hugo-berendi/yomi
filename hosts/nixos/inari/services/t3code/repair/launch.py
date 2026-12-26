@@ -182,9 +182,9 @@ Report the PR link, commit and validation in this thread.
         "--provider",
         "codex",
         "--model",
-        "gpt-6.1-sol",
+        args.model,
         "--reasoning-effort",
-        "medium",
+        args.effort,
         "--runtime-mode",
         "full-access",
         "--title",
@@ -216,6 +216,8 @@ def main():
         "forgejo-api",
         "state-dir",
         "t3-base-dir",
+        "model",
+        "effort",
     ):
         parser.add_argument(f"--{name}", required=True)
     parser.add_argument("--t3code-remote")

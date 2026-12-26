@@ -70,6 +70,8 @@ class RepairTest(unittest.TestCase):
                 state_dir=directory,
                 repository="hugo-berendi/yomi",
                 remote="fixed-remote",
+                model="configured-worker",
+                effort="low",
                 t3_base_dir="/home/pilot/.t3",
                 forgejo="https://git.example",
             )
@@ -88,8 +90,8 @@ class RepairTest(unittest.TestCase):
             launch = next(c for c in calls if "start" in c)
             for flag, value in [
                 ("--provider", "codex"),
-                ("--model", "gpt-6.1-sol"),
-                ("--reasoning-effort", "medium"),
+                ("--model", "configured-worker"),
+                ("--reasoning-effort", "low"),
                 ("--runtime-mode", "full-access"),
             ]:
                 self.assertEqual(launch[launch.index(flag) + 1], value)
@@ -104,6 +106,8 @@ class RepairTest(unittest.TestCase):
                 state_dir=directory,
                 repository="hugo-berendi/yomi",
                 remote="fixed-remote",
+                model="configured-worker",
+                effort="low",
                 t3_base_dir="/home/pilot/.t3",
                 forgejo="https://git.example",
             )
@@ -162,6 +166,8 @@ class RepairTest(unittest.TestCase):
                 state_dir=directory,
                 repository="hugo-berendi/yomi",
                 remote="fixed-remote",
+                model="configured-worker",
+                effort="low",
                 t3_base_dir="/home/pilot/.t3",
                 forgejo="https://git.example",
             )
@@ -196,6 +202,8 @@ class RepairTest(unittest.TestCase):
                 state_dir=directory,
                 repository="hugo-berendi/yomi",
                 remote="fixed-remote",
+                model="configured-worker",
+                effort="low",
                 t3_base_dir="/home/pilot/.t3",
                 forgejo="https://git.example",
             )
@@ -228,6 +236,8 @@ class RepairTest(unittest.TestCase):
                 state_dir=directory,
                 repository="hugo-berendi/yomi",
                 remote="fixed-remote",
+                model="configured-worker",
+                effort="low",
                 t3_base_dir="/home/pilot/.t3",
                 forgejo="https://git.example",
             )
