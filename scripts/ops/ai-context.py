@@ -168,7 +168,7 @@ def command_files(root, agents, scopes):
             found.add(path)
     for directory in WORKFLOW_DIRS:
         workflow_root = root / directory
-        if workflow_root.is_dir():
+        if workflow_root.is_dir() and workflow_root.resolve() == workflow_root:
             found.update(
                 path
                 for path in walk_files(workflow_root)
@@ -179,7 +179,7 @@ def command_files(root, agents, scopes):
         directory = target if target.is_dir() else target.parent
         for parent in (directory, *directory.parents):
             if parent == root:
-                continue
+                break
             found.update(
                 path
                 for path in parent.iterdir()
@@ -410,6 +410,11 @@ def select_skills(skills, task, overrides, limit):
     }
     generic_terms = {
         "agent",
+        "create",
+        "fix",
+        "git",
+        "show",
+        "write",
         "build",
         "check",
         "checks",
@@ -432,16 +437,37 @@ def select_skills(skills, task, overrides, limit):
         "verify",
         "work",
     }
+    tokens = {token.strip(".") for token in TOKEN.findall(task.lower())}
+    authoring = tokens & {"skill", "skills", "skill.md"} and tokens & {
+        "write",
+        "create",
+        "author",
+        "evaluate",
+        "update",
+        "revise",
+        "reusable",
+    }
     ranked = []
     for skill in skills:
-        name_terms = set(TOKEN.findall(skill["name"].lower()))
+        name = skill["name"].lower()
+        name_terms = set(name.split("-")) - generic_terms
         description_terms = set(TOKEN.findall(skill["description"].lower()))
         matches = words & (description_terms - generic_terms)
-        exact_name = skill["name"].lower() in task.lower()
+        exact_name = name in tokens
+        if name == "skill-creator" and "skill-authoring" in by_name and not exact_name:
+            continue
         score = 2 * len(matches) + 3 * len(words & name_terms)
+        if name == "skill-authoring" and authoring:
+            score += 8
+        if (
+            name == "linux-test-environment"
+            and "vm" in tokens
+            and tokens & {"guest", "test", "managed"}
+        ):
+            score += 6
         if exact_name or name_terms and name_terms <= words:
             score += 6
-        if score < 2:
+        if score < 3:
             continue
         ranked.append((score, skill["name"], skill))
     ranked.sort(key=lambda item: (-item[0], item[1]))

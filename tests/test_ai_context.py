@@ -86,6 +86,35 @@ class AiContextTests(unittest.TestCase):
         self.assertTrue(any(item["kind"] == "ci" for item in report["commands"]))
         self.assertFalse(self.side_effect.exists())
 
+    def test_substrings_and_generic_verbs_do_not_select_skills(self):
+        self.write_skill("how", "Explain system mechanics.", "Unrelated.")
+        result = self.run_cli(
+            "--task", "Show current status", "--skill-root", str(self.skills)
+        )
+        self.assertEqual(json.loads(result.stdout)["skills"], [])
+
+    def test_reusable_skill_uses_managed_authoring_guide(self):
+        for name in ("skill-authoring", "skill-creator"):
+            self.write_skill(name, "Create reusable skills.", "Guide.")
+        result = self.run_cli(
+            "--task", "Create a reusable skill", "--skill-root", str(self.skills)
+        )
+        self.assertEqual(
+            [s["name"] for s in json.loads(result.stdout)["skills"]],
+            ["skill-authoring"],
+        )
+
+    def test_external_workflow_directory_is_not_read(self):
+        with tempfile.TemporaryDirectory() as external:
+            (Path(external) / "external.yml").write_text(
+                "steps:\n  - run: just outside\n"
+            )
+            (self.root / ".github").mkdir()
+            (self.root / ".github/workflows").symlink_to(external)
+            result = self.run_cli("--scope", "src")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn("just outside", result.stdout)
+
     def test_explicit_skill_override_wins_and_unknown_override_fails(self):
         result = self.run_cli(
             "--task",
