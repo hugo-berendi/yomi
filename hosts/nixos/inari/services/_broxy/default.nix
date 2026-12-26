@@ -9,7 +9,12 @@
   user = config.users.users.${pilot};
   ports = config.yomi.ports;
   stateDir = "/var/lib/broxy";
-  url = "http://127.0.0.1:${toString ports.broxy-api}";
+  inherit (config.yomi.broxy) takeOver;
+  apiPort =
+    if takeOver
+    then ports.cliproxyapi
+    else ports.broxy-api;
+  url = "http://127.0.0.1:${toString apiPort}";
   claude = import ../../../../../home/features/cli/ai/claude-code-package.nix {inherit inputs pkgs;};
   proxy = import ../../../../../home/features/cli/ai/subscription-proxy.nix;
   canary = pkgs.writeShellApplication {
@@ -30,7 +35,6 @@
     '';
   };
 in {
-  # Import this with the matching Broxy module when building a canary generation.
   yomi.ports = {
     broxy-api = 8530;
     broxy = 8531;
@@ -42,16 +46,17 @@ in {
   services.broxy = {
     enable = true;
     user = pilot;
-    port = ports.broxy-api;
+    port = apiPort;
     webPort = ports.broxy;
     corePort = ports.broxy-core;
-    allAddresses = false;
+    allAddresses = takeOver;
     # Resolve provider addresses through Inari's dnsmasq.
     resolver = "127.0.0.1";
     keyFile = config.sops.secrets.cliproxyapi_api_key.path;
     credentialsDir = "${user.home}/.cli-proxy-api";
-    # CLIProxyAPI refreshes this directory. Broxy reads it without refreshing.
-    ownLogins = false;
+    copilot.credentialsDir = config.services.broxy.credentialsDir;
+    antigravity.credentialsDir = config.services.broxy.credentialsDir;
+    ownLogins = takeOver;
     protocolPort = ports.broxy-protocol;
     queuePort = ports.broxy-queue;
     managementKeyFile = config.sops.secrets.cliproxyapi_management_key.path;
@@ -84,6 +89,17 @@ in {
       ];
     };
   };
+
+  # Home Manager and the system manager can switch in either order. Never
+  # refresh the shared credentials while the old listener is still running.
+  systemd.services.broxy.preStart = lib.mkIf takeOver (lib.mkBefore ''
+    ${pkgs.python3}/bin/python3 - <<'PYTHON'
+    import socket
+    with socket.socket() as listener:
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind(("0.0.0.0", ${toString apiPort}))
+    PYTHON
+  '');
 
   yomi.persistence.at.state.apps.broxy.directories = [
     {
