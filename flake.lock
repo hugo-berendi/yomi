@@ -101,6 +101,24 @@
         "type": "github"
       }
     },
+    "blood-nix": {
+      "inputs": {
+        "nixpkgs": "nixpkgs"
+      },
+      "locked": {
+        "lastModified": 1798143787,
+        "narHash": "sha256-Kbe13QlA7AFTcyOGzpyZZJXt/xrxFHkciDMVdrjKbac=",
+        "ref": "refs/heads/main",
+        "rev": "23c9b78062b31b4e476bdc98ace3704908d1b12d",
+        "revCount": 2,
+        "type": "git",
+        "url": "https://git.hugo-berendi.de/hugo-berendi/blood-nix"
+      },
+      "original": {
+        "type": "git",
+        "url": "https://git.hugo-berendi.de/hugo-berendi/blood-nix"
+      }
+    },
     "bun2nix": {
       "inputs": {
         "flake-parts": [
@@ -441,6 +459,199 @@
         "url": "ssh://forgejo@ssh.git.hugo-berendi.de/hugo-berendi/hakari.git"
       }
     },
+    "hako": {
+      "inputs": {
+        "blood-nix": "blood-nix",
+        "hako-agentd": "hako-agentd",
+        "hako-cli": "hako-cli",
+        "hako-dash": "hako-dash",
+        "hako-init": "hako-init",
+        "hako-tools": "hako-tools",
+        "nixpkgs": [
+          "hako",
+          "blood-nix",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798292026,
+        "narHash": "sha256-pRikSEGUOHHRgIzfGjJvSujpOB3vn+QSLzqrkcdV0w0=",
+        "ref": "refs/heads/main",
+        "rev": "e0002f90a74f1322c8bb1d44e4b2de7389591bf5",
+        "revCount": 10,
+        "type": "git",
+        "url": "https://git.hugo-berendi.de/hugo-berendi/hako"
+      },
+      "original": {
+        "type": "git",
+        "url": "https://git.hugo-berendi.de/hugo-berendi/hako"
+      }
+    },
+    "hako-agentd": {
+      "inputs": {
+        "blood-nix": [
+          "hako",
+          "blood-nix"
+        ],
+        "nixpkgs": [
+          "hako",
+          "hako-agentd",
+          "blood-nix",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798191570,
+        "narHash": "sha256-PBcOP3IZHYwtMVWitDyvPYWhfN3+BvreBbhFY0kqd7U=",
+        "ref": "refs/heads/main",
+        "rev": "d9727284d3cc17fa4b2c81cdfaf393617afc5fce",
+        "revCount": 5,
+        "type": "git",
+        "url": "https://git.hugo-berendi.de/hugo-berendi/hako-agentd"
+      },
+      "original": {
+        "type": "git",
+        "url": "https://git.hugo-berendi.de/hugo-berendi/hako-agentd"
+      }
+    },
+    "hako-cli": {
+      "inputs": {
+        "blood-nix": [
+          "hako",
+          "blood-nix"
+        ],
+        "hako-net": "hako-net",
+        "nixpkgs": [
+          "hako",
+          "hako-cli",
+          "blood-nix",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798291542,
+        "narHash": "sha256-h6G4If/ShZKns7S3Mv9osZ36unKMgHViNbRQIv5P75g=",
+        "ref": "refs/heads/main",
+        "rev": "0573edd0e061701109d6201e93ac389749ee70f3",
+        "revCount": 8,
+        "type": "git",
+        "url": "https://git.hugo-berendi.de/hugo-berendi/hako-cli"
+      },
+      "original": {
+        "type": "git",
+        "url": "https://git.hugo-berendi.de/hugo-berendi/hako-cli"
+      }
+    },
+    "hako-dash": {
+      "inputs": {
+        "blood-nix": [
+          "hako",
+          "blood-nix"
+        ],
+        "nixpkgs": [
+          "hako",
+          "hako-dash",
+          "blood-nix",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798191598,
+        "narHash": "sha256-K0981+XFUOwcwwfUxFVBl9Kx8A3ewR+ma2PrbjXzdkg=",
+        "ref": "refs/heads/main",
+        "rev": "4c0cc7176af7b127e07dd4201f44b3ccc4ba4df7",
+        "revCount": 2,
+        "type": "git",
+        "url": "https://git.hugo-berendi.de/hugo-berendi/hako-dash"
+      },
+      "original": {
+        "type": "git",
+        "url": "https://git.hugo-berendi.de/hugo-berendi/hako-dash"
+      }
+    },
+    "hako-init": {
+      "inputs": {
+        "blood-nix": [
+          "hako",
+          "blood-nix"
+        ],
+        "nixpkgs": [
+          "hako",
+          "hako-init",
+          "blood-nix",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798190183,
+        "narHash": "sha256-7atMjloHsS9B4qP2vnIxdu0Cl6f8KB0MtG7oqBoqMpU=",
+        "ref": "refs/heads/main",
+        "rev": "9fbb77960b1f0fc1dd5864f9112817449bf29742",
+        "revCount": 5,
+        "type": "git",
+        "url": "https://git.hugo-berendi.de/hugo-berendi/hako-init"
+      },
+      "original": {
+        "type": "git",
+        "url": "https://git.hugo-berendi.de/hugo-berendi/hako-init"
+      }
+    },
+    "hako-net": {
+      "inputs": {
+        "blood-nix": [
+          "hako",
+          "hako-cli",
+          "blood-nix"
+        ],
+        "nixpkgs": [
+          "hako",
+          "hako-cli",
+          "hako-net",
+          "blood-nix",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798203995,
+        "narHash": "sha256-CHUjel3GKLm4E7S4YFEMIMwC0s7n4gjH1/tjBGLdgvw=",
+        "ref": "refs/heads/main",
+        "rev": "c81b56dd32c5bbebc704cd4457b6dafce06458a0",
+        "revCount": 5,
+        "type": "git",
+        "url": "https://git.hugo-berendi.de/hugo-berendi/hako-net"
+      },
+      "original": {
+        "type": "git",
+        "url": "https://git.hugo-berendi.de/hugo-berendi/hako-net"
+      }
+    },
+    "hako-tools": {
+      "inputs": {
+        "blood-nix": [
+          "hako",
+          "blood-nix"
+        ],
+        "nixpkgs": [
+          "hako",
+          "hako-tools",
+          "blood-nix",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798144922,
+        "narHash": "sha256-Ahu7oJ8U4wqnri+uLlGXSAup1s9cXolcP02+asBYg94=",
+        "ref": "refs/heads/main",
+        "rev": "df06b2b69a88adcd5b58d7451ae382c6d8815509",
+        "revCount": 5,
+        "type": "git",
+        "url": "https://git.hugo-berendi.de/hugo-berendi/hako-tools"
+      },
+      "original": {
+        "type": "git",
+        "url": "https://git.hugo-berendi.de/hugo-berendi/hako-tools"
+      }
+    },
     "home-manager": {
       "inputs": {
         "nixpkgs": [
@@ -508,7 +719,7 @@
     "hugo-berendi-de": {
       "inputs": {
         "flake-utils": "flake-utils",
-        "nixpkgs": "nixpkgs"
+        "nixpkgs": "nixpkgs_2"
       },
       "locked": {
         "lastModified": 1794003216,
@@ -909,7 +1120,7 @@
       "inputs": {
         "bun2nix": "bun2nix",
         "flake-parts": "flake-parts_2",
-        "nixpkgs": "nixpkgs_2",
+        "nixpkgs": "nixpkgs_3",
         "systems": "systems_3"
       },
       "locked": {
@@ -1113,11 +1324,11 @@
     },
     "nixpkgs": {
       "locked": {
-        "lastModified": 1793726008,
-        "narHash": "sha256-jQp1wKvbwWdLBASTXkSi/VYmDJ5AbBi1WvcMt9HWJC8=",
+        "lastModified": 1797460341,
+        "narHash": "sha256-NxW4dvb9hbBje56jymYsBWiG0ychvcbDJknuLDnO7zE=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "1d060086d60cb76a40cf37109f979d88a5bd6396",
+        "rev": "23bf3288d87fd6d46b0f2ef6e7050b770839f5d6",
         "type": "github"
       },
       "original": {
@@ -1216,6 +1427,22 @@
     },
     "nixpkgs_2": {
       "locked": {
+        "lastModified": 1793726008,
+        "narHash": "sha256-jQp1wKvbwWdLBASTXkSi/VYmDJ5AbBi1WvcMt9HWJC8=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "1d060086d60cb76a40cf37109f979d88a5bd6396",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixos-unstable",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "nixpkgs_3": {
+      "locked": {
         "lastModified": 1797493581,
         "narHash": "sha256-HMxPvn+E8xe2pPmMSAfY5wTMsLiTMo8adcwFCTZ0T9A=",
         "owner": "NixOS",
@@ -1230,7 +1457,7 @@
         "type": "github"
       }
     },
-    "nixpkgs_3": {
+    "nixpkgs_4": {
       "locked": {
         "lastModified": 1797089183,
         "narHash": "sha256-8pBgmprtVWV3hA7J31K7NwHl9W8G9B27mjrBEAHa/yM=",
@@ -1246,7 +1473,7 @@
         "type": "github"
       }
     },
-    "nixpkgs_4": {
+    "nixpkgs_5": {
       "locked": {
         "lastModified": 1796497007,
         "narHash": "sha256-OLXAYm7X3o5DT6GcQrD/RzZ5EzR1gPrAja/KVTvVoYI=",
@@ -1424,6 +1651,7 @@
         "disko": "disko",
         "flake-parts": "flake-parts",
         "hakari": "hakari",
+        "hako": "hako",
         "home-manager": "home-manager",
         "hugo-berendi-de": "hugo-berendi-de",
         "hyprland": "hyprland",
@@ -1437,7 +1665,7 @@
         "nixcord": "nixcord",
         "nixos-hardware": "nixos-hardware",
         "nixos-wsl": "nixos-wsl",
-        "nixpkgs": "nixpkgs_3",
+        "nixpkgs": "nixpkgs_4",
         "nixpkgs-unstable": "nixpkgs-unstable",
         "nixtop": "nixtop",
         "nvf": "nvf",
@@ -1741,7 +1969,7 @@
     },
     "t3code-nix": {
       "inputs": {
-        "nixpkgs": "nixpkgs_4"
+        "nixpkgs": "nixpkgs_5"
       },
       "locked": {
         "lastModified": 1797807673,

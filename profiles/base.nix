@@ -16,6 +16,7 @@
     # Framework modules whose options the yomi modules below set, even when the
     # feature that uses them is switched off.
     inputs.disko.nixosModules.default
+    inputs.hako.nixosModules.default
     inputs.sops-nix.nixosModules.sops
     inputs.playit-nixos-module.nixosModules.default
 

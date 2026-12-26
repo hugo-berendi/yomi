@@ -53,6 +53,7 @@
 
     # Its own bot moves main to each T3 Code release; update-flake-inputs follows.
     t3code-nix.url = "git+https://git.hugo-berendi.de/hugo-berendi/t3code-nix.git";
+    hako.url = "git+https://git.hugo-berendi.de/hugo-berendi/hako";
 
     nixtop.url = "git+https://git.hugo-berendi.de/hugo-berendi/nixtop.git";
     nixtop.inputs.nixpkgs.follows = "nixpkgs";

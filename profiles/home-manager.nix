@@ -5,6 +5,7 @@
 {
   config,
   inputs,
+  lib,
   outputs,
   upkgs,
   ...
@@ -12,7 +13,11 @@
   imports = [inputs.home-manager.nixosModules.home-manager];
 
   home-manager = {
-    users.${config.yomi.pilot.name}.imports = [../home];
+    users.${config.yomi.pilot.name} = {
+      imports = [../home];
+      yomi.persistence.at.state.apps.hako.directories =
+        lib.mkIf config.programs.hako.enable [".local/state/hako"];
+    };
     extraSpecialArgs = {
       inherit inputs outputs upkgs;
       hostname = config.networking.hostName;

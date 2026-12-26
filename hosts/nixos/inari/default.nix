@@ -26,6 +26,7 @@
   system.stateVersion = "24.05";
 
   yomi.pilot.name = "hugob";
+  programs.hako.enable = true;
   yomi.diabetes.enable = true;
   # The imported weeks were checked against Glooko's CGM web summary.
   yomi.diabetes.weeklyEmailEnable = true;
