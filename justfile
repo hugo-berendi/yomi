@@ -593,6 +593,12 @@ ai-task *args:
 ai-context *args:
   python3 scripts/ops/ai-context.py "$@"
 
+[doc("Discover a project environment or prepare its managed test workspace")]
+[group("ai")]
+[positional-arguments]
+ai-environment *args:
+  python3 scripts/ops/ai-environment.py "$@"
+
 [doc("Recommend a worker from live --available IDs and local quota data")]
 [group("ai")]
 [positional-arguments]

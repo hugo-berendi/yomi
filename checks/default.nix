@@ -20,6 +20,8 @@
     ../tests/test_ai_audit.py
     ../scripts/ops/ai-context.py
     ../tests/test_ai_context.py
+    ../scripts/ops/ai-environment.py
+    ../tests/test_ai_environment.py
     ../scripts/ops/ai-feedback.py
     ../tests/test_ai_feedback.py
     ../scripts/ops/ai-insights.py
