@@ -151,6 +151,13 @@ class AiContextTests(unittest.TestCase):
             {"pnpm run dev", "pnpm run test:unit"},
         )
 
+    def test_recipe_and_inferred_commands_are_distinct(self):
+        (self.root / "flake.nix").write_text("{}")
+        report = json.loads(self.run_cli().stdout)
+        commands = {(r["kind"], r["command"]) for r in report["commands"]}
+        self.assertIn(("recipe", "just check"), commands)
+        self.assertIn(("inferred", "nix flake check --no-build"), commands)
+
     def test_scope_cannot_escape_project(self):
         result = self.run_cli("--scope", "../outside")
         self.assertNotEqual(result.returncode, 0)

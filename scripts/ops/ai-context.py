@@ -16,6 +16,7 @@ COMMAND_FILES = {
     "tox.ini",
     "Cargo.toml",
     "go.mod",
+    "flake.nix",
     "composer.json",
     "build.gradle",
     "build.gradle.kts",
@@ -151,6 +152,21 @@ def command_entries(root, paths):
     seen = set()
     for path in paths:
         text = read_text(path)
+        default = {
+            "flake.nix": "nix flake check --no-build",
+            "go.mod": "go test ./...",
+            "Cargo.toml": "cargo test",
+        }.get(path.name)
+        if default:
+            entries.append(
+                {
+                    "source": str(path.relative_to(root)),
+                    "kind": "inferred",
+                    "command": default,
+                    "line": 1,
+                }
+            )
+            continue
         if path.name == "package.json":
             try:
                 package = json.loads(text)
@@ -192,6 +208,21 @@ def command_entries(root, paths):
         run_indent = None
         for number, line in enumerate(text.splitlines(), 1):
             stripped = line.strip()
+            if path.name in {"justfile", "Justfile", "Makefile", "GNUmakefile"}:
+                recipe = re.match(
+                    r"^(build|run|dev|start|check|lint|test|verify|serve|preview|repro)(?:-[a-z0-9-]+)?(?=:)(?!=)",
+                    line,
+                )
+                if recipe:
+                    runner = "just" if path.name.lower() == "justfile" else "make"
+                    entries.append(
+                        {
+                            "source": str(path.relative_to(root)),
+                            "kind": "recipe",
+                            "command": f"{runner} {recipe[0]}",
+                            "line": number,
+                        }
+                    )
             if stripped.startswith(("```", "~~~")):
                 in_fence = not in_fence
                 continue
