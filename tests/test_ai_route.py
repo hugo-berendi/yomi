@@ -217,6 +217,41 @@ class RouteTests(unittest.TestCase):
         )
         self.assertNotIn("PRIVATE", json.dumps(evidence))
 
+    def test_quality_then_retries_on_identical_suites(self):
+        def write(model, score, suite, retries):
+            path = self.root / model
+            path.mkdir(exist_ok=True)
+            data = {
+                "model": model,
+                "suite": suite,
+                "effort": "medium",
+                "case": "fix",
+                "samples": "3",
+                "commits": {"ref": "a" * 40, "skills-ref": "b" * 40},
+                "rows": [
+                    {"id": "fix", "sample": i, "score": score, "seconds": 3}
+                    for i in [1, 2, 3]
+                ],
+                "retries": [{"id": "fix", "sample": 1, "seconds": 1}] * retries,
+            }
+            (path / "results.json").write_text(json.dumps(data))
+
+        def advice():
+            return route.benchmark_for_cases(
+                self.root, ["fix"], [route.SOL, route.LUNA]
+            )
+
+        write(route.SOL, 1, "a", 1)
+        write(route.LUNA, 1, "b", 0)
+        self.assertEqual(advice()[1], [])
+        write(route.LUNA, 1, "a", 0)
+        evidence, ranked = advice()
+        self.assertEqual(ranked, [route.LUNA, route.SOL])
+        self.assertEqual(evidence["effort"], "medium")
+        self.assertEqual(evidence["models"][route.SOL]["seconds"]["total"], 10)
+        write(route.LUNA, 0.5, "a", 0)
+        self.assertEqual(advice()[1][0], route.SOL)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -20,6 +20,18 @@ OPUS = "claude-opus-5-6"
 WINDOWS = {"5h", "7d"}
 MODEL_WINDOWS = {"claude-opus": "7d-opus", "claude-sonnet": "7d-sonnet"}
 QUOTA_MAX_AGE_MS = 15 * 60 * 1000
+MIN_CASE_SAMPLES = 3
+CATEGORY_ROLES = {
+    "agents": "implement",
+    "autonomy": "implement",
+    "diagnose": "investigate",
+    "discipline": "implement",
+    "implement": "implement",
+    "nix": "investigate",
+    "questions": "lookup",
+    "review": "review",
+    "triage": "review",
+}
 
 
 def quota_snapshot(database, now):
@@ -97,14 +109,19 @@ def fit(role, difficulty, retries):
     }[role]
 
 
-def available_advice(available, role, difficulty, retries, quota):
+def available_advice(
+    available, role, difficulty, retries, quota, preference_order=None
+):
     def headroom(model):
         for model_prefix in MODEL_WINDOWS:
             if model.startswith(model_prefix + "-") and model_prefix in quota:
                 return quota[model_prefix]
         return quota.get("claude" if model.startswith("claude-") else "codex")
 
-    candidates = [m for m in fit(role, difficulty, retries) if m in available]
+    role_fit = fit(role, difficulty, retries)
+    preferred = preference_order or role_fit
+    candidates = [m for m in preferred if m in role_fit and m in available]
+    candidates.extend(m for m in role_fit if m in available and m not in candidates)
     for model in candidates:
         capacity = headroom(model)
         if capacity is None or capacity > 10:
@@ -113,7 +130,12 @@ def available_advice(available, role, difficulty, retries, quota):
                 if capacity is None
                 else "paired quota windows leave headroom"
             )
-            return model, f"role and difficulty preference, {note}"
+            source = (
+                "matched case evidence"
+                if preference_order and model in preference_order
+                else "role and difficulty preference"
+            )
+            return model, f"{source}, {note}"
     for model in candidates:
         if headroom(model) > 0:
             return model, "only accounts with low observed headroom fit the role"
@@ -155,6 +177,7 @@ def comparable_run(data):
             samples,
             data["effort"],
             bool(data.get("no-memory")),
+            data.get("suite"),
         ),
         {
             "samples_per_case": samples,
@@ -210,6 +233,138 @@ def benchmark_snapshot(directory):
     return {"status": "no complete matched pinned Sol and Luna trials"}
 
 
+def case_run(data):
+    matched = comparable_run(data)
+    if matched is None:
+        return None
+    key, _ = matched
+    cases, samples = key[2:4]
+    if samples < MIN_CASE_SAMPLES:
+        return None
+    rows = data["rows"]
+    retries = data.get("retries", [])
+    if not isinstance(retries, list) or any(
+        not isinstance(row, dict)
+        or row.get("id") not in cases
+        or not isinstance(row.get("sample"), int)
+        or not 1 <= row["sample"] <= samples
+        or not isinstance(row.get("usage") or {}, dict)
+        for row in retries
+    ):
+        return None
+    return key, rows, retries
+
+
+def sum_observed(values):
+    observed = [
+        value for value in values if isinstance(value, (int, float)) and value >= 0
+    ]
+    return {
+        "total": round(sum(observed), 2) if observed else None,
+        "observations": len(observed),
+    }
+
+
+def benchmark_for_cases(directory, case_ids, candidates):
+    if not case_ids:
+        return {"status": "no case selected"}, []
+    wanted = set(case_ids)
+    if not candidates:
+        return {"status": "no role-fit model in the live allowlist"}, []
+    cohorts = defaultdict(dict)
+    files = sorted(
+        directory.glob("*/results.json"),
+        key=lambda path: path.stat().st_mtime,
+        reverse=True,
+    )
+    for result in files:
+        try:
+            data = json.loads(result.read_text())
+            model = data.get("model")
+            if model not in candidates:
+                continue
+            run = case_run(data)
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            continue
+        if run is None:
+            continue
+        key, rows, retries = run
+        if not wanted <= set(key[2]):
+            continue
+        cohorts[key].setdefault(model, (rows, retries))
+
+    for key, runs in cohorts.items():
+        if len(runs) < 2:
+            continue
+        summaries = {}
+        for model, (rows, retries) in runs.items():
+            selected = [row for row in rows if row["id"] in wanted]
+            attempts = selected + [retry for retry in retries if retry["id"] in wanted]
+            scores = [row["score"] for row in selected]
+            per_case = {
+                case: round(
+                    mean(row["score"] for row in selected if row["id"] == case), 4
+                )
+                for case in sorted(wanted)
+            }
+            summaries[model] = {
+                "samples_per_case": key[3],
+                "mean_score": round(mean(scores), 4),
+                "per_case_score": per_case,
+                "attempts_including_retries": len(attempts),
+                "seconds": sum_observed(row.get("seconds") for row in attempts),
+                "input_tokens": sum_observed(
+                    (row.get("usage") or {}).get("input") for row in attempts
+                ),
+                "output_tokens": sum_observed(
+                    (row.get("usage") or {}).get("output") for row in attempts
+                ),
+            }
+        ranked = sorted(
+            summaries,
+            key=lambda model: (
+                -summaries[model]["mean_score"],
+                summaries[model]["attempts_including_retries"],
+                summaries[model]["seconds"]["observations"]
+                < summaries[model]["attempts_including_retries"],
+                summaries[model]["seconds"]["total"] or 0,
+                candidates.index(model),
+            ),
+        )
+        return {
+            "status": "matched pinned successful case evidence",
+            "cases": sorted(wanted),
+            "minimum_samples_per_case": MIN_CASE_SAMPLES,
+            "effort": key[4],
+            "models": summaries,
+        }, ranked
+    return {
+        "status": "insufficient matched pinned successful data; using role fallback",
+        "cases": sorted(wanted),
+        "minimum_samples_per_case": MIN_CASE_SAMPLES,
+    }, []
+
+
+def inferred_role(case_ids, case_directory):
+    roles = set()
+    for case_id in case_ids:
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", case_id):
+            continue
+        try:
+            category = json.loads(
+                (case_directory / case_id / "task.json").read_text()
+            ).get("category")
+        except (OSError, ValueError, TypeError, AttributeError):
+            continue
+        if category in CATEGORY_ROLES:
+            roles.add(CATEGORY_ROLES[category])
+    if len(roles) == 1:
+        return roles.pop(), "case category"
+    if len(roles) > 1:
+        return "implement", "mixed case categories; conservative implement fallback"
+    return "implement", "default role; no known case category"
+
+
 def nonnegative(value):
     count = int(value)
     if count < 0:
@@ -228,9 +383,15 @@ def main():
         help="live model ID, repeat for each eligible model",
     )
     parser.add_argument(
+        "--case",
+        action="append",
+        default=[],
+        metavar="ID",
+        help="evaluated case ID; repeat for a case set",
+    )
+    parser.add_argument(
         "--role",
         choices=("lookup", "implement", "review", "investigate", "design"),
-        default="implement",
     )
     parser.add_argument(
         "--difficulty", choices=("low", "medium", "high"), default="medium"
@@ -277,21 +438,39 @@ def main():
     quota = quota_snapshot(
         args.quota_db.expanduser().resolve(), time.time_ns() // 1_000_000
     )
+    role, role_source = (
+        (args.role, "explicit role")
+        if args.role
+        else inferred_role(args.case, args.eval_dir.expanduser().parent / "cases")
+    )
+    role_candidates = [
+        model
+        for model in fit(role, args.difficulty, args.retries)
+        if model in args.available
+    ]
+    case_evidence, preferred = benchmark_for_cases(
+        args.eval_dir.expanduser(), args.case, role_candidates
+    )
     model, reason = available_advice(
-        set(args.available), args.role, args.difficulty, args.retries, quota
+        set(args.available), role, args.difficulty, args.retries, quota, preferred
     )
     print(
         json.dumps(
             {
                 "model": model,
                 "reason": reason,
+                "role": role,
+                "role_source": role_source,
                 "provider_headroom_percent": {
                     p: quota.get(p) for p in ("codex", "claude")
                 },
                 "model_headroom_percent": {
                     name: quota[name] for name in MODEL_WINDOWS if name in quota
                 },
-                "benchmark": benchmark_snapshot(args.eval_dir.expanduser()),
+                "case_benchmark": case_evidence,
+                "benchmark": benchmark_snapshot(args.eval_dir.expanduser())
+                if not args.case
+                else None,
             },
             indent=2,
         )
