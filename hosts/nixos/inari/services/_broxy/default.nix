@@ -35,6 +35,8 @@ in {
     broxy-api = 8530;
     broxy = 8531;
     broxy-core = 8532;
+    broxy-protocol = 8533;
+    broxy-queue = 8534;
   };
 
   services.broxy = {
@@ -50,7 +52,9 @@ in {
     credentialsDir = "${user.home}/.cli-proxy-api";
     # CLIProxyAPI refreshes this directory. Broxy reads it without refreshing.
     ownLogins = false;
-    fallback = "http://127.0.0.1:${toString ports.cliproxyapi}";
+    protocolPort = ports.broxy-protocol;
+    queuePort = ports.broxy-queue;
+    managementKeyFile = config.sops.secrets.cliproxyapi_management_key.path;
     prometheus.enable = true;
     history.prometheus = {
       enable = true;
