@@ -115,3 +115,12 @@ test("duplicate sample numbers cannot replace missing trials or create token mea
   assert.equal(repeated.usage.input, "unknown");
   assert.equal(compareRuns(repeated, repeated).comparable, false);
 });
+
+test("manual comparisons reject changed graders and bound exact testing", () => {
+  const baseline = summarizeRun({ ...completeRun, suite: "v1" });
+  const changed = summarizeRun({ ...completeRun, suite: "v2" });
+  assert.equal(compareRuns(baseline, changed).comparable, false);
+  const larger = summarizeRun({ ...completeRun, case: "alpha", samples: "11",
+    rows: Array.from({ length: 11 }, (_, i) => ({ id: "alpha", sample: i + 1, score: 1 })) });
+  assert.equal(compareRuns(larger, larger).regression.status, "skipped_large_sample");
+});

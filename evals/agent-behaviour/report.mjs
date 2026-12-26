@@ -47,6 +47,7 @@ export function summarizeRun(data) {
 
   return {
     name: data.out ?? "unnamed",
+    suite: data.suite ?? null,
     model: data.model ?? "unknown",
     effort: data.effort ?? "unknown",
     ref: data.commits?.ref ?? null,
@@ -71,6 +72,7 @@ export function summarizeRun(data) {
 
 export function compareRuns(left, right) {
   const constraints = [];
+  if (left.suite !== right.suite) constraints.push("grading suites differ");
   if (left.noMemory !== right.noMemory) constraints.push("memory modes differ");
   if (!left.rowCount || !right.rowCount) constraints.push("no trial results");
   if (!left.ref || !right.ref) constraints.push("source revision is not pinned in both runs");
