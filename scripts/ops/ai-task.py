@@ -140,6 +140,19 @@ def verifier_brief(task, refs):
     }
 
 
+def outstanding(task):
+    items = {
+        f"requirement-{i}": value for i, value in enumerate(task["requirements"], 1)
+    }
+    for index, event in enumerate(task["events"], 1):
+        if event["kind"] in {"pending", "blocker", "job", "failed-check"}:
+            items[f"event-{index}"] = event["text"]
+        elif event["kind"] == "resolved":
+            for key in event["items"]:
+                items.pop(key, None)
+    return items
+
+
 def run(tasks, args):
     action = args.action
     if action == "list":
@@ -176,6 +189,7 @@ def run(tasks, args):
                 current = {"error": "current checkout state unavailable"}
             return task | {
                 "checkout": current,
+                "outstanding": outstanding(task),
                 "resume_note": (
                     "Recheck worker and job references, Git state and existing effects "
                     "before retrying a write. Stored events are historical context."
@@ -202,6 +216,20 @@ def run(tasks, args):
             if args.worker not in task["workers"]:
                 raise ValueError(f"unknown worker: {args.worker}")
             del task["workers"][args.worker]
+        elif action == "resolve":
+            unknown = set(args.items) - outstanding(task).keys()
+            if unknown or not args.evidence.strip():
+                raise ValueError(
+                    f"expected outstanding IDs and evidence, unknown: {sorted(unknown)}"
+                )
+            task["events"].append(
+                {
+                    "kind": "resolved",
+                    "items": args.items,
+                    "text": args.evidence,
+                    "at": timestamp(),
+                }
+            )
         elif action == "record":
             task["events"].append(
                 {"kind": args.kind, "text": args.text, "at": timestamp()}
@@ -209,6 +237,15 @@ def run(tasks, args):
         elif action == "finish":
             if task["workers"]:
                 raise ValueError("release finished workers before closing the task")
+            if items := outstanding(task):
+                raise ValueError(
+                    f"resolve outstanding work with evidence: {', '.join(items)}"
+                )
+            if not any(
+                event["kind"] in {"resolved", "evidence"} and event["text"].strip()
+                for event in task["events"]
+            ):
+                raise ValueError("record evidence before finishing")
             task["status"] = "finished"
     task["updated"] = timestamp()
     return task
@@ -244,6 +281,7 @@ def parser():
             "correction",
             "done",
             "pending",
+            "failed-check",
             "blocker",
             "next",
             "evidence",
@@ -253,6 +291,11 @@ def parser():
         ),
     )
     record.add_argument("text")
+    resolve = task_command(
+        "resolve", "close outstanding IDs from resume with verification evidence"
+    )
+    resolve.add_argument("items", nargs="+")
+    resolve.add_argument("--evidence", required=True)
     worker = task_command("worker", "reserve paths for a worker")
     worker.add_argument("worker", type=identifier)
     worker.add_argument("--scope", action="append", required=True)

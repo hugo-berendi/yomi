@@ -67,6 +67,24 @@ class TaskLedgerTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
+    def test_failed_checks_need_resolution_even_after_other_evidence(self):
+        self.call("record", "task", "failed-check", "test suite")
+        self.call("record", "task", "evidence", "lint passed")
+        self.call("resolve", "task", "requirement-1", "--evidence", "checked")
+        self.call("finish", "task", error="event-1")
+        self.call(
+            "resolve",
+            "task",
+            "event-1",
+            "--evidence",
+            " ",
+            error="expected outstanding",
+        )
+        self.call(
+            "resolve", "task", "event-1", "--evidence", "suite passed on new head"
+        )
+        self.call("finish", "task")
+
     def test_verifier_omits_internal_notes_and_pins_revisions(self):
         self.call("record", "task", "done", "Implementer rationale")
         self.call("record", "task", "correction", "Updated behavior")
@@ -89,6 +107,19 @@ class TaskLedgerTest(unittest.TestCase):
         ):
             self.assertNotIn(secret, json.dumps(brief))
 
+        self.assertEqual(
+            set(resume["outstanding"]), {"requirement-1", "event-3", "event-4"}
+        )
+        self.call("finish", "task", error="resolve outstanding")
+        self.call(
+            "resolve",
+            "task",
+            "requirement-1",
+            "event-3",
+            "event-4",
+            "--evidence",
+            "Checked artifact",
+        )
         self.call("finish", "task")
         outcomes = self.call(
             "verdict",
