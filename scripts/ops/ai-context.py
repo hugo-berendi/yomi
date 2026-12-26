@@ -1,0 +1,530 @@
+"""Discover project instructions and verification commands without running them."""
+
+import argparse
+import json
+import os
+import re
+from pathlib import Path
+
+COMMAND_FILES = {
+    "justfile",
+    "Justfile",
+    "Makefile",
+    "GNUmakefile",
+    "package.json",
+    "pyproject.toml",
+    "tox.ini",
+    "Cargo.toml",
+    "go.mod",
+    "composer.json",
+    "build.gradle",
+    "build.gradle.kts",
+    "Taskfile.yml",
+    "Taskfile.yaml",
+    ".gitlab-ci.yml",
+    "Jenkinsfile",
+    "azure-pipelines.yml",
+}
+WORKFLOW_DIRS = (".github/workflows", ".forgejo/workflows", ".circleci")
+COMMAND_WORDS = re.compile(
+    r"^(?:just|make|nix|pytest|python(?:3)?|uv|tox|ruff|mypy|cargo|go|npm|npx|"
+    r"pnpm|yarn|bun|deno|dotnet|gradle|mvn|composer|phpunit|docker|podman|"
+    r"shellcheck|pre-commit|task|cmake|ctest|bash|sh)\b"
+)
+TOKEN = re.compile(r"[a-z0-9][a-z0-9+._/-]*")
+STOP_WORDS = {
+    "a",
+    "an",
+    "and",
+    "are",
+    "as",
+    "at",
+    "be",
+    "by",
+    "for",
+    "from",
+    "in",
+    "is",
+    "it",
+    "of",
+    "on",
+    "or",
+    "the",
+    "to",
+    "with",
+    "use",
+    "using",
+    "into",
+    "this",
+    "that",
+    "when",
+    "what",
+    "how",
+    "work",
+    "project",
+}
+MAX_SOURCE_FILE_BYTES = 512 * 1024
+IGNORED_DIRS = {
+    ".git",
+    ".venv",
+    "venv",
+    "node_modules",
+    "vendor",
+    "target",
+    "dist",
+    "build",
+}
+
+
+def read_text(path):
+    try:
+        with path.open("rb") as stream:
+            data = stream.read(MAX_SOURCE_FILE_BYTES)
+    except OSError:
+        return ""
+    return data[:MAX_SOURCE_FILE_BYTES].decode("utf-8", errors="replace")
+
+
+def project_root(path):
+    root = path.expanduser().resolve()
+    if not root.is_dir():
+        raise ValueError(f"project path is not a directory: {root}")
+    return root
+
+
+def agent_files(root):
+    return sorted(path for path in walk_files(root) if path.name == "AGENTS.md")
+
+
+def walk_files(root):
+    for current, directories, filenames in os.walk(root, followlinks=False):
+        directories[:] = sorted(
+            name for name in directories if name not in IGNORED_DIRS
+        )
+        for filename in filenames:
+            path = Path(current) / filename
+            if path.is_file() and not path.is_symlink():
+                yield path
+
+
+def scoped_agents(root, agents, scopes):
+    if not scopes:
+        return agents
+    selected = {root / "AGENTS.md"} if root / "AGENTS.md" in agents else set()
+    for raw_scope in scopes:
+        scope = Path(raw_scope)
+        target = (
+            (root / scope).resolve() if not scope.is_absolute() else scope.resolve()
+        )
+        if not target.is_relative_to(root):
+            raise ValueError(f"scope leaves project: {raw_scope}")
+        if not target.exists():
+            raise ValueError(f"scope does not exist: {raw_scope}")
+        directory = target if target.is_dir() else target.parent
+        for parent in (directory, *directory.parents):
+            candidate = parent / "AGENTS.md"
+            if candidate in agents:
+                selected.add(candidate)
+        if target.is_dir():
+            selected.update(path for path in agents if path.is_relative_to(target))
+    return sorted(selected)
+
+
+def command_files(root, agents):
+    found = set(agents)
+    for path in walk_files(root):
+        relative = path.relative_to(root)
+        if (
+            path.name in COMMAND_FILES
+            or path.name in {"README.md", "CONTRIBUTING.md"}
+            or path.suffix in {".yml", ".yaml"}
+            and any(
+                str(relative).startswith(directory + "/") for directory in WORKFLOW_DIRS
+            )
+        ):
+            found.add(path)
+    return sorted(found)
+
+
+def command_entries(root, paths):
+    entries = []
+    seen = set()
+    for path in paths:
+        text = read_text(path)
+        if path.name == "package.json":
+            try:
+                package = json.loads(text)
+            except ValueError:
+                continue
+            scripts = package.get("scripts") if isinstance(package, dict) else None
+            if not isinstance(scripts, dict):
+                continue
+            manager = str(package.get("packageManager", "")).split("@")[0]
+            if manager not in {"npm", "bun", "yarn", "pnpm"}:
+                manager = next(
+                    (
+                        name
+                        for name, lock in [
+                            ("pnpm", "pnpm-lock.yaml"),
+                            ("bun", "bun.lock"),
+                            ("yarn", "yarn.lock"),
+                        ]
+                        if (root / lock).is_file()
+                    ),
+                    "npm",
+                )
+            for script in scripts:
+                if re.fullmatch(
+                    r"(?:dev|start|serve|build|preview|test|lint|check|typecheck|type-check|verify|repro)(?:[:.-][a-zA-Z0-9._:-]+)?",
+                    script,
+                ):
+                    entries.append(
+                        {
+                            "source": str(path.relative_to(root)),
+                            "kind": "project",
+                            "command": f"{manager} run {script}",
+                            "line": text[: text.find(json.dumps(script))].count("\n")
+                            + 1,
+                        }
+                    )
+            continue
+        in_fence = False
+        run_indent = None
+        for number, line in enumerate(text.splitlines(), 1):
+            stripped = line.strip()
+            if stripped.startswith(("```", "~~~")):
+                in_fence = not in_fence
+                continue
+            command = stripped
+            run_match = re.search(r"(?:^|\s)run:\s*(.*?)\s*$", command)
+            extracted_run = run_match is not None
+            if run_match:
+                value = run_match.group(1).strip().strip("|>").strip()
+                if value:
+                    command = value
+                else:
+                    run_indent = len(line) - len(line.lstrip())
+                    continue
+            elif run_indent is not None:
+                indent = len(line) - len(line.lstrip())
+                if not stripped:
+                    continue
+                if indent <= run_indent:
+                    run_indent = None
+                else:
+                    command = stripped
+                    extracted_run = True
+            if command.startswith("$"):
+                command = command[1:].strip()
+            elif (
+                not in_fence
+                and not extracted_run
+                and path.name not in {"justfile", "Justfile", "Makefile", "GNUmakefile"}
+            ):
+                continue
+            if not command or command.startswith(("#", "- ", "* ")):
+                continue
+            if not COMMAND_WORDS.match(command):
+                continue
+            kind = (
+                "ci"
+                if any(
+                    str(path.relative_to(root)).startswith(directory + "/")
+                    for directory in WORKFLOW_DIRS
+                )
+                or path.name in {".gitlab-ci.yml", "azure-pipelines.yml", "Jenkinsfile"}
+                else "project"
+            )
+            key = (str(path), command)
+            if key in seen:
+                continue
+            seen.add(key)
+            entries.append(
+                {
+                    "source": str(path.relative_to(root)),
+                    "line": number,
+                    "kind": kind,
+                    "command": command[:1000],
+                }
+            )
+    return entries
+
+
+def skill_roots(explicit):
+    roots = [Path(item).expanduser() for item in explicit]
+    if explicit:
+        return roots
+    codex_home = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")).expanduser()
+    if os.environ.get("CLAUDECODE"):
+        return [Path.home() / ".claude/skills"]
+    roots.extend((codex_home / "skills", Path.home() / ".agents/skills"))
+    return roots
+
+
+def parse_skill(path):
+    text = read_text(path)
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return None
+    end = next(
+        (index for index in range(1, len(lines)) if lines[index].strip() == "---"), None
+    )
+    if end is None:
+        return None
+    metadata = {}
+    index = 1
+    while index < end:
+        match = re.match(r"^(name|description):\s*(.*?)\s*$", lines[index])
+        if not match:
+            index += 1
+            continue
+        key, value = match.groups()
+        value = value.strip(" '\"")
+        if key == "description" and value in {">", "|", ">-", "|-", ">+", "|+"}:
+            pieces = []
+            index += 1
+            while index < end and (
+                not lines[index].strip() or lines[index][:1].isspace()
+            ):
+                if lines[index].strip():
+                    pieces.append(lines[index].strip())
+                index += 1
+            metadata[key] = " ".join(pieces)
+            continue
+        metadata[key] = value
+        index += 1
+    if not metadata.get("name") or not metadata.get("description"):
+        return None
+    return {
+        "path": path,
+        "name": metadata["name"],
+        "description": metadata["description"],
+        "content": text,
+    }
+
+
+def discover_skills(roots):
+    skills = {}
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for path in sorted(
+            [*root.glob("*/SKILL.md"), *root.glob(".system/*/SKILL.md")]
+        ):
+            skill = parse_skill(path)
+            if skill:
+                skills.setdefault(skill["name"], skill)
+    return sorted(skills.values(), key=lambda item: item["name"])
+
+
+def select_skills(skills, task, overrides, limit):
+    by_name = {skill["name"]: skill for skill in skills}
+    missing = sorted(set(overrides) - set(by_name))
+    if missing:
+        raise ValueError("unknown skill override: " + ", ".join(missing))
+    if overrides:
+        return [by_name[name] for name in overrides]
+    words = {
+        word
+        for word in TOKEN.findall(task.lower())
+        if word not in STOP_WORDS and len(word) > 2
+    }
+    ranked = []
+    for skill in skills:
+        searchable = f"{skill['name']} {skill['description']}".lower()
+        matches = words & set(TOKEN.findall(searchable))
+        terms = set(skill["name"].split("-"))
+        score = len(matches) + 3 * len(words & terms) + 5 * (skill["name"] in words)
+        if score < 2:
+            continue
+        ranked.append((score, skill["name"], skill))
+    ranked.sort(key=lambda item: (-item[0], item[1]))
+    return [skill for _, _, skill in ranked[:limit]]
+
+
+def select_commands(commands, task, limit=32):
+    words = {
+        word
+        for word in TOKEN.findall(task.lower())
+        if word not in STOP_WORDS and len(word) > 2
+    }
+    verification_task = bool(
+        words
+        & {
+            "check",
+            "checks",
+            "test",
+            "tests",
+            "verify",
+            "verification",
+            "build",
+            "lint",
+            "ci",
+        }
+    )
+    startup_task = bool(
+        words & {"start", "startup", "run", "launch", "serve", "develop", "development"}
+    )
+
+    def rank(entry):
+        command = entry["command"].lower()
+        searchable = f"{entry['source']} {command} {entry['kind']}"
+        score = len(words & set(TOKEN.findall(searchable)))
+        if entry["kind"] == "ci":
+            score += 2
+        if verification_task and re.search(
+            r"\b(check|test|lint|build|verify|dry-build|eval|format)\b", command
+        ):
+            score += 3
+        if startup_task and re.search(r"\b(start|serve|run|dev|launch)\b", command):
+            score += 3
+        return (-score, entry["kind"] != "ci", entry["source"], entry["line"])
+
+    return sorted(commands, key=rank)[:limit]
+
+
+def byte_length(value):
+    return len(value.encode("utf-8"))
+
+
+def trim_utf8(text, length):
+    return text.encode("utf-8")[:length].decode("utf-8", errors="ignore")
+
+
+def fit_output(report, max_bytes):
+    def encoded():
+        return json.dumps(report, ensure_ascii=False, indent=2) + "\n"
+
+    arrays = ("skills", "commands", "agents")
+
+    def update_coverage():
+        report["selected_bytes"] = sum(
+            byte_length(item.get("content", item.get("command", "")))
+            for key in arrays
+            for item in report[key]
+        )
+        report["coverage_percent"] = (
+            round(100 * report["selected_bytes"] / report["full_bytes"], 1)
+            if report["full_bytes"]
+            else 100.0
+        )
+
+    update_coverage()
+    while byte_length(encoded()) > max_bytes:
+        content_item = next(
+            (item for key in arrays for item in report[key] if item.get("content")),
+            None,
+        )
+        if content_item:
+            over = byte_length(encoded()) - max_bytes
+            content_item["content"] = trim_utf8(
+                content_item["content"],
+                max(0, byte_length(content_item["content"]) - over - 32),
+            )
+            report["output_truncated"] = True
+            content_item["truncated"] = True
+            update_coverage()
+            continue
+        removed = False
+        for key in ("commands", "skills", "agents"):
+            if report[key]:
+                report[key].pop()
+                report["output_truncated"] = True
+                removed = True
+                break
+        if not removed:
+            raise ValueError(
+                f"output limit too small; minimum is {byte_length(encoded())} bytes"
+            )
+        update_coverage()
+    return encoded()
+
+
+def build_report(root, task, scopes, overrides, roots, skill_limit):
+    all_agents = agent_files(root)
+    selected_agents = scoped_agents(root, all_agents, scopes)
+    candidates = command_files(root, all_agents)
+    all_commands = command_entries(root, candidates)
+    commands = select_commands(all_commands, task)
+    skills = discover_skills(roots)
+    selected_skills = select_skills(skills, task, overrides, skill_limit)
+    source_paths = (
+        set(all_agents) | set(candidates) | {skill["path"] for skill in skills}
+    )
+    agents_output = [
+        {"path": str(path.relative_to(root)), "content": read_text(path)}
+        for path in selected_agents
+    ]
+    skills_output = [
+        {
+            "name": skill["name"],
+            "path": str(skill["path"]),
+            "description": skill["description"],
+            "content": skill["content"],
+        }
+        for skill in selected_skills
+    ]
+    return {
+        "project": str(root),
+        "task": task,
+        "agents": agents_output,
+        "commands": commands,
+        "skills": skills_output,
+        "available": {
+            "agents": len(all_agents),
+            "commands": len(all_commands),
+            "skills": len(skills),
+        },
+        "full_bytes": sum(path.stat().st_size for path in source_paths),
+        "selected_bytes": 0,
+        "coverage_percent": 0,
+        "output_truncated": False,
+    }
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("project", nargs="?", type=Path, default=Path.cwd())
+    parser.add_argument(
+        "--task", default="", help="task text used to select skills by metadata"
+    )
+    parser.add_argument(
+        "--scope",
+        action="append",
+        default=[],
+        help="project-relative file or directory; repeatable",
+    )
+    parser.add_argument(
+        "--skill",
+        action="append",
+        default=[],
+        help="explicit skill-name override; repeatable",
+    )
+    parser.add_argument(
+        "--skill-root", action="append", default=[], help="local skill root; repeatable"
+    )
+    parser.add_argument("--skill-limit", type=int, default=3)
+    parser.add_argument("--max-output-bytes", type=int, default=16000)
+    args = parser.parse_args(argv)
+    if args.skill_limit < 0:
+        parser.error("--skill-limit must not be negative")
+    if args.max_output_bytes < 512:
+        parser.error("--max-output-bytes must be at least 512")
+    try:
+        root = project_root(args.project)
+        report = build_report(
+            root,
+            args.task,
+            args.scope,
+            args.skill,
+            skill_roots(args.skill_root),
+            args.skill_limit,
+        )
+        print(fit_output(report, args.max_output_bytes), end="")
+    except (OSError, ValueError) as error:
+        parser.exit(1, f"ai-context: {error}\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
