@@ -34,6 +34,7 @@ in {
   yomi.ports = {
     broxy-api = 8530;
     broxy = 8531;
+    broxy-core = 8532;
   };
 
   services.broxy = {
@@ -41,6 +42,8 @@ in {
     user = pilot;
     port = ports.broxy-api;
     webPort = ports.broxy;
+    corePort = ports.broxy-core;
+    allAddresses = false;
     # Resolve provider addresses through Inari's dnsmasq.
     resolver = "127.0.0.1";
     keyFile = config.sops.secrets.cliproxyapi_api_key.path;
