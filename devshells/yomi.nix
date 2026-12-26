@@ -1,7 +1,8 @@
 {pkgs, ...}:
 pkgs.mkShell {
   packages = [
-    pkgs.just # script runnerMore actions
+    pkgs.just
+    pkgs.nodejs # agent behavior checks use node:sqlite
     (
       pkgs.python3.withPackages # used throughout a bunch of just recipes
       

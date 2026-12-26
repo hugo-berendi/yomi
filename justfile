@@ -539,6 +539,48 @@ web-auth host="inari":
 ai-explain host=hostname:
   nix develop -c python3 scripts/ops/ai-explain.py {{host}}
 
+[doc("Require exactly the listed repo-relative paths in the index, then show its diffstat")]
+[group("ai")]
+[positional-arguments]
+ai-staged +paths:
+  #!/usr/bin/env python3
+  import os, subprocess, sys
+  expected = set(sys.argv[1:])
+  names = subprocess.check_output(["git", "diff", "--cached", "--no-renames", "--name-only", "-z"])
+  staged = set(map(os.fsdecode, names.split(b"\0")[:-1]))
+  if staged != expected:
+      sys.exit(f"Unexpected staged paths {sorted(staged - expected)!r}, missing {sorted(expected - staged)!r}")
+  subprocess.run(["git", "diff", "--cached", "--check"], check=True)
+  subprocess.run(["git", "diff", "--cached", "--stat"], check=True)
+
+[doc("Check local instruction drift, skill routes and cached T3 worker availability")]
+[group("ai")]
+ai-doctor:
+  python3 scripts/ops/ai-explain.py --doctor
+
+[doc("Summarize recent local T3 and OpenCode activity without printing transcripts")]
+[group("ai")]
+[positional-arguments]
+ai-audit *args:
+  python3 scripts/ops/ai-audit.py "$@"
+
+[doc("Verify offline graders by default, or pass run --model MODEL --out NAME for subscription trials")]
+[group("ai")]
+[positional-arguments]
+ai-eval action="verify" *args:
+  #!/usr/bin/env bash
+  set -euo pipefail
+  if [[ "$1" == verify ]]; then
+    node evals/agent-reliability/evaluate.mjs self-test
+  fi
+  exec node evals/agent-behaviour/run.mjs "$@"
+
+[doc("Summarize saved behavior runs by name, or all local results")]
+[group("ai")]
+[positional-arguments]
+ai-benchmark *runs:
+  node evals/agent-behaviour/report.mjs "$@"
+
 [doc("Rewrite this machine's agent instruction blocks from the working tree, without a switch")]
 [group("ai")]
 ai-sync:

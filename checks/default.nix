@@ -13,6 +13,8 @@
       fileset = pkgs.lib.fileset.unions paths;
     };
   pythonSource = testSource [
+    ../scripts/ops/ai-audit.py
+    ../tests/test_ai_audit.py
     ../tests/test_package_repair_request.py
     ../tests/test_t3code_package_repair.py
     ../tests/test_t3code_test_workspace.py
@@ -155,9 +157,21 @@ in
       python3 tests/test_zfs_capacity.py
       touch $out
     '';
+    agent-report = pkgs.runCommand "agent-report-tests" {nativeBuildInputs = [pkgs.nodejs];} ''
+      cp ${../evals/agent-behaviour/report.mjs} report.mjs
+      cp ${../evals/agent-behaviour/report.test.mjs} report.test.mjs
+      node --test report.test.mjs
+      touch "$out"
+    '';
     agent-instructions =
       pkgs.runCommand "agent-instructions-tests" {
         nativeBuildInputs = [pkgs.python3];
+        AI_SKILLS = let
+          inari = self.nixosConfigurations.inari.config;
+        in
+          builtins.toJSON inari.home-manager.users.${inari.yomi.pilot.name}.skills.resolved;
+        AI_BLOCKS = ../home/features/cli/ai/instructions;
+        AI_GUIDE = ../AGENTS.md;
         AI_EXPLAIN = ../scripts/ops/ai-explain.py;
         AGENT_INSTRUCTIONS_INSTALLER = ../home/features/cli/ai/install-instructions.py;
       } ''
