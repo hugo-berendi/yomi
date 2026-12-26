@@ -226,6 +226,76 @@ class FeedbackTest(unittest.TestCase):
             metrics["Intervention-free completion proxy vs prior period"]["value"], 0
         )
 
+    def test_worker_metrics_aggregate_delegations_without_exporting_briefs(self):
+        private_brief = "Review private project implementation at /secret/path"
+        for _ in range(3):
+            self.item(
+                "private-thread-current",
+                "dynamic_tool",
+                {
+                    "toolName": "mcp__t3_code_direct__delegate_task",
+                    "input": {"task": private_brief},
+                },
+            )
+        self.item(
+            "private-thread-current",
+            "dynamic_tool",
+            {
+                "toolName": "mcp__t3_code_direct__delegate_task",
+                "input": {"task": "Inspect unrelated worker implementation"},
+            },
+        )
+        self.item(
+            "private-thread-current",
+            "dynamic_tool",
+            {
+                "toolName": "mcp__filesystem__read_file",
+                "input": {"task": private_brief},
+            },
+        )
+        self.item(
+            "private-thread-current",
+            "dynamic_tool",
+            {
+                "toolName": "mcp__t3_code_direct__delegate_task",
+                "input": {"task": "Review secret follow-up"},
+            },
+            "failed",
+        )
+
+        report = self.build()
+        metrics = {entry["label"]: entry for entry in report["metrics"]}
+        self.assertEqual(
+            metrics["Repeated worker briefs"]["value"], 1
+        )
+        self.assertEqual(
+            metrics["Review rounds beyond two"]["value"], 1
+        )
+        self.assertIsNone(metrics["Unresolved checks"]["value"])
+        self.assertIsNone(metrics["Premature completion candidates"]["value"])
+        serialized = json.dumps(report)
+        for secret in (private_brief, "/secret/path", "Review secret follow-up"):
+            self.assertNotIn(secret, serialized)
+        for label in (
+            "Unresolved checks",
+            "Repeated worker briefs",
+            "Review rounds beyond two",
+            "Premature completion candidates",
+        ):
+            self.assertTrue(metrics[label]["note"])
+
+    def test_worker_metrics_are_null_when_delegation_input_is_unavailable(self):
+        self.item(
+            "private-thread-current",
+            "dynamic_tool",
+            {"toolName": "mcp__t3_code_direct__delegate_task", "input": {}},
+        )
+
+        report = self.build()
+        metrics = {entry["label"]: entry for entry in report["metrics"]}
+        self.assertIsNone(metrics["Repeated worker briefs"]["value"])
+        self.assertIsNone(metrics["Review rounds beyond two"]["value"])
+
 
 if __name__ == "__main__":
     unittest.main()

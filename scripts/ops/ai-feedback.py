@@ -139,6 +139,56 @@ def repeated_call_counts(db, start, end):
     return counts
 
 
+def delegated_worker_metrics(db, start, end):
+    rows = db.execute(
+        """
+        SELECT i.thread_id, i.payload_json
+        FROM orchestration_v2_projection_turn_items i
+        JOIN orchestration_v2_projection_threads t ON t.thread_id = i.thread_id
+        WHERE t.deleted_at IS NULL AND i.updated_at >= ? AND i.updated_at < ?
+          AND i.type = 'dynamic_tool' AND i.status = 'completed'
+        ORDER BY i.thread_id, i.ordinal
+        LIMIT ?
+        """,
+        (start, end, MAX_TOOL_CALLS_PER_PERIOD + 1),
+    ).fetchall()
+    if len(rows) > MAX_TOOL_CALLS_PER_PERIOD:
+        return None, None
+
+    signatures = Counter()
+    review_dispatches = Counter()
+    for thread_id, payload_json in rows:
+        try:
+            payload = json.loads(payload_json)
+        except (TypeError, ValueError):
+            return None, None
+        tool_name = payload.get("toolName")
+        if not isinstance(tool_name, str) or tool_name.rsplit("__", 1)[-1] != "delegate_task":
+            continue
+        tool_input = payload.get("input")
+        if isinstance(tool_input, str):
+            try:
+                tool_input = json.loads(tool_input)
+            except (TypeError, ValueError):
+                return None, None
+        if not isinstance(tool_input, dict):
+            return None, None
+        brief = tool_input.get("task")
+        if not isinstance(brief, str) or not brief.strip():
+            return None, None
+
+        signature = hashlib.sha256(brief.encode()).digest()
+        signatures[(thread_id, signature)] += 1
+        if re.search(r"\breview\b", brief, re.IGNORECASE):
+            review_dispatches[thread_id] += 1
+
+    repeated_brief_groups = sum(count > 1 for count in signatures.values())
+    review_rounds_beyond_two = sum(
+        max(count - 2, 0) for count in review_dispatches.values()
+    )
+    return repeated_brief_groups, review_rounds_beyond_two
+
+
 def approval_durations(db, start, end):
     rows = db.execute(
         """
@@ -317,6 +367,9 @@ def build_report(db, days, until):
     )
     current_corrections = corrections_for_period(db, current_from, to)
     previous_corrections = corrections_for_period(db, previous_from, current_from)
+    repeated_briefs, review_rounds_beyond_two = delegated_worker_metrics(
+        db, current_from, to
+    )
 
     metrics = [
         metric(
@@ -402,6 +455,30 @@ def build_report(db, days, until):
             else None,
             "percentage points",
             "Difference in proxy rates; null unless both periods have completed turns and required tables.",
+        ),
+        metric(
+            "Unresolved checks",
+            None,
+            "checks",
+            "Unavailable: command_execution completion records do not expose a structured check result, so a failed check cannot be distinguished from a later passing check without interpreting private command output.",
+        ),
+        metric(
+            "Repeated worker briefs",
+            repeated_briefs,
+            "brief groups",
+            "Counts exact repeated delegate_task input.task strings within each thread; only hashes are retained in memory, no brief text is exported; null if delegation input is missing or the dynamic-tool query exceeds 20,000 rows.",
+        ),
+        metric(
+            "Review rounds beyond two",
+            review_rounds_beyond_two,
+            "dispatches",
+            "Counts delegate_task calls whose task contains the word 'review' beyond the first two per thread; this is a text-keyword proxy for dispatched rounds, not evidence that a review completed; null if delegation input is missing or the dynamic-tool query exceeds 20,000 rows.",
+        ),
+        metric(
+            "Premature completion candidates",
+            None,
+            "threads",
+            "Unavailable: the projection fields used here do not expose structured unresolved-todo state or a worker-to-parent completion relationship, so premature completion cannot be established.",
         ),
     ]
     for category in CATEGORIES:
