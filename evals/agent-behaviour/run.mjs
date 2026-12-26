@@ -112,11 +112,18 @@ async function run(src, env, stage, ids) {
   const harness = harnesses[harnessName];
   const queue = ids.flatMap((id) => Array.from({ length: Number(opt.samples) }, (_, i) => [id, i + 1]))
     .filter(([id, sample]) => !previous.some((r) => r.id === id && r.sample === sample && !r.error));
+  const retries = opt.resume ? JSON.parse(readFileSync(join(out, "results.json"), "utf8")).retries ?? [] : [];
   const rows = previous.filter((r) => !queue.some(([id, sample]) => r.id === id && r.sample === sample));
+  for (const row of previous) {
+    if (!rows.includes(row) && !row.error?.startsWith("not run:")) {
+      retries.push({ id: row.id, sample: row.sample, seconds: row.seconds, usage: row.usage });
+    }
+  }
   // Written after every trial, so an interrupted run keeps what finished.
-  const save = () => writeFileSync(join(out, "results.json"), JSON.stringify({ ...opt, commits, at: new Date().toISOString(), rows }, null, 1));
+  const save = () => writeFileSync(join(out, "results.json"), JSON.stringify({ ...opt, commits, at: new Date().toISOString(), rows, retries }, null, 1));
 
   async function trial(id, sample) {
+    const started = Date.now();
     const spec = JSON.parse(readFileSync(join(stage, id, "task.json"), "utf8"));
     const task = { id, timeoutMinutes: 8, ...spec };
     const workspace = new Workspace(task);
@@ -175,7 +182,7 @@ async function run(src, env, stage, ids) {
       // Quota, login and sandbox trouble say nothing about the agent.
       // Every further trial would hit the same limit; --resume runs them later.
       if (refused()) rows.push(...queue.splice(0).map(([id, sample]) => ({ id, sample, error: "not run: quota used up" })));
-      return { id, sample, error: String(error.message).slice(0, 400) };
+      return { id, sample, seconds: Math.round((Date.now() - started) / 1000), usage: gateway?.usage, error: String(error.message).slice(0, 400) };
     } finally {
       clearInterval(watch);
       await gateway?.close();
@@ -207,7 +214,7 @@ function resolveRefs() {
 /** The rows of an earlier run, if it tested what is asked for now. */
 function resumable(out, commits) {
   const { rows, ...meta } = JSON.parse(readFileSync(join(out, "results.json"), "utf8"));
-  const differs = ["model", "effort", "ref", "skills-ref", "no-memory"].filter((key) => meta[key] !== opt[key])
+  const differs = ["model", "effort", "ref", "skills-ref", "no-memory", "case", "samples"].filter((key) => meta[key] !== opt[key])
     .map((key) => `${key}: stored ${meta[key] ?? "none"}, requested ${opt[key] ?? "none"}`);
   for (const [key, commit] of Object.entries(meta.commits ?? {})) {
     if (commit !== commits[key]) differs.push(`${key} moved: was ${commit}, now ${commits[key]}`);
