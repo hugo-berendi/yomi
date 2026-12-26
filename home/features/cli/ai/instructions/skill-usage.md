@@ -12,10 +12,9 @@ Apply these defaults directly. Load the full guides when the task needs them.
 - `verification-before-completion`: inspect current evidence for every claimed
   outcome. Repeat checks only when inputs or the relevant risk changed.
 
-For an unfamiliar checkout, if installed, use
+For unfamiliar code, use
 `python3 ~/projects/yomi/scripts/ops/ai-context.py . --scope PATH --task TOPIC`
-to find applicable guides, skills and check commands. Inspect commands before
-running them. A truncated excerpt never overrides the applicable instructions.
+to find relevant guides, skills and checks. Inspect commands before running them.
 
 When only names are visible, use the task to narrow the search.
 - Yomi service failures → `nixos-service-diagnosis`
@@ -24,6 +23,5 @@ When only names are visible, use the task to narrow the search.
 - W-Seminar source checks → `research`, within the project's writing limits
 
 Use `implement` for issue work, `recall` for status or takeover,
-`finishing-a-development-branch` for PR
-updates, watching or merge, `sol-review` for independent rechecks and `arena`
+`finishing-a-development-branch` for PR updates, watching or merge, `sol-review` for independent rechecks and `arena`
 for multiple opinions. Load only the workflow needed at the current step.

@@ -12,18 +12,12 @@ roles. Honor requested models and effort. Report unavailable choices.
   independent design work use @claude.main@ low to medium.
 - Use Copilot Auto only on explicit request, for read-only work.
 
-For long or parallel work, use the helpers in ~/projects/yomi/scripts/ops
-when present. Run python3 ai-task.py from that directory with start --repo
-and the actual checkout, claim worker paths, record corrections, jobs and
-pending checks, then resume after interruption. Keep secrets out. Use verify
-with pinned revisions for independent review. Give the reviewer the brief
-and diff without the implementer's conclusions. Record adjudicated verdicts.
-When choosing among eligible workers, ai-route.py accepts repeated --available
-IDs from the live catalog. Treat quota and matched results as advice.
+For long tasks that need a checkpoint, use ~/projects/yomi/scripts/ops/ai-task.py
+with start --repo, claim distinct paths, record pending checks and jobs, then
+resume and resolve them with evidence. For worker advice, pass ai-route.py
+live --available IDs and matching --case IDs. Explicit choices take priority.
 
-Give each worker a distinct scope, relevant paths and an acceptance check.
-Preserve permissions and keep secrets out of briefs. Avoid nested delegation
-and duplicate runs. Check evidence before acting on reviews. Recheck concrete
-risks, then stop when only speculative findings remain. On failure separate
-missing access or quota from reasoning gaps before escalating. The lead
-owns architecture, security, difficult diagnosis and final verification.
+Give workers a scope and acceptance check. Preserve permissions and omit secrets.
+Avoid nested or duplicate work. Review pinned diffs independently against the brief.
+Verify findings and stop when no concrete risk remains. Separate access and
+quota failures from capability gaps. The lead verifies the integrated result.
