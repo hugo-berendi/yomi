@@ -119,6 +119,47 @@
         "url": "https://git.hugo-berendi.de/hugo-berendi/blood-nix"
       }
     },
+    "blood-nix_2": {
+      "inputs": {
+        "nixpkgs": "nixpkgs_2"
+      },
+      "locked": {
+        "lastModified": 1798143787,
+        "narHash": "sha256-Kbe13QlA7AFTcyOGzpyZZJXt/xrxFHkciDMVdrjKbac=",
+        "ref": "refs/heads/main",
+        "rev": "23c9b78062b31b4e476bdc98ace3704908d1b12d",
+        "revCount": 2,
+        "type": "git",
+        "url": "https://git.hugo-berendi.de/hugo-berendi/blood-nix"
+      },
+      "original": {
+        "type": "git",
+        "url": "https://git.hugo-berendi.de/hugo-berendi/blood-nix"
+      }
+    },
+    "broxy": {
+      "inputs": {
+        "blood-nix": "blood-nix",
+        "nixpkgs": [
+          "broxy",
+          "blood-nix",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798327322,
+        "narHash": "sha256-iAQaKez4InwXVIIRO1SJwE7VZK2J2Rxzwi5nFnCF6lI=",
+        "ref": "refs/heads/main",
+        "rev": "241096abe16753f8ebaef64678297fd000b64158",
+        "revCount": 19,
+        "type": "git",
+        "url": "https://git.hugo-berendi.de/hugo-berendi/broxy.git"
+      },
+      "original": {
+        "type": "git",
+        "url": "https://git.hugo-berendi.de/hugo-berendi/broxy.git"
+      }
+    },
     "bun2nix": {
       "inputs": {
         "flake-parts": [
@@ -461,7 +502,7 @@
     },
     "hako": {
       "inputs": {
-        "blood-nix": "blood-nix",
+        "blood-nix": "blood-nix_2",
         "hako-agentd": "hako-agentd",
         "hako-cli": "hako-cli",
         "hako-dash": "hako-dash",
@@ -719,7 +760,7 @@
     "hugo-berendi-de": {
       "inputs": {
         "flake-utils": "flake-utils",
-        "nixpkgs": "nixpkgs_2"
+        "nixpkgs": "nixpkgs_3"
       },
       "locked": {
         "lastModified": 1794003216,
@@ -1120,7 +1161,7 @@
       "inputs": {
         "bun2nix": "bun2nix",
         "flake-parts": "flake-parts_2",
-        "nixpkgs": "nixpkgs_3",
+        "nixpkgs": "nixpkgs_4",
         "systems": "systems_3"
       },
       "locked": {
@@ -1427,6 +1468,22 @@
     },
     "nixpkgs_2": {
       "locked": {
+        "lastModified": 1797460341,
+        "narHash": "sha256-NxW4dvb9hbBje56jymYsBWiG0ychvcbDJknuLDnO7zE=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "23bf3288d87fd6d46b0f2ef6e7050b770839f5d6",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixos-unstable",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "nixpkgs_3": {
+      "locked": {
         "lastModified": 1793726008,
         "narHash": "sha256-jQp1wKvbwWdLBASTXkSi/VYmDJ5AbBi1WvcMt9HWJC8=",
         "owner": "NixOS",
@@ -1441,7 +1498,7 @@
         "type": "github"
       }
     },
-    "nixpkgs_3": {
+    "nixpkgs_4": {
       "locked": {
         "lastModified": 1797493581,
         "narHash": "sha256-HMxPvn+E8xe2pPmMSAfY5wTMsLiTMo8adcwFCTZ0T9A=",
@@ -1457,7 +1514,7 @@
         "type": "github"
       }
     },
-    "nixpkgs_4": {
+    "nixpkgs_5": {
       "locked": {
         "lastModified": 1797089183,
         "narHash": "sha256-8pBgmprtVWV3hA7J31K7NwHl9W8G9B27mjrBEAHa/yM=",
@@ -1473,7 +1530,7 @@
         "type": "github"
       }
     },
-    "nixpkgs_5": {
+    "nixpkgs_6": {
       "locked": {
         "lastModified": 1796497007,
         "narHash": "sha256-OLXAYm7X3o5DT6GcQrD/RzZ5EzR1gPrAja/KVTvVoYI=",
@@ -1648,6 +1705,7 @@
     },
     "root": {
       "inputs": {
+        "broxy": "broxy",
         "disko": "disko",
         "flake-parts": "flake-parts",
         "hakari": "hakari",
@@ -1665,7 +1723,7 @@
         "nixcord": "nixcord",
         "nixos-hardware": "nixos-hardware",
         "nixos-wsl": "nixos-wsl",
-        "nixpkgs": "nixpkgs_4",
+        "nixpkgs": "nixpkgs_5",
         "nixpkgs-unstable": "nixpkgs-unstable",
         "nixtop": "nixtop",
         "nvf": "nvf",
@@ -1969,7 +2027,7 @@
     },
     "t3code-nix": {
       "inputs": {
-        "nixpkgs": "nixpkgs_5"
+        "nixpkgs": "nixpkgs_6"
       },
       "locked": {
         "lastModified": 1797807673,

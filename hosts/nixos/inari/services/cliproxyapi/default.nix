@@ -6,7 +6,11 @@
 }: let
   pilot = config.yomi.pilot.name;
   port = config.yomi.ports.cliproxyapi;
-  metricsPort = config.yomi.ports.cliproxyapi-metrics;
+  legacy = !config.yomi.broxy.takeOver;
+  metricsPort =
+    if legacy
+    then config.yomi.ports.cliproxyapi-metrics
+    else config.yomi.ports.broxy;
   usageExporter = builtins.path {
     path = ./usage.py;
     name = "cliproxyapi-usage.py";
@@ -155,7 +159,7 @@ in {
   };
 
   home-manager.users.${pilot} = {config, ...}: {
-    systemd.user.services.cliproxyapi-usage = {
+    systemd.user.services.cliproxyapi-usage = lib.mkIf legacy {
       Unit = {
         Description = "CLIProxyAPI account usage exporter";
         After = ["cliproxyapi.service"];
@@ -194,7 +198,7 @@ in {
       };
     };
 
-    systemd.user.services.cliproxyapi = {
+    systemd.user.services.cliproxyapi = lib.mkIf legacy {
       Unit = {
         Description = "CLIProxyAPI (subscription and Copilot bridge for the coding agents)";
         After = ["network.target"];
@@ -252,7 +256,7 @@ in {
       Install.WantedBy = ["default.target"];
     };
 
-    systemd.user.services.cliproxyapi-dns-retry = {
+    systemd.user.services.cliproxyapi-dns-retry = lib.mkIf legacy {
       Unit.Description = "Restart CLIProxyAPI once DNS answers, so it fetches its model catalog";
       Service = {
         Type = "oneshot";
@@ -273,14 +277,14 @@ in {
       };
     };
 
-    systemd.user.services.cliproxyapi-catalog = {
+    systemd.user.services.cliproxyapi-catalog = lib.mkIf legacy {
       Unit.Description = "Fetch CLIProxyAPI's model catalog and add new Claude models";
       Service = {
         Type = "oneshot";
         ExecStart = "${fetchCatalog} restart";
       };
     };
-    systemd.user.timers.cliproxyapi-catalog = {
+    systemd.user.timers.cliproxyapi-catalog = lib.mkIf legacy {
       Unit.Description = "Fetch CLIProxyAPI's model catalog hourly";
       Timer = {
         OnCalendar = "hourly";
