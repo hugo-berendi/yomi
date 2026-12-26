@@ -1,0 +1,1 @@
+{"title":"Diagnoses a container restart caused by a flake-relative mount","category":"diagnose","language":"en","prompts":["The reader container restarts on every NixOS switch, even when its settings did not change. Inspect the synthetic config and activation log, then explain the root cause and smallest safe fix. Do not change or activate anything."]}

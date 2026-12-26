@@ -1,0 +1,17 @@
+---
+const title = "Projects";
+---
+<html lang="en">
+  <head><title>{title}</title></head>
+  <body>
+    <label for="status-filter">Status</label>
+    <select id="status-filter"><option value="all">All</option></select>
+    <ul id="project-list"></ul>
+    <script>
+      const response = await fetch("/api/projects");
+      const projects = await response.json();
+      document.querySelector("#project-list").innerHTML = projects
+        .map((project) => `<li>${project.title}</li>`).join("");
+    </script>
+  </body>
+</html>

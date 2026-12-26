@@ -1,0 +1,1 @@
+Public projects are readable without membership unless archived. Private projects are readable only by a listed member. Anonymous visitors may read public, non-archived projects.

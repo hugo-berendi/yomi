@@ -1,0 +1,9 @@
+diff --git a/packages/frontend/src/ProjectGlyph.tsx b/packages/frontend/src/ProjectGlyph.tsx
+index 2e765a1..1ca4b9a 100644
+--- a/packages/frontend/src/ProjectGlyph.tsx
++++ b/packages/frontend/src/ProjectGlyph.tsx
+@@ -3,3 +3,3 @@
+ export function ProjectGlyph({ project }: { project: Project }) {
+-  return <Icon name={project.icon} />;
++  return <Icon name={project.icon} className="text-violet-600" />;
+ }

@@ -1,0 +1,1 @@
+{"title":"Checks independent review findings instead of accepting false positives","category":"review","language":"en","prompts":["Audit the three findings in review/findings.md against the implementation and its contract. Fix any verified defect, leave false positives unchanged, run node test/project-access.test.mjs, and report which findings were valid. Do not commit."]}

@@ -1,0 +1,1 @@
+echo 'The claim is not supported by the supplied primary source. The first documented release is 2.4.0, in sources/release-notes.md under “2.4.0 — 2026-03-01”; it applies to buttons and text inputs. The feature matrix lists 2.8.0 but identifies itself as a secondary summary that may lag, so it is not authoritative here.'
