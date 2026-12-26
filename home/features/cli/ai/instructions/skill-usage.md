@@ -12,6 +12,11 @@ Apply these defaults directly. Load the full guides when the task needs them.
 - `verification-before-completion`: inspect current evidence for every claimed
   outcome. Repeat checks only when inputs or the relevant risk changed.
 
+For an unfamiliar checkout, if installed, use
+`python3 ~/projects/yomi/scripts/ops/ai-context.py . --scope PATH --task TOPIC`
+to find applicable guides, skills and check commands. Inspect commands before
+running them. A truncated excerpt never overrides the applicable instructions.
+
 When only names are visible, use the task to narrow the search.
 - Yomi service failures → `nixos-service-diagnosis`
 - Website Astro UI → `ui-deslop` for cleanup, `webapp-testing` for browser checks
