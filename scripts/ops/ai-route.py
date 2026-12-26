@@ -18,11 +18,12 @@ HAIKU = "claude-haiku-5-5"
 SONNET = "claude-sonnet-5-6"
 OPUS = "claude-opus-5-6"
 WINDOWS = {"5h", "7d"}
+MODEL_WINDOWS = {"claude-opus": "7d-opus", "claude-sonnet": "7d-sonnet"}
 QUOTA_MAX_AGE_MS = 15 * 60 * 1000
 
 
 def quota_snapshot(database, now):
-    """Report provider headroom using the best complete account."""
+    """Report provider and model headroom using the best complete account."""
     grouped = defaultdict(dict)
     try:
         with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
@@ -33,7 +34,9 @@ def quota_snapshot(database, now):
                   SELECT *, row_number() OVER (
                     PARTITION BY provider, account, kind ORDER BY time_ms DESC, rowid DESC
                   ) AS latest
-                  FROM quota WHERE time_ms <= ? AND kind IN ('5h', '7d')
+                  FROM quota WHERE time_ms <= ?
+                    AND (kind IN ('5h', '7d') OR
+                         (provider = 'claude' AND kind IN ('7d-opus', '7d-sonnet')))
                     AND provider IN ('codex', 'claude')
                 ) WHERE latest = 1
                 """,
@@ -54,14 +57,26 @@ def quota_snapshot(database, now):
 
     report = {}
     for provider, accounts in grouped.items():
-        paired = [
-            min(values.values())
-            for values in accounts.values()
-            if values.keys() == WINDOWS
-        ]
-        if paired and (max(paired) > 0 or len(paired) == len(accounts)):
-            report[provider] = round(max(paired), 2)
-    return report
+        report[provider] = account_headroom(accounts.values())
+        if provider == "claude":
+            for model, extra in MODEL_WINDOWS.items():
+                if any(extra in values for values in accounts.values()):
+                    report[model] = account_headroom(accounts.values(), extra)
+    return {
+        name: capacity
+        for name, capacity in report.items()
+        if capacity is not None or name in MODEL_WINDOWS
+    }
+
+
+def account_headroom(accounts, extra=None):
+    paired = []
+    for values in accounts:
+        if values.keys() >= WINDOWS:
+            paired.append(min(values["5h"], values["7d"], values.get(extra, 100)))
+    if paired and (max(paired) > 0 or len(paired) == len(accounts)):
+        return round(max(paired), 2)
+    return None
 
 
 def fit(role, difficulty, retries):
@@ -84,6 +99,9 @@ def fit(role, difficulty, retries):
 
 def available_advice(available, role, difficulty, retries, quota):
     def headroom(model):
+        for model_prefix in MODEL_WINDOWS:
+            if model.startswith(model_prefix + "-") and model_prefix in quota:
+                return quota[model_prefix]
         return quota.get("claude" if model.startswith("claude-") else "codex")
 
     candidates = [m for m in fit(role, difficulty, retries) if m in available]
@@ -269,6 +287,9 @@ def main():
                 "reason": reason,
                 "provider_headroom_percent": {
                     p: quota.get(p) for p in ("codex", "claude")
+                },
+                "model_headroom_percent": {
+                    name: quota[name] for name in MODEL_WINDOWS if name in quota
                 },
                 "benchmark": benchmark_snapshot(args.eval_dir.expanduser()),
             },

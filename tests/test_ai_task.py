@@ -119,11 +119,41 @@ class TaskLedgerTest(unittest.TestCase):
         self.call("worker", "second", "luna", "--scope", "src-other")
         self.call("finish", "task", error="release finished workers")
         self.call("release", "task", "sol")
+        self.call("release", "second", "luna")
         self.call("worker", "second", "luna", "--scope", "src/components")
         (self.repo / "outside").symlink_to(self.repo.parent)
         self.call(
             "worker", "task", "sol", "--scope", "outside", error="scope leaves checkout"
         )
+
+    def test_worker_retry_is_idempotent_and_reservations_cannot_change(self):
+        args = ("worker", "task", "sol", "--scope", "src", "--link", "first")
+        first = self.call(*args)
+        self.assertEqual(self.call(*args), first)
+        self.call(
+            "worker",
+            "task",
+            "sol",
+            "--scope",
+            "test",
+            "--link",
+            "first",
+            error="release active worker",
+        )
+        self.call(
+            "worker",
+            "task",
+            "sol",
+            "--scope",
+            "src",
+            "--link",
+            "other",
+            error="release active worker",
+        )
+        self.call("worker", "task", "luna", "--scope", "src", error="overlaps task/sol")
+        self.call("release", "task", "sol")
+        new = self.call("worker", "task", "sol", "--scope", "test", "--link", "other")
+        self.assertEqual(new["workers"]["sol"]["link"], "other")
 
     def test_concurrent_writes_preserve_every_checkpoint_and_stay_private(self):
         def append(n):

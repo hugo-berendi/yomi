@@ -99,17 +99,21 @@ def overlap(left, right):
 def claim(tasks, task, args):
     repo = Path(task["repo"])
     paths = scope_paths(repo, args.scope)
+    reservation = {"scope": [str(path) for path in paths], "link": args.link}
+    current = task["workers"].get(args.worker)
+    if current is not None:
+        if current == reservation:
+            return False
+        raise ValueError(
+            f"release active worker before changing its reservation: {args.worker}"
+        )
     for existing in tasks.values():
         for worker, data in existing["workers"].items():
-            if existing is task and worker == args.worker:
-                continue
             for path in paths:
                 if any(overlap(path, Path(owned)) for owned in data["scope"]):
                     raise ValueError(f"scope {path} overlaps {existing['id']}/{worker}")
-    task["workers"][args.worker] = {
-        "scope": [str(path) for path in paths],
-        "link": args.link,
-    }
+    task["workers"][args.worker] = reservation
+    return True
 
 
 def revisions(task, args):
@@ -192,7 +196,8 @@ def run(tasks, args):
         elif task["status"] == "finished":
             raise ValueError(f"task is finished: {args.id}")
         elif action == "worker":
-            claim(tasks, task, args)
+            if not claim(tasks, task, args):
+                return task
         elif action == "release":
             if args.worker not in task["workers"]:
                 raise ValueError(f"unknown worker: {args.worker}")

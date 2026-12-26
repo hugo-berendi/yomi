@@ -76,6 +76,56 @@ class RouteTests(unittest.TestCase):
             )
         self.assertEqual(route.quota_snapshot(self.database, now), {"codex": 0})
 
+    def test_model_specific_limits_constrain_only_the_corresponding_account(self):
+        now = self.now
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.executemany(
+                "INSERT INTO quota VALUES (?,?,?,?,?,?)",
+                [
+                    (now, "claude", "alpha", "5h", 13, now + 500),
+                    (now, "claude", "alpha", "7d", 14, now + 500),
+                    (now, "claude", "alpha", "7d-opus", 100, now + 500),
+                    (now, "claude", "beta", "5h", 88, now + 500),
+                    (now, "claude", "beta", "7d", 89, now + 500),
+                    (now, "claude", "beta", "7d-opus", 97, now + 500),
+                    (now, "claude", "alpha", "7d-sonnet", 100, now - 1),
+                    (
+                        now - route.QUOTA_MAX_AGE_MS - 1,
+                        "claude",
+                        "beta",
+                        "7d-sonnet",
+                        100,
+                        now + 500,
+                    ),
+                ],
+            )
+        quota = route.quota_snapshot(self.database, now)
+        self.assertEqual(quota, {"claude": 86, "claude-opus": 3})
+        self.assertEqual(
+            route.available_advice(
+                {route.OPUS, route.SONNET}, "design", "medium", 0, quota
+            )[0],
+            route.SONNET,
+        )
+
+    def test_exhausted_model_does_not_inherit_general_headroom(self):
+        now = self.now
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.executemany(
+                "INSERT INTO quota VALUES (?,?,?,?,?,?)",
+                [
+                    (now, "claude", "alpha", "5h", 10, now + 500),
+                    (now, "claude", "alpha", "7d", 20, now + 500),
+                    (now, "claude", "alpha", "7d-opus", 100, now + 500),
+                    (now, "claude", "alpha", "7d-sonnet", 95, now + 500),
+                ],
+            )
+        quota = route.quota_snapshot(self.database, now)
+        self.assertEqual(quota, {"claude": 80, "claude-opus": 0, "claude-sonnet": 5})
+        self.assertIsNone(
+            route.available_advice({route.OPUS}, "design", "medium", 0, quota)[0]
+        )
+
     def test_role_retries_and_quota_respect_available_models(self):
         available = {route.SOL, route.LUNA, route.SONNET, route.ASTRA}
         advise = route.available_advice
