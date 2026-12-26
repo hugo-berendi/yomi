@@ -158,6 +158,7 @@ in
     agent-instructions =
       pkgs.runCommand "agent-instructions-tests" {
         nativeBuildInputs = [pkgs.python3];
+        AI_EXPLAIN = ../scripts/ops/ai-explain.py;
         AGENT_INSTRUCTIONS_INSTALLER = ../home/features/cli/ai/install-instructions.py;
       } ''
         python3 ${../tests/test_agent_instructions.py}

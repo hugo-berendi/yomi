@@ -22,8 +22,9 @@ in {
     inherit (b) enable harnesses text;
     source = toString b.source;
   }) ai.instructions;
-  skills = cfg.skills.resolved;
-  targets = builtins.mapAttrs (_: t: t.dir) (builtins.removeAttrs cfg.skills.targets
+  skillPaths = builtins.filter (p: builtins.match ".*/skills/[^/]+" p != null)
+    (builtins.attrNames cfg.home.file);
+  targets = { copilot = ".copilot/skills"; } // builtins.mapAttrs (_: t: t.dir) (builtins.removeAttrs cfg.skills.targets
     (builtins.filter (n: !cfg.skills.targets.${n}.enable) (builtins.attrNames cfg.skills.targets)));
 }"""
 
@@ -43,6 +44,19 @@ def evaluate(host, user):
 
 def relative(source):
     return source.split("-source/", 1)[-1]
+
+
+def skill_problems(home, paths, checkout):
+    for path in paths:
+        entry = home / path / "SKILL.md"
+        if not entry.is_file():
+            yield f"{entry} missing or broken"
+        elif (
+            checkout
+            and entry.resolve()
+            != (Path(checkout) / "skills" / entry.parent.name / "SKILL.md").resolve()
+        ):
+            yield f"{entry} does not point to the configured checkout"
 
 
 def main():
@@ -74,8 +88,13 @@ def main():
         for name, b in wanted.items():
             print(f"  block {name:<12} {relative(b['source'])}")
         if harness in cfg["targets"]:
-            count = sum(harness in h for h in cfg["skills"].values())
-            print(f"  skills       {count} in ~/{cfg['targets'][harness]}")
+            directory = cfg["targets"][harness]
+            paths = [p for p in cfg["skillPaths"] if str(Path(p).parent) == directory]
+            print(f"  skills       {len(paths)} in ~/{directory}")
+            if local:
+                for problem in skill_problems(Path(cfg["home"]), paths, checkout):
+                    problems += 1
+                    print(f"  ! {problem}")
         if not local:
             continue
         path = Path(cfg["home"]) / file
@@ -94,7 +113,11 @@ def main():
             note = "stale, run `just ai-sync`" if stale else "written by another tool"
             print(f"  {'!' if stale else '-'} {marker}: {note}")
     if local:
-        print("\nAll blocks current." if not problems else f"\n{problems} problem(s).")
+        print(
+            "\nAll blocks current and managed skill links verified."
+            if not problems
+            else f"\n{problems} problem(s)."
+        )
     raise SystemExit(1 if problems else 0)
 
 

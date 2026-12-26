@@ -18,11 +18,46 @@ spec = importlib.util.spec_from_file_location("installer", INSTALLER)
 installer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(installer)
 
+explainer = Path(
+    os.environ.get(
+        "AI_EXPLAIN", Path(__file__).parents[1] / "scripts/ops/ai-explain.py"
+    )
+)
+spec = importlib.util.spec_from_file_location("explainer", explainer)
+explain = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(explain)
+
 LEGACY = ["INARI EFFICIENT DELEGATION", "MANAGED SKILL USAGE"]
 
 
 def block(name, text):
     return {"name": name, "text": text}
+
+
+class SkillLinkTests(unittest.TestCase):
+    def test_missing_broken_wrong_and_live_skill(self):
+        with tempfile.TemporaryDirectory() as root:
+            home = Path(root)
+            path = ".copilot/skills/review"
+            link = home / path
+            link.parent.mkdir(parents=True)
+            checkout = home / "repo"
+            expected = checkout / "skills/review"
+
+            def check():
+                return list(explain.skill_problems(home, [path], checkout))
+
+            self.assertIn("missing", check()[0])
+            link.symlink_to(expected)
+            self.assertIn("broken", check()[0])
+            expected.mkdir(parents=True)
+            (expected / "SKILL.md").touch()
+            self.assertEqual(check(), [])
+            link.unlink()
+            link.mkdir()
+            (link / "SKILL.md").touch()
+            self.assertIn("configured checkout", check()[0])
+            self.assertEqual(list(explain.skill_problems(home, [path], None)), [])
 
 
 class InstallerTests(unittest.TestCase):
