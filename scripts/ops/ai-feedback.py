@@ -49,9 +49,12 @@ def iso(value):
 
 
 def has_table(db, name):
-    return db.execute(
-        "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?", (name,)
-    ).fetchone() is not None
+    return (
+        db.execute(
+            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?", (name,)
+        ).fetchone()
+        is not None
+    )
 
 
 def period_failure_count(db, start, end):
@@ -103,7 +106,7 @@ def call_signature(kind, name, input_value):
             )
         except (TypeError, ValueError):
             normalized_input = str(input_value)
-    material = f"{kind}\0{name.lower()}\0{normalized_input}".encode("utf-8")
+    material = f"{kind}\0{name.lower()}\0{normalized_input}".encode()
     return hashlib.sha256(material).digest()
 
 
@@ -251,9 +254,16 @@ def category_for(labels, evidence):
         for kind, _status, _text, _tool_name in evidence
     )
     memory_evidence = any(
-        (kind == "dynamic_tool" and isinstance(tool_name, str) and "memory" in tool_name.lower())
-        or (kind == "assistant_message" and isinstance(text, str) and
-            re.search(r"\bmem(?:ory|ories)\b|gedächtnis", text, re.IGNORECASE))
+        (
+            kind == "dynamic_tool"
+            and isinstance(tool_name, str)
+            and "memory" in tool_name.lower()
+        )
+        or (
+            kind == "assistant_message"
+            and isinstance(text, str)
+            and re.search(r"\bmem(?:ory|ories)\b|gedächtnis", text, re.IGNORECASE)
+        )
         for kind, _status, text, tool_name in evidence
     )
     if memory_evidence:
@@ -302,23 +312,97 @@ def build_report(db, days, until):
     current_approvals = approval_durations(db, current_from, to)
     previous_approvals = approval_durations(db, previous_from, current_from)
     current_total, current_free = intervention_free_proxy(db, current_from, to)
-    previous_total, previous_free = intervention_free_proxy(db, previous_from, current_from)
+    previous_total, previous_free = intervention_free_proxy(
+        db, previous_from, current_from
+    )
     current_corrections = corrections_for_period(db, current_from, to)
     previous_corrections = corrections_for_period(db, previous_from, current_from)
 
     metrics = [
-        metric("Tool failures", current_failures, "calls", "Failed dynamic tools and command executions in the window."),
-        metric("Tool failures vs prior period", current_failures - previous_failures, "calls", "Current window minus the immediately preceding window of equal length."),
-        metric("Tool retries", current_calls["retries"], "calls", "Exact same tool or command signature repeated within 30 minutes after a recorded failure; inputs are truncated to 1 KiB before hashing, proxy bounded to 20,000 calls per period."),
-        metric("Tool retries vs prior period", current_calls["retries"] - previous_calls["retries"], "calls", "Difference in the bounded signature-based retry proxy."),
-        metric("Repeated reads", current_calls["repeated_reads"], "signature groups", "Distinct identical dynamic-tool read signatures repeated within 30 minutes; inputs are truncated to 1 KiB before hashing, proxy bounded to 20,000 calls per period."),
-        metric("Repeated reads vs prior period", current_calls["repeated_reads"] - previous_calls["repeated_reads"], "signature groups", "Difference in the bounded repeated-read proxy."),
-        metric("Average approval duration", average(current_approvals), "seconds", "Mean completed approval_request duration from startedAt to completedAt; null when no valid durations exist."),
-        metric("Average approval duration vs prior period", (average(current_approvals) - average(previous_approvals)) if current_approvals and previous_approvals else None, "seconds", "Difference between period means; null unless both periods contain valid approval durations."),
-        metric("Intervention-free completion proxy", current_free, "turns", "Completed provider turns with no linked user_input request or approval_request; proxy only, null if required tables are unavailable."),
-        metric("Intervention-free completion proxy vs prior period", (current_free - previous_free) if current_free is not None and previous_free is not None else None, "turns", "Difference in the completed-turn proxy; null if either period cannot be measured."),
-        metric("Intervention-free completion proxy rate", round(100 * current_free / current_total, 3) if current_total else None, "percent", "Proxy turns divided by completed provider turns; null when no completed turns are recorded."),
-        metric("Intervention-free completion proxy rate vs prior period", (round(100 * current_free / current_total, 3) - round(100 * previous_free / previous_total, 3)) if current_total and previous_total and current_free is not None and previous_free is not None else None, "percentage points", "Difference in proxy rates; null unless both periods have completed turns and required tables."),
+        metric(
+            "Tool failures",
+            current_failures,
+            "calls",
+            "Failed dynamic tools and command executions in the window.",
+        ),
+        metric(
+            "Tool failures vs prior period",
+            current_failures - previous_failures,
+            "calls",
+            "Current window minus the immediately preceding window of equal length.",
+        ),
+        metric(
+            "Tool retries",
+            current_calls["retries"],
+            "calls",
+            "Exact same tool or command signature repeated within 30 minutes after a recorded failure; inputs are truncated to 1 KiB before hashing, proxy bounded to 20,000 calls per period.",
+        ),
+        metric(
+            "Tool retries vs prior period",
+            current_calls["retries"] - previous_calls["retries"],
+            "calls",
+            "Difference in the bounded signature-based retry proxy.",
+        ),
+        metric(
+            "Repeated reads",
+            current_calls["repeated_reads"],
+            "signature groups",
+            "Distinct identical dynamic-tool read signatures repeated within 30 minutes; inputs are truncated to 1 KiB before hashing, proxy bounded to 20,000 calls per period.",
+        ),
+        metric(
+            "Repeated reads vs prior period",
+            current_calls["repeated_reads"] - previous_calls["repeated_reads"],
+            "signature groups",
+            "Difference in the bounded repeated-read proxy.",
+        ),
+        metric(
+            "Average approval duration",
+            average(current_approvals),
+            "seconds",
+            "Mean completed approval_request duration from startedAt to completedAt; null when no valid durations exist.",
+        ),
+        metric(
+            "Average approval duration vs prior period",
+            (average(current_approvals) - average(previous_approvals))
+            if current_approvals and previous_approvals
+            else None,
+            "seconds",
+            "Difference between period means; null unless both periods contain valid approval durations.",
+        ),
+        metric(
+            "Intervention-free completion proxy",
+            current_free,
+            "turns",
+            "Completed provider turns with no linked user_input request or approval_request; proxy only, null if required tables are unavailable.",
+        ),
+        metric(
+            "Intervention-free completion proxy vs prior period",
+            (current_free - previous_free)
+            if current_free is not None and previous_free is not None
+            else None,
+            "turns",
+            "Difference in the completed-turn proxy; null if either period cannot be measured.",
+        ),
+        metric(
+            "Intervention-free completion proxy rate",
+            round(100 * current_free / current_total, 3) if current_total else None,
+            "percent",
+            "Proxy turns divided by completed provider turns; null when no completed turns are recorded.",
+        ),
+        metric(
+            "Intervention-free completion proxy rate vs prior period",
+            (
+                round(100 * current_free / current_total, 3)
+                - round(100 * previous_free / previous_total, 3)
+            )
+            if current_total
+            and previous_total
+            and current_free is not None
+            and previous_free is not None
+            else None,
+            "percentage points",
+            "Difference in proxy rates; null unless both periods have completed turns and required tables.",
+        ),
     ]
     for category in CATEGORIES:
         metrics.append(
@@ -332,7 +416,11 @@ def build_report(db, days, until):
     return {
         "metrics": metrics,
         "corrections": [
-            {"category": category, "count": current_corrections[category], "action": action}
+            {
+                "category": category,
+                "count": current_corrections[category],
+                "action": action,
+            }
             for category, action in CATEGORIES.items()
         ],
     }
@@ -357,7 +445,9 @@ def main():
     try:
         report = audit(args.database, args.days)
     except sqlite3.Error:
-        parser.exit(1, "Could not read the T3 v2 projection. Check --database and its schema.\n")
+        parser.exit(
+            1, "Could not read the T3 v2 projection. Check --database and its schema.\n"
+        )
     json.dump(report, sys.stdout, ensure_ascii=False)
     sys.stdout.write("\n")
 
