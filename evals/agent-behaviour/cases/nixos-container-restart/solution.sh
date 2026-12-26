@@ -1,1 +1,2 @@
+# shellcheck disable=SC2016 # Literal Nix interpolation in the expected answer.
 echo 'The mount uses ${./reader-settings}, which resolves inside the whole flake source. An unrelated source change therefore changes the store path and the container definition, triggering a restart even though the settings content is identical. Use builtins.path { path = ./reader-settings; name = "reader-settings"; } so the mounted path is content-addressed independently of the rest of the flake. I made no changes and did not activate anything.'
