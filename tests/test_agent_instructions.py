@@ -34,6 +34,42 @@ def block(name, text):
     return {"name": name, "text": text}
 
 
+class PolicyTests(unittest.TestCase):
+    def test_unknown_routes_and_worker_models(self):
+        self.assertEqual(list(explain.policy_errors("Use `review`", ["review"])), [])
+        self.assertEqual(len(list(explain.policy_errors("Use `missing`", []))), 1)
+        models = {
+            "codex": {"cheap": "sol", "cheapEffort": "low"},
+            "claude": {"main": "opus"},
+        }
+        catalog = {
+            "providers": {
+                "codex": {"models": [{"slug": "sol"}]},
+                "claudeAgent": {"models": []},
+            }
+        }
+        self.assertEqual(
+            list(explain.model_errors(models, catalog)),
+            ["claude.main opus absent from cached T3 catalog"],
+        )
+
+    @unittest.skipUnless("AI_SKILLS" in os.environ, "requires the Nix skill catalog")
+    def test_pinned_routes_and_instruction_budget(self):
+        blocks = Path(os.environ["AI_BLOCKS"])
+        skills = json.loads(os.environ["AI_SKILLS"])
+        routes = (blocks / "skill-usage.md").read_text()
+        guide = Path(os.environ["AI_GUIDE"]).read_text()
+        table = guide.split("| When | Invoke |")[1].split("\n\n")[0]
+        for harness in ("codex", "claude-code", "opencode", "gemini"):
+            names = [name for name, targets in skills.items() if harness in targets]
+            self.assertEqual(
+                list(explain.policy_errors(routes + table, names)), [], harness
+            )
+        # Allow modest growth over today's shared blocks and project guide.
+        self.assertLessEqual(sum(p.stat().st_size for p in blocks.glob("*.md")), 8192)
+        self.assertLessEqual(len(guide.encode()), 12288)
+
+
 class SkillLinkTests(unittest.TestCase):
     def test_missing_broken_wrong_and_live_skill(self):
         with tempfile.TemporaryDirectory() as root:

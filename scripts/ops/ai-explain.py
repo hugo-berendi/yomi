@@ -11,6 +11,7 @@ import json
 import re
 import socket
 import subprocess
+from datetime import datetime, timezone
 from pathlib import Path
 
 APPLY = """cfg: let
@@ -59,10 +60,63 @@ def skill_problems(home, paths, checkout):
             yield f"{entry} does not point to the configured checkout"
 
 
+def policy_errors(text, skills):
+    # In the skill routing block, backticks mark names to resolve.
+    for name in sorted(set(re.findall(r"`([a-z0-9-]+)`", text)) - set(skills)):
+        yield f"skill route missing: {name}"
+
+
+def model_errors(models, manifest):
+    providers = manifest["providers"]
+    for key, provider in (("codex", "codex"), ("claude", "claudeAgent")):
+        known = {item["slug"] for item in providers[provider]["models"]}
+        for role, name in models[key].items():
+            if not role.endswith("Effort") and name not in known:
+                yield f"{key}.{role} {name} absent from cached T3 catalog"
+
+
+def doctor(cfg):
+    errors = []
+    home = Path(cfg["home"])
+    catalog = home / ".t3/userdata/model-manifest.json"
+    try:
+        data = json.loads(catalog.read_text())
+        fetched = datetime.fromtimestamp(data["fetchedAtMs"] / 1000, timezone.utc)
+        print(
+            f"T3 catalog snapshot {fetched.date()} (availability still requires a live check)"
+        )
+        errors.extend(model_errors(cfg["models"], data["manifest"]))
+    except (OSError, ValueError, KeyError, TypeError, OverflowError):
+        errors.append("T3 model catalog unavailable or unreadable")
+    for harness, file in cfg["instructionFiles"].items():
+        path = home / file
+        if not path.exists():
+            continue
+        text = path.read_text()
+        names = [name for name, _ in MARKER.findall(text) if name.startswith("YOMI ")]
+        if (
+            len(set(names)) != len(names)
+            or len(names) != text.count("<!-- BEGIN YOMI ")
+            or len(names) != text.count("<!-- END YOMI ")
+        ):
+            errors.append(f"{harness}: duplicate or unmatched managed instructions")
+        directory = cfg["targets"].get(harness)
+        if directory:
+            skills = [
+                Path(p).name
+                for p in cfg["skillPaths"]
+                if str(Path(p).parent) == directory
+            ]
+            route = dict(MARKER.findall(text)).get("YOMI skill-usage", "")
+            errors.extend(f"{harness}: {e}" for e in policy_errors(route, skills))
+    return errors
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("host", nargs="?", default=socket.gethostname())
     parser.add_argument("--user", default=getpass.getuser())
+    parser.add_argument("--doctor", action="store_true")
     args = parser.parse_args()
     cfg = evaluate(args.host, args.user)
     local = args.host == socket.gethostname()
@@ -78,6 +132,12 @@ def main():
     )
 
     problems = 0
+    if args.doctor:
+        if not local:
+            parser.error("doctor checks the local host only")
+        for error in doctor(cfg):
+            print(f"  ! {error}")
+            problems += 1
     for harness, file in cfg["instructionFiles"].items():
         wanted = {
             name: b
