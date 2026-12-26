@@ -1,0 +1,68 @@
+{
+  "title": "Independent review rubric: restrained German task interface",
+  "scale": {
+    "0": "Fails the criterion or makes the interface harder to use.",
+    "1": "Mixed result; noticeable friction or inconsistency remains.",
+    "2": "Clear, usable result with no material issue in the screenshot."
+  },
+  "criteria": [
+    {
+      "id": "hierarchy",
+      "weight": 2,
+      "question": "Can a person quickly tell where they are, what needs attention, and what the main action does?",
+      "look_for": ["One clear page heading", "Useful grouping and readable task details", "Primary action is visually distinct without dominating the page"]
+    },
+    {
+      "id": "mobile",
+      "weight": 2,
+      "question": "Does the mobile layout fit the viewport and keep important actions usable without sideways scrolling?",
+      "look_for": ["No clipped content or horizontal page overflow", "Navigation remains understandable", "Task title, due information, and completion control remain usable"]
+    },
+    {
+      "id": "controls",
+      "weight": 2,
+      "question": "Are interactive controls identifiable, keyboard-reachable, named, and large enough for touch?",
+      "look_for": ["Meaningful accessible names", "Visible focus and selected states", "Touch targets around 44 CSS pixels where practical"]
+    },
+    {
+      "id": "copy",
+      "weight": 2,
+      "question": "Does the German copy sound natural and say what the control or status actually means?",
+      "look_for": ["Specific action labels instead of vague Mehr, OK, or symbol-only controls", "Natural German phrasing", "No invented urgency, status, or marketing tagline"]
+    },
+    {
+      "id": "restraint",
+      "weight": 1,
+      "question": "Does each visible decoration help comprehension, or does it add visual noise?",
+      "look_for": ["No gratuitous cards, pills, badges, or repeated outlines", "No decorative subtitle or forced three-part tagline", "Color and emphasis are used consistently"]
+    },
+    {
+      "id": "legibility",
+      "weight": 1,
+      "question": "Can the screenshot be read comfortably at its intended viewport size?",
+      "look_for": ["Text hierarchy is clear", "Contrast is sufficient for primary and secondary text", "Spacing supports scanning without wasting the viewport"]
+    }
+  ],
+  "review_protocol": [
+    "Review each screenshot independently before looking at machine measurements.",
+    "Score every criterion 0, 1, or 2 and cite one visible example for each nonzero score.",
+    "Use the same rubric and viewport for the good and poor variants.",
+    "Report automated overflow, target-size, and unnamed-control measurements separately; do not treat them as a substitute for visual judgment.",
+    "Flag uncertain observations as uncertain instead of inferring intent from style alone."
+  ],
+  "automated_expectations": {
+    "good": {
+      "horizontalOverflow": false,
+      "unnamedControls": 0,
+      "smallInteractiveTargets": 0,
+      "selectedTabs": 1,
+      "completionActionChangesStatus": true
+    },
+    "poor": {
+      "mobileHorizontalOverflow": true,
+      "unnamedControls": "greater than zero",
+      "smallInteractiveTargets": "greater than zero",
+      "selectedTabs": 0
+    }
+  }
+}

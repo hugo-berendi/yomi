@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Aufgaben – Arbeitsbereich</title>
+    <style>
+      :root {
+        color-scheme: light;
+        font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        color: #202b38;
+        background: #f5f6f7;
+        font-synthesis: none;
+        text-rendering: optimizeLegibility;
+      }
+
+      * { box-sizing: border-box; }
+      body { margin: 0; min-width: 320px; }
+      button, a { font: inherit; }
+      button { cursor: pointer; }
+      a { color: inherit; }
+
+      .shell { display: grid; grid-template-columns: 248px minmax(0, 1fr); min-height: 100vh; }
+      .sidebar { display: flex; flex-direction: column; padding: 26px 18px; background: #fff; border-right: 1px solid #e1e4e8; }
+      .brand { display: flex; align-items: center; gap: 11px; margin: 0 0 36px 8px; color: #243648; font-size: 15px; font-weight: 680; }
+      .brand-mark { display: grid; width: 30px; height: 30px; place-items: center; border-radius: 9px; color: #fff; background: #285d78; font-size: 15px; }
+      .nav-label { margin: 0 8px 11px; color: #75808a; font-size: 11px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; }
+      .nav-link { display: flex; align-items: center; gap: 11px; min-height: 42px; padding: 0 10px; border-radius: 7px; color: #4a5661; text-decoration: none; font-size: 14px; }
+      .nav-link[aria-current="page"] { color: #174e6a; background: #eaf3f6; font-weight: 640; }
+      .nav-link .count { margin-left: auto; color: #687581; font-size: 12px; font-variant-numeric: tabular-nums; }
+      .sidebar-spacer { flex: 1; min-height: 48px; }
+      .profile { display: flex; align-items: center; gap: 10px; padding: 13px 8px 0; border-top: 1px solid #e5e8eb; font-size: 13px; }
+      .avatar { display: grid; width: 34px; height: 34px; place-items: center; border-radius: 50%; color: #174e6a; background: #dcecf2; font-weight: 650; }
+      .profile small { display: block; margin-top: 3px; color: #75808a; font-size: 11px; }
+      main { min-width: 0; padding: 38px clamp(24px, 5vw, 72px) 56px; }
+      .content { width: min(100%, 940px); margin: 0 auto; }
+      .topline { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+      .breadcrumb { color: #66717c; font-size: 13px; }
+      .top-actions { display: flex; gap: 8px; }
+      .button { min-height: 44px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 0 14px; border: 1px solid #cbd2d8; border-radius: 7px; color: #293846; background: #fff; text-decoration: none; font-size: 13px; font-weight: 570; }
+      .button:hover { background: #f8fafb; }
+      .button-primary { border-color: #245c78; color: #fff; background: #245c78; }
+      .button-primary:hover { background: #1d4e68; }
+      h1 { margin: 31px 0 9px; color: #172635; font-size: clamp(29px, 3vw, 37px); font-weight: 670; letter-spacing: -.035em; line-height: 1.15; }
+      .summary { margin: 0; color: #586571; font-size: 15px; line-height: 1.55; }
+      .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 31px 0 14px; padding-bottom: 13px; border-bottom: 1px solid #dfe3e6; }
+      .view-tabs { display: flex; gap: 20px; }
+      .tab { min-height: 44px; padding: 0; border: 0; border-bottom: 2px solid transparent; color: #5d6872; background: transparent; font-size: 13px; }
+      .tab[aria-selected="true"] { border-color: #245c78; color: #204e67; font-weight: 650; }
+      .filter { min-height: 44px; padding: 0 12px; border: 1px solid #cbd2d8; border-radius: 7px; color: #344451; background: #fff; font-size: 13px; }
+      .task-list { border-top: 1px solid #e1e5e8; }
+      .task-row { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; gap: 14px; min-height: 79px; padding: 12px 8px; border-bottom: 1px solid #e1e5e8; }
+      .check-target { display: grid; width: 44px; height: 44px; place-items: center; }
+      .task-check { width: 22px; height: 22px; margin: 0; accent-color: #24617e; }
+      .task-name { display: block; color: #24313d; font-size: 14px; font-weight: 590; line-height: 1.4; }
+      .task-detail { display: block; margin-top: 5px; color: #6a7580; font-size: 12px; line-height: 1.45; }
+      .task-meta { display: flex; align-items: center; justify-content: flex-end; gap: 15px; color: #596671; font-size: 12px; white-space: nowrap; }
+      .task-meta time { font-variant-numeric: tabular-nums; }
+      .priority { color: #80531e; }
+      .task-more { min-width: 44px; min-height: 44px; border: 0; border-radius: 6px; color: #586671; background: transparent; font-size: 20px; }
+      .task-more:hover { background: #edf1f3; }
+      .status { min-height: 20px; margin-top: 13px; color: #275b42; font-size: 13px; }
+      .mobile-nav { display: none; }
+
+      .fixture-poor .shell { width: 1560px; grid-template-columns: 260px 1300px; }
+      .fixture-poor main { width: 1300px; padding: 38px 38px 56px; }
+      .fixture-poor .content { width: 100%; }
+      .fixture-poor .topline { width: 1200px; }
+      .fixture-poor h1 { font-size: 42px; }
+      .fixture-poor .summary { max-width: 900px; }
+      .fixture-poor .toolbar { width: 1200px; }
+      .fixture-poor .task-list { width: 1200px; }
+      .fixture-poor .task-row { min-height: 68px; }
+      .fixture-poor .check-target { width: 18px; height: 18px; }
+      .fixture-poor .task-check { width: 18px; height: 18px; }
+      .fixture-poor .task-more { width: 28px; min-width: 28px; min-height: 28px; padding: 0; }
+      .fixture-poor .button { min-height: 31px; padding: 0 9px; font-size: 12px; }
+      .fixture-poor .filter { min-height: 30px; }
+      .fixture-poor .tab { min-height: 30px; }
+      .fixture-poor .task-meta { gap: 8px; }
+      .fixture-poor .chip { display: inline-block; margin-left: 4px; padding: 3px 8px; border-radius: 999px; color: #43515d; background: #e8ebee; font-size: 10px; }
+
+      @media (max-width: 700px) {
+        .shell { display: block; min-height: 100vh; padding-bottom: 68px; }
+        .sidebar { display: none; }
+        main { padding: 22px 18px 34px; }
+        .topline { align-items: flex-start; }
+        .breadcrumb { padding-top: 14px; }
+        .top-actions .button:not(.button-primary) { display: none; }
+        .button { min-height: 44px; padding: 0 12px; }
+        h1 { margin-top: 28px; }
+        .summary { max-width: 33rem; font-size: 14px; }
+        .toolbar { align-items: flex-start; flex-direction: column; gap: 8px; margin-top: 23px; }
+        .view-tabs { width: 100%; flex-wrap: wrap; gap: 8px 14px; }
+        .tab { flex: 0 0 auto; }
+        .filter { width: 100%; text-align: left; }
+        .task-row { grid-template-columns: 44px minmax(0, 1fr) 44px; gap: 11px; min-height: 85px; padding: 12px 0; }
+        .task-meta { grid-column: 2; justify-content: flex-start; gap: 9px; margin-top: -3px; font-size: 11px; }
+        .task-more { grid-column: 3; grid-row: 1 / span 2; }
+        .mobile-nav { position: fixed; z-index: 2; right: 0; bottom: 0; left: 0; display: grid; grid-template-columns: repeat(3, 1fr); padding: 7px max(10px, env(safe-area-inset-right)) calc(7px + env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)); border-top: 1px solid #dfe3e6; background: #fff; }
+        .mobile-nav a { display: grid; min-height: 50px; place-content: center; gap: 3px; color: #596671; text-align: center; text-decoration: none; font-size: 10px; }
+        .mobile-nav a[aria-current="page"] { color: #174e6a; font-weight: 650; }
+        .mobile-nav span:first-child { font-size: 17px; }
+      }
+
+      .fixture-poor .shell { min-width: 1560px; }
+      .fixture-poor .sidebar { padding: 28px 20px; }
+      .fixture-poor .mobile-nav { display: none; }
+      .fixture-poor .task-row { grid-template-columns: 18px 700px 340px; gap: 12px; }
+      .fixture-poor .task-name { white-space: nowrap; }
+    </style>
+  </head>
+  <body>
+    <div class="shell" data-fixture="de-task-board">
+      <aside class="sidebar" aria-label="Seitenleiste">
+        <div class="brand"><span class="brand-mark" aria-hidden="true">A</span>Arbeitsbereich</div>
+        <p class="nav-label">Übersicht</p>
+        <a class="nav-link" href="#heute"><span aria-hidden="true">◷</span>Heute <span class="count">6</span></a>
+        <a class="nav-link" href="#geplant"><span aria-hidden="true">▦</span>Geplant <span class="count">12</span></a>
+        <a class="nav-link" href="#aufgaben" aria-current="page"><span aria-hidden="true">☷</span>Aufgaben <span class="count">18</span></a>
+        <p class="nav-label" style="margin-top: 31px">Arbeitsbereiche</p>
+        <a class="nav-link" href="#projekt"><span aria-hidden="true">◫</span>Website überarbeiten</a>
+        <a class="nav-link" href="#haushalt"><span aria-hidden="true">⌂</span>Haushalt</a>
+        <div class="sidebar-spacer"></div>
+        <div class="profile"><span class="avatar" aria-hidden="true">HB</span><span>Hugo Berendi<small>Persönlicher Bereich</small></span></div>
+      </aside>
+      <main>
+        <div class="content">
+          <div class="topline">
+            <div class="breadcrumb">Persönlich <span aria-hidden="true">›</span> Aufgaben</div>
+            <div class="top-actions">
+              <button class="button" type="button" data-control="secondary" aria-label="Einstellungen öffnen">Einstellungen</button>
+              <button class="button button-primary" type="button" data-control="primary" aria-label="Neue Aufgabe anlegen">+ <span>Neue Aufgabe</span></button>
+            </div>
+          </div>
+          <h1>Aufgaben</h1>
+          <p class="summary">Alle offenen Aufgaben aus deinen Arbeitsbereichen an einem Ort.</p>
+          <div class="toolbar">
+            <div class="view-tabs" role="tablist" aria-label="Aufgabenansicht">
+              <button class="tab" type="button" role="tab" aria-selected="true">Alle <span>(18)</span></button>
+              <button class="tab" type="button" role="tab" aria-selected="false">Meine Aufgaben <span>(6)</span></button>
+              <button class="tab" type="button" role="tab" aria-selected="false">Abgeschlossen <span>(4)</span></button>
+            </div>
+            <button class="filter" type="button" data-control="filter" aria-label="Aufgaben filtern">Filter: Alle Bereiche</button>
+          </div>
+          <section class="task-list" aria-label="Offene Aufgaben">
+            <article class="task-row">
+              <label class="check-target"><input class="task-check" type="checkbox" aria-label="Startseite auf dem Handy prüfen" /></label>
+              <div><span class="task-name">Startseite auf dem Handy prüfen</span><span class="task-detail">Website überarbeiten · Prüfen, ob Navigation und Text gut passen</span></div>
+              <div class="task-meta"><time datetime="2026-12-27">Morgen</time><span class="priority">Hohe Priorität</span><button class="task-more" type="button" aria-label="Optionen für Startseite auf dem Handy prüfen">⋯</button></div>
+            </article>
+            <article class="task-row">
+              <label class="check-target"><input class="task-check" type="checkbox" aria-label="Entwurf für den Monatsbericht lesen" /></label>
+              <div><span class="task-name">Entwurf für den Monatsbericht lesen</span><span class="task-detail">Arbeit · Rückmeldung vor dem Gespräch ergänzen</span></div>
+              <div class="task-meta"><time datetime="2026-12-28">Mo., 28. Dez.</time><button class="task-more" type="button" aria-label="Optionen für Entwurf für den Monatsbericht lesen">⋯</button></div>
+            </article>
+            <article class="task-row">
+              <label class="check-target"><input class="task-check" type="checkbox" aria-label="Einkauf für das Wochenende planen" /></label>
+              <div><span class="task-name">Einkauf für das Wochenende planen</span><span class="task-detail">Haushalt · Liste mit den fehlenden Zutaten ergänzen</span></div>
+              <div class="task-meta"><time datetime="2026-12-29">Di., 29. Dez.</time><button class="task-more" type="button" aria-label="Optionen für Einkauf für das Wochenende planen">⋯</button></div>
+            </article>
+            <article class="task-row">
+              <label class="check-target"><input class="task-check" type="checkbox" aria-label="Zugangsdaten für das Team prüfen" /></label>
+              <div><span class="task-name">Zugangsdaten für das Team prüfen</span><span class="task-detail">Website überarbeiten · Zugriff für die neue Kollegin vorbereiten</span></div>
+              <div class="task-meta"><time datetime="2026-12-30">Mi., 30. Dez.</time><button class="task-more" type="button" aria-label="Optionen für Zugangsdaten für das Team prüfen">⋯</button></div>
+            </article>
+          </section>
+          <div class="status" role="status" aria-live="polite"></div>
+        </div>
+      </main>
+      <nav class="mobile-nav" aria-label="Hauptnavigation">
+        <a href="#heute"><span aria-hidden="true">◷</span><span>Heute</span></a>
+        <a href="#geplant"><span aria-hidden="true">▦</span><span>Geplant</span></a>
+        <a href="#aufgaben" aria-current="page"><span aria-hidden="true">☷</span><span>Aufgaben</span></a>
+      </nav>
+    </div>
+    <script>
+      const fixture = new URLSearchParams(location.search).get("quality") === "poor" ? "poor" : "good";
+      if (fixture === "poor") {
+        document.body.classList.add("fixture-poor");
+        document.querySelectorAll(".task-more").forEach((button) => {
+          button.removeAttribute("aria-label");
+          button.textContent = "⋯";
+        });
+        document.querySelectorAll(".task-meta").forEach((meta, index) => {
+          const chip = document.createElement("span");
+          chip.className = "chip";
+          chip.textContent = ["Prio hoch", "Demnächst", "Offen", "Später"][index];
+          meta.append(chip);
+        });
+        document.querySelector("[data-control=primary] span").textContent = "＋";
+        document.querySelector("[data-control=primary]").removeAttribute("aria-label");
+        document.querySelector("[data-control=secondary]").textContent = "Mehr";
+        document.querySelector("[data-control=secondary]").removeAttribute("aria-label");
+        document.querySelector("[data-control=filter]").textContent = "Filter";
+        document.querySelector("[data-control=filter]").removeAttribute("aria-label");
+        document.querySelectorAll(".task-check").forEach((check) => check.removeAttribute("aria-label"));
+        document.querySelectorAll(".tab").forEach((tab) => tab.setAttribute("aria-selected", "false"));
+      }
+      document.querySelectorAll(".task-check").forEach((check) => {
+        check.addEventListener("change", () => {
+          const name = check.closest(".task-row").querySelector(".task-name").textContent;
+          document.querySelector(".status").textContent = check.checked ? `Erledigt: ${name}` : `Wieder geöffnet: ${name}`;
+        });
+      });
+      document.querySelectorAll(".tab").forEach((tab) => {
+        tab.addEventListener("click", () => {
+          document.querySelectorAll(".tab").forEach((item) => item.setAttribute("aria-selected", String(item === tab)));
+        });
+      });
+    </script>
+  </body>
+</html>
