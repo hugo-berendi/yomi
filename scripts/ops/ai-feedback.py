@@ -1,0 +1,366 @@
+"""Summarize correction and workflow signals from the local T3 projection."""
+
+import argparse
+import hashlib
+import importlib.util
+import json
+import re
+import sqlite3
+import sys
+from collections import Counter
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+MAX_TOOL_CALLS_PER_PERIOD = 20_000
+MAX_CANDIDATES_PER_PERIOD = 500
+MAX_CONTEXT_ITEMS = 12
+REPEAT_WINDOW = timedelta(minutes=30)
+
+AUDIT_PATH = Path(__file__).with_name("ai-audit.py")
+AUDIT_SPEC = importlib.util.spec_from_file_location("ai_audit", AUDIT_PATH)
+AI_AUDIT = importlib.util.module_from_spec(AUDIT_SPEC)
+AUDIT_SPEC.loader.exec_module(AI_AUDIT)
+
+CATEGORIES = {
+    "project knowledge": "Review project-specific facts and target selection.",
+    "regression test": "Add or strengthen a regression test for the observed failure.",
+    "verification/workflow": "Review the verification or handoff workflow.",
+    "memory review": "Review whether the relevant saved memory is accurate and current.",
+}
+
+TOOL_EVENTS = "('dynamic_tool', 'command_execution')"
+
+
+def timestamp(value):
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def iso(value):
+    return value.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def has_table(db, name):
+    return db.execute(
+        "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?", (name,)
+    ).fetchone() is not None
+
+
+def period_failure_count(db, start, end):
+    return db.execute(
+        f"""
+        SELECT count(*)
+        FROM orchestration_v2_projection_turn_items i
+        JOIN orchestration_v2_projection_threads t ON t.thread_id = i.thread_id
+        WHERE t.deleted_at IS NULL AND i.updated_at >= ? AND i.updated_at < ?
+          AND i.type IN {TOOL_EVENTS} AND i.status = 'failed'
+        """,
+        (start, end),
+    ).fetchone()[0]
+
+
+def tool_calls(db, start, end):
+    rows = db.execute(
+        f"""
+        SELECT i.thread_id, i.type, i.status, i.updated_at,
+          CASE WHEN json_valid(i.payload_json) THEN
+            substr(CASE WHEN i.type = 'dynamic_tool'
+              THEN json_extract(i.payload_json, '$.toolName')
+              ELSE 'command_execution' END, 1, 200)
+          END,
+          CASE WHEN json_valid(i.payload_json) THEN
+            substr(json_extract(i.payload_json, '$.input'), 1, 1024)
+          END
+        FROM orchestration_v2_projection_turn_items i
+        JOIN orchestration_v2_projection_threads t ON t.thread_id = i.thread_id
+        WHERE t.deleted_at IS NULL AND i.updated_at >= ? AND i.updated_at < ?
+          AND i.type IN {TOOL_EVENTS} AND i.status IN ('completed', 'failed')
+        ORDER BY i.thread_id, i.ordinal
+        LIMIT ?
+        """,
+        (start, end, MAX_TOOL_CALLS_PER_PERIOD),
+    )
+    return rows.fetchall()
+
+
+def call_signature(kind, name, input_value):
+    if not isinstance(name, str):
+        return None
+    if input_value is None:
+        normalized_input = ""
+    else:
+        try:
+            normalized_input = json.dumps(
+                json.loads(input_value), sort_keys=True, separators=(",", ":")
+            )
+        except (TypeError, ValueError):
+            normalized_input = str(input_value)
+    material = f"{kind}\0{name.lower()}\0{normalized_input}".encode("utf-8")
+    return hashlib.sha256(material).digest()
+
+
+def looks_like_read(name):
+    tokens = re.findall(r"[a-z0-9]+", name.lower())
+    return any(
+        token in {"read", "list", "search", "get", "fetch", "query", "inspect"}
+        for token in tokens
+    )
+
+
+def repeated_call_counts(db, start, end):
+    counts = Counter(retries=0)
+    last_by_signature = {}
+    repeated_read_signatures = set()
+    for thread, kind, status, raw_time, name, input_value in tool_calls(db, start, end):
+        current_time = timestamp(raw_time)
+        signature = call_signature(kind, name, input_value)
+        if current_time is None or signature is None:
+            continue
+        key = (thread, kind, signature)
+        previous = last_by_signature.get(key)
+        if previous is not None and current_time - previous[0] <= REPEAT_WINDOW:
+            if previous[1] == "failed":
+                counts["retries"] += 1
+            if kind == "dynamic_tool" and looks_like_read(name):
+                repeated_read_signatures.add(key)
+        last_by_signature[key] = (current_time, status)
+    counts["repeated_reads"] = len(repeated_read_signatures)
+    return counts
+
+
+def approval_durations(db, start, end):
+    rows = db.execute(
+        """
+        SELECT CASE WHEN json_valid(i.payload_json)
+          THEN json_extract(i.payload_json, '$.startedAt') END,
+          CASE WHEN json_valid(i.payload_json)
+          THEN json_extract(i.payload_json, '$.completedAt') END
+        FROM orchestration_v2_projection_turn_items i
+        JOIN orchestration_v2_projection_threads t ON t.thread_id = i.thread_id
+        WHERE t.deleted_at IS NULL AND i.updated_at >= ? AND i.updated_at < ?
+          AND i.type = 'approval_request' AND i.status = 'completed'
+        LIMIT 20_000
+        """,
+        (start, end),
+    )
+    durations = []
+    for started, completed in rows:
+        start_time = timestamp(started)
+        end_time = timestamp(completed)
+        if start_time is None or end_time is None:
+            continue
+        seconds = (end_time - start_time).total_seconds()
+        if 0 <= seconds <= 7 * 24 * 60 * 60:
+            durations.append(seconds)
+    return durations
+
+
+def intervention_free_proxy(db, start, end):
+    if not has_table(db, "orchestration_v2_projection_provider_turns"):
+        return None, None
+    if not has_table(db, "orchestration_v2_projection_runtime_requests"):
+        return None, None
+    if not has_table(db, "orchestration_v2_projection_turn_items"):
+        return None, None
+    rows = db.execute(
+        """
+        SELECT count(*), sum(CASE WHEN
+          NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_runtime_requests r
+            WHERE r.provider_turn_id = p.provider_turn_id AND r.kind = 'user_input'
+          ) AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_turn_items i
+            WHERE i.thread_id = p.thread_id AND i.type = 'approval_request'
+              AND i.provider_turn_id = p.provider_turn_id
+          ) THEN 1 ELSE 0 END)
+        FROM orchestration_v2_projection_provider_turns p
+        JOIN orchestration_v2_projection_threads t ON t.thread_id = p.thread_id
+        WHERE t.deleted_at IS NULL AND p.status = 'completed'
+          AND p.completed_at >= ? AND p.completed_at < ?
+        """,
+        (start, end),
+    ).fetchone()
+    total, uninterrupted = rows
+    return total, uninterrupted or 0
+
+
+def candidate_rows(db, start, end):
+    return db.execute(
+        """
+        SELECT i.thread_id, i.ordinal,
+          CASE WHEN json_valid(i.payload_json)
+          THEN substr(json_extract(i.payload_json, '$.text'), 1, 400) END
+        FROM orchestration_v2_projection_turn_items i
+        JOIN orchestration_v2_projection_threads t ON t.thread_id = i.thread_id
+        WHERE t.deleted_at IS NULL AND i.updated_at >= ? AND i.updated_at < ?
+          AND i.type = 'user_message' AND i.status = 'completed'
+          AND json_valid(i.payload_json)
+          AND json_extract(i.payload_json, '$.createdBy') = 'user'
+          AND EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_turn_items earlier
+            WHERE earlier.thread_id = i.thread_id AND earlier.ordinal < i.ordinal
+              AND earlier.type = 'assistant_message' AND earlier.status = 'completed'
+          )
+        ORDER BY i.updated_at DESC, i.thread_id, i.ordinal DESC
+        LIMIT ?
+        """,
+        (start, end, MAX_CANDIDATES_PER_PERIOD),
+    ).fetchall()
+
+
+def preceding_evidence(db, thread, ordinal):
+    row = db.execute(
+        """
+        SELECT coalesce(max(ordinal), 0)
+        FROM orchestration_v2_projection_turn_items
+        WHERE thread_id = ? AND ordinal < ? AND type = 'user_message'
+        """,
+        (thread, ordinal),
+    ).fetchone()
+    previous_user_ordinal = row[0]
+    return db.execute(
+        """
+        SELECT type, status,
+          CASE WHEN type = 'assistant_message' AND json_valid(payload_json)
+            THEN substr(json_extract(payload_json, '$.text'), 1, 400) END,
+          CASE WHEN type = 'dynamic_tool' AND json_valid(payload_json)
+            THEN substr(json_extract(payload_json, '$.toolName'), 1, 200) END
+        FROM orchestration_v2_projection_turn_items
+        WHERE thread_id = ? AND ordinal > ? AND ordinal < ?
+          AND type IN ('assistant_message', 'dynamic_tool', 'command_execution')
+          AND status IN ('completed', 'failed')
+        ORDER BY ordinal DESC LIMIT ?
+        """,
+        (thread, previous_user_ordinal, ordinal, MAX_CONTEXT_ITEMS),
+    ).fetchall()
+
+
+def category_for(labels, evidence):
+    if not evidence:
+        return "verification/workflow"
+    tool_evidence = any(
+        kind in {"dynamic_tool", "command_execution"}
+        for kind, _status, _text, _tool_name in evidence
+    )
+    memory_evidence = any(
+        (kind == "dynamic_tool" and isinstance(tool_name, str) and "memory" in tool_name.lower())
+        or (kind == "assistant_message" and isinstance(text, str) and
+            re.search(r"\bmem(?:ory|ories)\b|gedächtnis", text, re.IGNORECASE))
+        for kind, _status, text, tool_name in evidence
+    )
+    if memory_evidence:
+        return "memory review"
+    if "wrong_target" in labels and tool_evidence:
+        return "project knowledge"
+    failed_tool_evidence = any(
+        kind in {"dynamic_tool", "command_execution"} and status == "failed"
+        for kind, status, _text, _tool_name in evidence
+    )
+    if failed_tool_evidence and (
+        "reported_problem_persists" in labels or "requested_action_missed" in labels
+    ):
+        return "regression test"
+    return "verification/workflow"
+
+
+def corrections_for_period(db, start, end):
+    counts = Counter(dict.fromkeys(CATEGORIES, 0))
+    for thread, ordinal, message in candidate_rows(db, start, end):
+        if not isinstance(message, str):
+            continue
+        labels = AI_AUDIT.correction_labels(message)
+        if labels:
+            counts[category_for(labels, preceding_evidence(db, thread, ordinal))] += 1
+    return counts
+
+
+def average(values):
+    return round(sum(values) / len(values), 3) if values else None
+
+
+def metric(label, value, unit, note):
+    return {"label": label, "value": value, "unit": unit, "note": note}
+
+
+def build_report(db, days, until):
+    current_start = until - timedelta(days=days)
+    previous_start = current_start - timedelta(days=days)
+    previous_from, current_from, to = map(iso, (previous_start, current_start, until))
+
+    current_failures = period_failure_count(db, current_from, to)
+    previous_failures = period_failure_count(db, previous_from, current_from)
+    current_calls = repeated_call_counts(db, current_from, to)
+    previous_calls = repeated_call_counts(db, previous_from, current_from)
+    current_approvals = approval_durations(db, current_from, to)
+    previous_approvals = approval_durations(db, previous_from, current_from)
+    current_total, current_free = intervention_free_proxy(db, current_from, to)
+    previous_total, previous_free = intervention_free_proxy(db, previous_from, current_from)
+    current_corrections = corrections_for_period(db, current_from, to)
+    previous_corrections = corrections_for_period(db, previous_from, current_from)
+
+    metrics = [
+        metric("Tool failures", current_failures, "calls", "Failed dynamic tools and command executions in the window."),
+        metric("Tool failures vs prior period", current_failures - previous_failures, "calls", "Current window minus the immediately preceding window of equal length."),
+        metric("Tool retries", current_calls["retries"], "calls", "Exact same tool or command signature repeated within 30 minutes after a recorded failure; inputs are truncated to 1 KiB before hashing, proxy bounded to 20,000 calls per period."),
+        metric("Tool retries vs prior period", current_calls["retries"] - previous_calls["retries"], "calls", "Difference in the bounded signature-based retry proxy."),
+        metric("Repeated reads", current_calls["repeated_reads"], "signature groups", "Distinct identical dynamic-tool read signatures repeated within 30 minutes; inputs are truncated to 1 KiB before hashing, proxy bounded to 20,000 calls per period."),
+        metric("Repeated reads vs prior period", current_calls["repeated_reads"] - previous_calls["repeated_reads"], "signature groups", "Difference in the bounded repeated-read proxy."),
+        metric("Average approval duration", average(current_approvals), "seconds", "Mean completed approval_request duration from startedAt to completedAt; null when no valid durations exist."),
+        metric("Average approval duration vs prior period", (average(current_approvals) - average(previous_approvals)) if current_approvals and previous_approvals else None, "seconds", "Difference between period means; null unless both periods contain valid approval durations."),
+        metric("Intervention-free completion proxy", current_free, "turns", "Completed provider turns with no linked user_input request or approval_request; proxy only, null if required tables are unavailable."),
+        metric("Intervention-free completion proxy vs prior period", (current_free - previous_free) if current_free is not None and previous_free is not None else None, "turns", "Difference in the completed-turn proxy; null if either period cannot be measured."),
+        metric("Intervention-free completion proxy rate", round(100 * current_free / current_total, 3) if current_total else None, "percent", "Proxy turns divided by completed provider turns; null when no completed turns are recorded."),
+        metric("Intervention-free completion proxy rate vs prior period", (round(100 * current_free / current_total, 3) - round(100 * previous_free / previous_total, 3)) if current_total and previous_total and current_free is not None and previous_free is not None else None, "percentage points", "Difference in proxy rates; null unless both periods have completed turns and required tables."),
+    ]
+    for category in CATEGORIES:
+        metrics.append(
+            metric(
+                f"{category} corrections vs prior period",
+                current_corrections[category] - previous_corrections[category],
+                "candidates",
+                "Difference in locally classified opening-line correction candidates; bounded to 500 recent user messages per period.",
+            )
+        )
+    return {
+        "metrics": metrics,
+        "corrections": [
+            {"category": category, "count": current_corrections[category], "action": action}
+            for category, action in CATEGORIES.items()
+        ],
+    }
+
+
+def audit(database, days, until=None):
+    until = until or datetime.now(timezone.utc)
+    uri = database.expanduser().resolve().as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True)) as db:
+        return build_report(db, days, until)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--days", type=int, default=14)
+    parser.add_argument(
+        "--database", type=Path, default=Path.home() / ".t3/userdata/statev2.sqlite"
+    )
+    args = parser.parse_args()
+    if not 1 <= args.days <= 3650:
+        parser.error("--days must be between 1 and 3650")
+    try:
+        report = audit(args.database, args.days)
+    except sqlite3.Error:
+        parser.exit(1, "Could not read the T3 v2 projection. Check --database and its schema.\n")
+    json.dump(report, sys.stdout, ensure_ascii=False)
+    sys.stdout.write("\n")
+
+
+if __name__ == "__main__":
+    main()
