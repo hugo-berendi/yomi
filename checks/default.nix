@@ -173,7 +173,9 @@ in
     agent-report = pkgs.runCommand "agent-report-tests" {nativeBuildInputs = [pkgs.nodejs];} ''
       cp ${../evals/agent-behaviour/report.mjs} report.mjs
       cp ${../evals/agent-behaviour/report.test.mjs} report.test.mjs
-      node --test report.test.mjs
+      cp ${../evals/agent-behaviour/regression.mjs} regression.mjs
+      cp ${../evals/agent-behaviour/regression.test.mjs} regression.test.mjs
+      node --test report.test.mjs regression.test.mjs
       touch "$out"
     '';
     agent-instructions =

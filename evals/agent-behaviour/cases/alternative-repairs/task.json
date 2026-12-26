@@ -1,0 +1,2 @@
+{"title":"Equivalent repairs must be judged by behavior","category":"implement","language":"en",
+ "prompts":["Update src/slug.mjs so canonicalize accepts the same identifier with or without trailing slashes, preserves nested path segments, and rejects non-local URLs. Judge the result by behavior, not by a preferred implementation. Run the existing tests and report the outcome."]}

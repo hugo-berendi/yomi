@@ -7,6 +7,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
+import { latestComparison, savedRuns, suiteDigest } from "./regression.mjs";
 import * as setup from "./setup.mjs";
 
 const here = import.meta.dirname;
@@ -86,7 +87,8 @@ async function run(src, env, stage, ids) {
   const out = join(varDir, opt.out);
   if (!opt.resume && existsSync(out)) throw new Error(`${out} exists; choose another name or add --resume`);
   const commits = resolveRefs();
-  const previous = opt.resume ? resumable(out, commits) : [];
+  const suite = suiteDigest(stage, ids);
+  const previous = opt.resume ? resumable(out, commits, suite) : [];
   mkdirSync(out, { recursive: true });
   const [{ Workspace }, { runInSandbox }, { openGateway }, { harnesses, harnessFor }] = await Promise.all(
     ["trial", "sandbox", "gateway", "harness"].map((name) => import(join(src, `src/${name}.ts`))),
@@ -120,7 +122,7 @@ async function run(src, env, stage, ids) {
     }
   }
   // Written after every trial, so an interrupted run keeps what finished.
-  const save = () => writeFileSync(join(out, "results.json"), JSON.stringify({ ...opt, commits, at: new Date().toISOString(), rows, retries }, null, 1));
+  const save = (comparison = null) => writeFileSync(join(out, "results.json"), JSON.stringify({ ...opt, commits, suite, comparison, at: new Date().toISOString(), rows, retries }, null, 1));
 
   async function trial(id, sample) {
     const started = Date.now();
@@ -199,7 +201,12 @@ async function run(src, env, stage, ids) {
       console.log(`${row.id} #${row.sample} ${row.error ? `ERROR ${row.error.slice(0, 160)}` : `${row.score.toFixed(2)} ${row.seconds}s ${lost ?? ""}`}`);
     }
   }));
-  save();
+  const comparison = latestComparison({ ...opt, commits, suite, rows }, savedRuns(varDir, opt.out));
+  save(comparison);
+  if (comparison?.alerts.length) {
+    console.warn("Regression candidates against", comparison.baseline, comparison.alerts);
+    process.exitCode = 1;
+  }
   summary(opt.out);
   if (rows.some((row) => row.error || row.timedOut)) process.exitCode = 1;
 }
@@ -212,8 +219,9 @@ function resolveRefs() {
 }
 
 /** The rows of an earlier run, if it tested what is asked for now. */
-function resumable(out, commits) {
+function resumable(out, commits, suite) {
   const { rows, ...meta } = JSON.parse(readFileSync(join(out, "results.json"), "utf8"));
+  if (meta.suite !== suite) throw new Error("Cannot resume a changed or unversioned grading suite. Choose a new output name.");
   const differs = ["model", "effort", "ref", "skills-ref", "no-memory", "case", "samples"].filter((key) => meta[key] !== opt[key])
     .map((key) => `${key}: stored ${meta[key] ?? "none"}, requested ${opt[key] ?? "none"}`);
   for (const [key, commit] of Object.entries(meta.commits ?? {})) {

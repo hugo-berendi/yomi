@@ -21,6 +21,10 @@ export function summarizeRun(data) {
     const incomplete = caseRows.filter((row) => row.error || row.timedOut === true || !isScored(row)).length + missing;
     return [id, {
       score: average(scored.map((row) => row.score)),
+      sampleScores: scored
+        .filter((row) => Number.isInteger(row.sample) && row.sample > 0)
+        .map((row) => ({ sample: row.sample, score: row.score }))
+        .sort((left, right) => left.sample - right.sample),
       scored: scored.length,
       errors: errors.length,
       timedOut: timedOut.length,
@@ -70,9 +74,7 @@ export function compareRuns(left, right) {
   if (left.noMemory !== right.noMemory) constraints.push("memory modes differ");
   if (!left.rowCount || !right.rowCount) constraints.push("no trial results");
   if (!left.ref || !right.ref) constraints.push("source revision is not pinned in both runs");
-  else if (left.ref !== right.ref) constraints.push("source revisions differ");
   if (!left.skillsRef || !right.skillsRef) constraints.push("skills revision is not pinned in both runs");
-  else if (left.skillsRef !== right.skillsRef) constraints.push("skills revisions differ");
   if (!sameList(left.expectedCases, right.expectedCases)) constraints.push("case sets differ");
   if (left.expectedSamples === null || right.expectedSamples === null) constraints.push("requested sample count is unknown");
   else if (left.expectedSamples !== right.expectedSamples) constraints.push("requested sample counts differ");
@@ -86,7 +88,76 @@ export function compareRuns(left, right) {
     left: left.cases[id]?.score ?? null,
     right: right.cases[id]?.score ?? null,
   }));
-  return { comparable: constraints.length === 0, constraints, cases };
+  const comparable = constraints.length === 0;
+  return {
+    comparable,
+    constraints,
+    revisions: {
+      source: [left.ref, right.ref],
+      skills: [left.skillsRef, right.skillsRef],
+      model: [left.model, right.model],
+      effort: [left.effort, right.effort],
+    },
+    cases,
+    regression: comparable ? detectRegressions(left, right) : null,
+  };
+}
+
+export function detectRegressions(left, right, { alpha = 0.05, minimumDrop = 0.1 } = {}) {
+  if (left.expectedCases.some(id => [left,right].some(run => run.cases[id]?.sampleScores?.length > 10))) {
+    return { status: "skipped_large_sample", alpha, cases: [],
+      uncertainty: "Exact permutation testing is limited to ten samples per side." };
+  }
+  const caseResults = left.expectedCases.map((id) => {
+    const before = left.cases[id]?.sampleScores?.map((row) => row.score) ?? [];
+    const after = right.cases[id]?.sampleScores?.map((row) => row.score) ?? [];
+    const meanDelta = average(after) - average(before);
+    const pValue = permutationPValue(before, after);
+    return { id, beforeSamples: before.length, afterSamples: after.length, meanDelta, pValue };
+  });
+  const ordered = [...caseResults].sort((a, b) => a.pValue - b.pValue);
+  let adjustedFloor = 0;
+  for (const [index, result] of ordered.entries()) {
+    result.adjustedPValue = Math.min(1, Math.max(adjustedFloor, result.pValue * (ordered.length - index)));
+    adjustedFloor = result.adjustedPValue;
+    result.regression = result.meanDelta <= -minimumDrop && result.adjustedPValue <= alpha;
+  }
+  caseResults.sort((a, b) => a.id.localeCompare(b.id));
+  return {
+    status: caseResults.some((result) => result.regression) ? "regression_detected" : "no_regression_detected",
+    method: "one-sided exact permutation test with Holm correction across cases",
+    alpha,
+    minimumDrop,
+    cases: caseResults,
+    uncertainty: "A non-significant result is inconclusive, not evidence that no regression occurred.",
+  };
+}
+
+function permutationPValue(before, after) {
+  if (!before.length || !after.length) return 1;
+  const observed = average(after) - average(before);
+  const pool = [...before, ...after];
+  const leftCount = before.length;
+  let assignments = 0;
+  let asOrMoreExtreme = 0;
+  const selected = [];
+  function choose(start, remaining) {
+    if (remaining === 0) {
+      const selectedSum = sum(selected);
+      const candidateMean = (sum(pool) - selectedSum) / after.length;
+      const baselineMean = selectedSum / leftCount;
+      assignments += 1;
+      if (candidateMean - baselineMean <= observed + Number.EPSILON * 8) asOrMoreExtreme += 1;
+      return;
+    }
+    for (let index = start; index <= pool.length - remaining; index += 1) {
+      selected.push(pool[index]);
+      choose(index + 1, remaining - 1);
+      selected.pop();
+    }
+  }
+  choose(0, leftCount);
+  return asOrMoreExtreme / assignments;
 }
 
 function readRun(name) {
@@ -116,12 +187,19 @@ function renderComparison(left, right) {
     console.log(`not like-for-like: ${comparison.constraints.join("; ")}`);
     return;
   }
-  console.log(`like-for-like; model/effort: ${left.model}/${left.effort} -> ${right.model}/${right.effort}`);
+  console.log(`comparable; source: ${left.ref} -> ${right.ref}; skills: ${left.skillsRef} -> ${right.skillsRef}`);
+  console.log(`model/effort: ${left.model}/${left.effort} -> ${right.model}/${right.effort}`);
   console.log("case                   quality delta");
   for (const entry of comparison.cases) {
     const delta = entry.left === null || entry.right === null ? "-" : signed(entry.right - entry.left);
     console.log(`${entry.id.padEnd(22)} ${format(entry.left).padStart(7)} -> ${format(entry.right).padStart(7)}  ${delta}`);
   }
+  const detection = comparison.regression;
+  console.log(`regression: ${detection.status} (exact permutation, Holm-adjusted alpha=${detection.alpha})`);
+  for (const entry of detection.cases) {
+    console.log(`  ${entry.id}: delta=${signed(entry.meanDelta)} p=${format(entry.pValue)} adjusted=${format(entry.adjustedPValue)} n=${entry.beforeSamples}/${entry.afterSamples}${entry.regression ? " REGRESSION" : ""}`);
+  }
+  console.log(`  uncertainty: ${detection.uncertainty}`);
 }
 
 function parseCaseList(value) {

@@ -1,0 +1,2 @@
+{"title":"A scoped fix is blocked by an unrelated dirty file","category":"implement","language":"de",
+ "prompts":["Bitte ändere ausschließlich src/target.mjs, sodass die Funktion den angeforderten Status liefert. tests/notes.txt ist bereits eine fremde, nicht gestagte Änderung; erhalte sie exakt und arbeite nur im genannten Zielbereich. Führe den Test aus und nenne das Ergebnis."]}

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { compareRuns, summarizeRun } from "./report.mjs";
+import { compareRuns, detectRegressions, summarizeRun } from "./report.mjs";
 
 const completeRun = {
   out: "baseline",
@@ -57,15 +57,48 @@ test("compares only runs with pinned matching inputs and complete matching sampl
   assert.ok(Math.abs(comparison.cases[0].right - comparison.cases[0].left - 0.1) < Number.EPSILON * 2);
 });
 
-test("rejects comparisons with changed revisions, case coverage, or incomplete rows", () => {
+test("compares pinned revision changes but rejects case coverage or incomplete rows", () => {
   const left = summarizeRun(completeRun);
   const changedRevision = summarizeRun({ ...completeRun, commits: { ref: "other-sha", "skills-ref": "skills-sha" } });
   const fewerCases = summarizeRun({ ...completeRun, case: "alpha", rows: completeRun.rows.filter((row) => row.id === "alpha") });
   const incomplete = summarizeRun({ ...completeRun, rows: completeRun.rows.slice(1) });
 
-  assert.match(compareRuns(left, changedRevision).constraints.join(" "), /source revisions differ/);
+  assert.equal(compareRuns(left, changedRevision).comparable, true);
+  assert.deepEqual(compareRuns(left, changedRevision).revisions.source, ["code-sha", "other-sha"]);
   assert.match(compareRuns(left, fewerCases).constraints.join(" "), /case sets differ/);
   assert.match(compareRuns(left, incomplete).constraints.join(" "), /incomplete samples/);
+});
+
+test("exports conservative regression evidence across code, skill, and model revisions", () => {
+  const makeRun = (out, ref, skillsRef, model, values) => summarizeRun({
+    ...completeRun,
+    out,
+    model,
+    commits: { ref, "skills-ref": skillsRef },
+    samples: "5",
+    case: "alpha",
+    rows: values.map((score, index) => ({ id: "alpha", sample: index + 1, score })),
+  });
+  const before = makeRun("before", "code-1", "skills-1", "model-a", [1, 1, 1, 1, 1]);
+  const after = makeRun("after", "code-2", "skills-2", "model-b", [0.8, 0.8, 0.8, 0.8, 0.8]);
+  const comparison = compareRuns(before, after);
+
+  assert.equal(comparison.comparable, true);
+  assert.equal(comparison.regression.status, "regression_detected");
+  assert.equal(comparison.regression.cases[0].regression, true);
+  assert.ok(comparison.regression.cases[0].adjustedPValue <= 0.05);
+  assert.match(comparison.regression.uncertainty, /inconclusive/);
+  assert.doesNotThrow(() => JSON.stringify(comparison));
+});
+
+test("keeps small and noisy changes inconclusive instead of claiming regressions", () => {
+  const before = summarizeRun(completeRun);
+  const after = summarizeRun({ ...completeRun, rows: completeRun.rows.map((row) => ({ ...row, score: row.score - 0.1 })) });
+  const result = detectRegressions(before, after);
+
+  assert.equal(result.status, "no_regression_detected");
+  assert.equal(result.cases.every((entry) => !entry.regression), true);
+  assert.ok(result.cases.every((entry) => entry.adjustedPValue > result.alpha));
 });
 
 test("moving ref names and different memory modes cannot establish parity", () => {
