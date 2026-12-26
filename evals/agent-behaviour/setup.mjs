@@ -27,7 +27,7 @@ export function source(path, ref) {
 }
 
 /** The blocks of ~/.claude/CLAUDE.md in the order yomi writes them, model names filled in. */
-export function globalInstructions(ref) {
+export function globalInstructions(ref, harness) {
   const nix = source(`${ai}/instructions.nix`, ref);
   const models = {};
   let provider;
@@ -43,7 +43,7 @@ export function globalInstructions(ref) {
     .sort()
     .map((name) => `<!-- BEGIN YOMI ${name} -->\n${source(`${ai}/instructions/${name}.md`, ref)}<!-- END YOMI ${name} -->\n`)
     .join("\n")
-    .concat("\n", skillsBlock())
+    .concat("\n", skillsBlock(harness))
     .replace(/@(\w+\.\w+)@/g, (_, key) => {
       if (!models[key]) throw new Error(`no model for @${key}@`);
       return models[key];
@@ -51,8 +51,8 @@ export function globalInstructions(ref) {
 }
 
 /** The one block the skills repository writes itself, as installed here. */
-function skillsBlock() {
-  const installed = readFileSync(join(homedir(), ".claude/CLAUDE.md"), "utf8");
+function skillsBlock(harness) {
+  const installed = readFileSync(join(homedir(), harness === "codex" ? ".codex/AGENTS.md" : ".claude/CLAUDE.md"), "utf8");
   return /<!-- BEGIN MANAGED SKILL AUTHORING -->[^]*?<!-- END MANAGED SKILL AUTHORING -->\n?/.exec(installed)?.[0] ?? "";
 }
 
@@ -97,7 +97,7 @@ export function hiddenTools(ref) {
 }
 
 /** Skills as linked on this machine, taken from the checkout or a revision of it. */
-export function copySkills(to, ref, scratch) {
+export function copySkills(to, ref, scratch, harness) {
   let from = join(skillsRepo, "skills");
   if (ref) {
     from = join(scratch, "skills-src");
@@ -106,7 +106,7 @@ export function copySkills(to, ref, scratch) {
     execFileSync("tar", ["-x", "-C", from], { input: tar });
     from = join(from, "skills");
   }
-  const installed = new Set(readdirSync(join(homedir(), ".claude/skills")));
+  const installed = new Set(readdirSync(join(homedir(), harness === "codex" ? ".codex/skills" : ".claude/skills")));
   mkdirSync(to, { recursive: true });
   for (const name of readdirSync(from)) {
     if (installed.has(name)) cpSync(join(from, name), join(to, name), { recursive: true });

@@ -1,5 +1,5 @@
 // node run.mjs verify [case...]
-// node run.mjs run --out NAME [--ref REV] [--skills-ref REV] [--model M] [--effort E] [--samples N] [--jobs N] [--case a,b] [--resume]
+// node run.mjs run --out NAME [--ref REV] [--skills-ref REV] [--model M] [--effort E] [--samples N] [--jobs N] [--case a,b] [--resume] [--no-memory]
 // node run.mjs compare NAME NAME
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -16,7 +16,7 @@ const quotaError = /usage.limit|cooling down/i;
 const { positionals: [command, ...names], values: opt } = parseArgs({
   allowPositionals: true,
   options: {
-    out: { type: "string" }, ref: { type: "string" }, "skills-ref": { type: "string" }, case: { type: "string" },
+    "no-memory": { type: "boolean" }, out: { type: "string" }, ref: { type: "string" }, "skills-ref": { type: "string" }, case: { type: "string" },
     model: { type: "string", default: "claude-opus-5-6" }, effort: { type: "string", default: "medium" },
     samples: { type: "string", default: "3" }, jobs: { type: "string", default: "3" }, resume: { type: "boolean" },
   },
@@ -53,6 +53,10 @@ async function main() {
   cpSync(join(src, "tasks/categories.json"), join(stage, "categories.json"));
   const wanted = opt.case?.split(",") ?? (command === "verify" ? names : []);
   const ids = readdirSync(join(here, "cases")).filter((id) => !wanted.length || wanted.includes(id));
+  if (!ids.length || wanted.some((id) => !ids.includes(id))) {
+    rmSync(stage, { recursive: true, force: true });
+    throw new Error("No matching cases or unknown case requested");
+  }
   for (const id of ids) {
     const spec = JSON.parse(readFileSync(join(stage, id, "task.json"), "utf8"));
     // The project's own AGENTS.md is under test too, so cases never carry a copy.
@@ -74,7 +78,11 @@ async function main() {
 }
 
 async function run(src, env, stage, ids) {
-  if (!opt.out) throw new Error("--out NAME is required");
+  if (!opt.out || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(opt.out)) throw new Error("--out requires a local run name");
+  for (const key of ["samples", "jobs"]) {
+    if (!Number.isSafeInteger(Number(opt[key])) || Number(opt[key]) < 1) throw new Error(`Invalid --${key}`);
+  }
+  opt.case = ids.join(",");
   const out = join(varDir, opt.out);
   if (!opt.resume && existsSync(out)) throw new Error(`${out} exists; choose another name or add --resume`);
   const commits = resolveRefs();
@@ -84,10 +92,11 @@ async function run(src, env, stage, ids) {
     ["trial", "sandbox", "gateway", "harness"].map((name) => import(join(src, `src/${name}.ts`))),
   );
   const template = join(stage, ".home");
-  const instructions = setup.globalInstructions(opt.ref);
+  const harnessName = harnessFor(opt.model);
+  const instructions = setup.globalInstructions(opt.ref, harnessName);
   const prompt = await setup.t3Prompt();
-  const memory = setup.memoryBlock();
-  setup.copySkills(join(template, "skills"), opt["skills-ref"], join(stage, ".scratch"));
+  const memory = opt["no-memory"] ? "" : setup.memoryBlock();
+  setup.copySkills(join(template, "skills"), opt["skills-ref"], join(stage, ".scratch"), harnessName);
   setup.copyAgents(join(template, "agents"));
   setup.toolDir(join(stage, ".tools"), env.HAKARI_TOOLS, setup.hiddenTools(opt.ref));
   setup.write(join(stage, ".t3/mcp.json"), JSON.stringify({ mcpServers: { "t3-code": { command: "/bin/node", args: ["/run/t3/server.mjs"] } } }));
@@ -100,7 +109,6 @@ async function run(src, env, stage, ids) {
     else if (readFileSync(path, "utf8") !== text) console.warn(`WARNING setup/${file} differs from the first run; the new trials use the current one`);
   }
 
-  const harnessName = harnessFor(opt.model);
   const harness = harnesses[harnessName];
   const queue = ids.flatMap((id) => Array.from({ length: Number(opt.samples) }, (_, i) => [id, i + 1]))
     .filter(([id, sample]) => !previous.some((r) => r.id === id && r.sample === sample && !r.error));
@@ -186,6 +194,7 @@ async function run(src, env, stage, ids) {
   }));
   save();
   summary(opt.out);
+  if (rows.some((row) => row.error || row.timedOut)) process.exitCode = 1;
 }
 
 /** The commits behind --ref and --skills-ref, which may be moving names like HEAD. */
@@ -198,7 +207,7 @@ function resolveRefs() {
 /** The rows of an earlier run, if it tested what is asked for now. */
 function resumable(out, commits) {
   const { rows, ...meta } = JSON.parse(readFileSync(join(out, "results.json"), "utf8"));
-  const differs = ["model", "effort", "ref", "skills-ref"].filter((key) => meta[key] !== opt[key])
+  const differs = ["model", "effort", "ref", "skills-ref", "no-memory"].filter((key) => meta[key] !== opt[key])
     .map((key) => `${key}: stored ${meta[key] ?? "none"}, requested ${opt[key] ?? "none"}`);
   for (const [key, commit] of Object.entries(meta.commits ?? {})) {
     if (commit !== commits[key]) differs.push(`${key} moved: was ${commit}, now ${commits[key]}`);
