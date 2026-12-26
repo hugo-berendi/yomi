@@ -47,7 +47,9 @@
   toOpencodeMcp = name: value: {
     ${name} = {
       type = "local";
-      enabled = true;
+      # Native reasoning needs no external tool. Keep persistent memory opt-in
+      # so a second store cannot silently diverge from T3's project memories.
+      enabled = !builtins.elem name ["memory" "sequential-thinking"];
       command = [value.command] ++ value.args;
     };
   };
