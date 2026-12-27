@@ -112,13 +112,47 @@ def doctor(cfg):
     return errors
 
 
+def differences(base, other):
+    for name in ("models", "instructionFiles", "targets", "skillsCheckout"):
+        if base[name] != other[name]:
+            yield name
+    for name in sorted(base["blocks"].keys() | other["blocks"].keys()):
+
+        def policy(config, name):
+            block = config["blocks"].get(name)
+            if block and block["enable"]:
+                return sorted(block["harnesses"]), block["text"]
+            return None
+
+        if policy(base, name) != policy(other, name):
+            yield f"instructions/{name}"
+    for path in sorted(set(base["skillPaths"]) ^ set(other["skillPaths"])):
+        yield ("missing " if path in base["skillPaths"] else "extra ") + path
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("host", nargs="?", default=socket.gethostname())
     parser.add_argument("--user", default=getpass.getuser())
     parser.add_argument("--doctor", action="store_true")
+    parser.add_argument(
+        "--compare",
+        nargs="+",
+        metavar="HOST",
+        help="compare evaluated host configurations",
+    )
     args = parser.parse_args()
+    if args.compare and args.doctor:
+        parser.error("doctor only checks installed files on this machine")
     cfg = evaluate(args.host, args.user)
+    if args.compare:
+        for host in args.compare:
+            changes = list(differences(cfg, evaluate(host, args.user)))
+            print(
+                f"{host} vs {args.host}: "
+                + (", ".join(changes) or "same configured capabilities")
+            )
+        return
     local = args.host == socket.gethostname()
 
     print(f"Models on {args.host} (yomi.ai.models):")

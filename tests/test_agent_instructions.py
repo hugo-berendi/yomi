@@ -70,6 +70,27 @@ class PolicyTests(unittest.TestCase):
         self.assertLessEqual(len(guide.encode()), 12288)
 
 
+class HostComparisonTests(unittest.TestCase):
+    def test_comparison_ignores_source_store_paths(self):
+        block = {"enable": True, "harnesses": ["codex"], "text": "same"}
+        cfg = {
+            "models": {},
+            "instructionFiles": {},
+            "targets": {},
+            "skillsCheckout": None,
+            "blocks": {"policy": block},
+            "skillPaths": ["skills/a"],
+        }
+        other = dict(cfg, blocks={"policy": dict(block, source="other")})
+        self.assertEqual(list(explain.differences(cfg, other)), [])
+        other["blocks"]["policy"]["text"] = "changed"
+        other["skillPaths"] = ["skills/b"]
+        self.assertEqual(
+            list(explain.differences(cfg, other)),
+            ["instructions/policy", "missing skills/a", "extra skills/b"],
+        )
+
+
 class SkillLinkTests(unittest.TestCase):
     def test_missing_broken_wrong_and_live_skill(self):
         with tempfile.TemporaryDirectory() as root:

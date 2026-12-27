@@ -13,8 +13,9 @@ roles. Honor requested models and effort. Report unavailable choices.
 - Use Copilot Auto only on explicit request, for read-only work.
 
 For long tasks that need a checkpoint, use ~/projects/yomi/scripts/ops/ai-task.py
-with start --repo, claim distinct paths, record pending checks and jobs, then
-resume and resolve them with evidence. For worker advice, pass ai-route.py
+to reserve distinct paths and track pending checks. Use preflight before
+fan-out. After interruption, check partial work and live jobs before recovery.
+Retry only known transient failures with no effect. For advice, pass ai-route.py
 live --available IDs and matching --case IDs. Explicit choices take priority.
 
 Give workers a scope and acceptance check. Preserve permissions and omit secrets.

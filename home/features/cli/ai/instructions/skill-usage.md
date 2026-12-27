@@ -14,7 +14,8 @@ Apply these defaults directly. Load the full guides when the task needs them.
 
 For unfamiliar code, use
 `python3 ~/projects/yomi/scripts/ops/ai-context.py . --scope PATH --task TOPIC`
-to find relevant guides, skills and checks. Inspect commands before running them.
+to find relevant guides and skills. Its sibling `ai-verify.py .` lists project
+checks. Inspect a check before selecting it with `--check ID --run`.
 
 When only names are visible, use the task to narrow the search.
 - Yomi service failures → `nixos-service-diagnosis`
