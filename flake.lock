@@ -147,11 +147,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798384318,
-        "narHash": "sha256-BE/yK91cg8EtFXHR2j0bO1w+RD83WZCHC/IHF2xsT+Y=",
+        "lastModified": 1798390664,
+        "narHash": "sha256-fBrJsHgTRhjvog4hV06rKyDSOdhSbNLDIMy+LPdeO88=",
         "ref": "refs/heads/main",
-        "rev": "ab123144ce52105f181d72ec55d57b0ee27e0558",
-        "revCount": 30,
+        "rev": "a5a527dc441eed81373e9f86d6f86b852883564d",
+        "revCount": 32,
         "type": "git",
         "url": "https://git.hugo-berendi.de/hugo-berendi/broxy.git"
       },

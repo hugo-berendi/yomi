@@ -61,6 +61,12 @@ in {
     queuePort = ports.broxy-queue;
     managementKeyFile = config.sops.secrets.cliproxyapi_management_key.path;
     prometheus.enable = true;
+    # CLIProxyAPI still carries most requests, so its counts belong on the page too.
+    history.usage = {
+      enable = true;
+      claudeSessions = "${user.home}/.claude/projects";
+      codexSessions = "${user.home}/.codex/sessions";
+    };
     history.prometheus = {
       enable = true;
       url = "http://127.0.0.1:${toString ports.prometheus}";
