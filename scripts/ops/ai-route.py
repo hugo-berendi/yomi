@@ -206,7 +206,11 @@ def comparable_run(data):
 def benchmark_snapshot(directory):
     runs = defaultdict(dict)
     files = sorted(
-        directory.glob("*/results.json"),
+        (
+            p
+            for p in directory.glob("*/results.json")
+            if not (p.parent / "exclude-from-routing").exists()
+        ),
         key=lambda path: path.stat().st_mtime,
         reverse=True,
     )
@@ -273,7 +277,11 @@ def benchmark_for_cases(directory, case_ids, candidates):
         return {"status": "no role-fit model in the live allowlist"}, []
     cohorts = defaultdict(dict)
     files = sorted(
-        directory.glob("*/results.json"),
+        (
+            p
+            for p in directory.glob("*/results.json")
+            if not (p.parent / "exclude-from-routing").exists()
+        ),
         key=lambda path: path.stat().st_mtime,
         reverse=True,
     )

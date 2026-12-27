@@ -251,6 +251,8 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(evidence["models"][route.SOL]["seconds"]["total"], 10)
         write(route.LUNA, 0.5, "a", 0)
         self.assertEqual(advice()[1][0], route.SOL)
+        (self.root / route.SOL / "exclude-from-routing").touch()
+        self.assertEqual(advice()[1], [])
 
 
 if __name__ == "__main__":

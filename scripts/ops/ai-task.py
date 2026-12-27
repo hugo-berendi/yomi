@@ -5,6 +5,7 @@ import fcntl
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -186,6 +187,15 @@ def preflight(tasks, task, args):
     issues = [issue for _, issue in scope_conflicts(tasks, task, paths)]
     if duplicate := duplicate_investigation(tasks, task):
         issues.append(f"duplicate active investigation: {duplicate}")
+    if args.min_free_mib < 0:
+        raise ValueError("--min-free-mib must be nonnegative")
+    space = {}
+    locations = [Path(task["repo"]), Path(tempfile.gettempdir()), *args.scratch]
+    for location in locations:
+        free = shutil.disk_usage(location).free // (1024 * 1024)
+        space[str(location)] = free
+        if free < args.min_free_mib:
+            issues.append(f"{location}: only {free} MiB available")
     checked_at = datetime.fromisoformat(args.catalog_checked_at)
     if checked_at.tzinfo is None:
         raise ValueError(
@@ -204,6 +214,7 @@ def preflight(tasks, task, args):
     return {
         "ready": not issues,
         "issues": list(dict.fromkeys(issues)),
+        "free_mib": space,
         "catalog_checked_at": args.catalog_checked_at,
     }
 
@@ -483,6 +494,8 @@ def parser():
     preflight.add_argument("--model", required=True)
     preflight.add_argument("--compatible-model", action="append", default=[])
     preflight.add_argument("--catalog-checked-at", required=True)
+    preflight.add_argument("--min-free-mib", type=int, default=0)
+    preflight.add_argument("--scratch", type=Path, action="append", default=[])
     preflight.add_argument("--review", action="store_true")
     preflight.add_argument("--base")
     preflight.add_argument("--head", default="HEAD")

@@ -262,6 +262,8 @@ class TaskLedgerTest(unittest.TestCase):
         self.call("release", "task", "other")
         result = self.call(*args)
         self.assertTrue(result["ready"], result["issues"])
+        self.assertIn(str(self.repo), result["free_mib"])
+        self.assertFalse(self.call(*args, "--min-free-mib", str(2**62))["ready"])
         self.call(
             "verdict",
             "second",
