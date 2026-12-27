@@ -206,6 +206,264 @@ class TaskLedgerTest(unittest.TestCase):
         self.call("start", "other", "--request", "Trial", error="outside Git")
         self.assertFalse((self.repo / "private").exists())
 
+    def test_start_rejects_duplicate_active_investigation(self):
+        self.call(
+            "start",
+            "duplicate",
+            "--request",
+            "  Original   request ",
+            error="duplicate active investigation: task",
+        )
+
+    def test_recovery_releases_only_with_evidence_and_preserves_partial_work(self):
+        partial = self.repo / "src"
+        partial.write_text("partial work\n")
+        self.call("worker", "task", "interrupted", "--scope", "src")
+        self.call("record", "task", "done", "Completed partial implementation")
+        self.call(
+            "recover",
+            "task",
+            "interrupted",
+            error="--evidence is required",
+        )
+        recovered = self.call(
+            "recover",
+            "task",
+            "interrupted",
+            "--evidence",
+            "Worker session confirmed stopped; retained its partial diff",
+        )
+        self.assertEqual(recovered["workers"], {})
+        self.assertIn(
+            "Completed partial implementation",
+            [event["text"] for event in recovered["events"]],
+        )
+        self.assertEqual(recovered["events"][-1]["kind"], "worker-recovered")
+        self.assertEqual(partial.read_text(), "partial work\n")
+
+    def test_preflight_checks_live_model_scope_duplicate_and_review_budget(self):
+        self.call("worker", "task", "other", "--scope", "src")
+        self.call("start", "second", "--request", "Different investigation")
+        args = (
+            "preflight",
+            "second",
+            "--scope",
+            "src/components",
+            "--provider",
+            "openai",
+            "--model",
+            "gpt-6.2-sol",
+            "--compatible-model",
+            "openai/gpt-6.2-sol",
+            "--catalog-checked-at",
+            "2026-12-27T00:00:00Z",
+        )
+        self.assertIn("overlaps task/other", self.call(*args)["issues"])
+        self.call("release", "task", "other")
+        result = self.call(*args)
+        self.assertTrue(result["ready"], result["issues"])
+        self.call(
+            "verdict",
+            "second",
+            "sol",
+            "accepted",
+            "--base",
+            "HEAD",
+            "--head",
+            "HEAD",
+            "--evidence",
+            "Review complete",
+        )
+        self.assertIn("already reviewed", self.call(*args, "--review")["issues"])
+
+        incompatible = list(args)
+        incompatible[incompatible.index("gpt-6.2-sol")] = "claude-sonnet-5-6"
+        self.assertIn(
+            "not present in the supplied live catalog",
+            self.call(*incompatible)["issues"],
+        )
+
+    def test_preflight_detects_overlapping_scopes_across_worktrees(self):
+        (self.repo / "src").mkdir()
+        (self.repo / "src" / "file.py").write_text("pass\n")
+        self.git("add", "src/file.py")
+        self.git(
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.test",
+            "-c",
+            "commit.gpgSign=false",
+            "commit",
+            "-m",
+            "Add source",
+        )
+        worktree = self.repo.parent / "worktree"
+        self.git("worktree", "add", "--quiet", "--detach", str(worktree), "HEAD")
+        ledger = self.state / "yomi" / "ai-tasks" / "tasks.json"
+        tasks = json.loads(ledger.read_text())
+        del tasks["task"]["git_common_dir"]
+        ledger.write_text(json.dumps(tasks))
+        self.call(
+            "start",
+            "worktree-duplicate",
+            "--repo",
+            str(worktree),
+            "--request",
+            "Original request",
+            error="duplicate active investigation: task",
+        )
+        self.call(
+            "start",
+            "worktree-task",
+            "--repo",
+            str(worktree),
+            "--request",
+            "Independent investigation",
+        )
+        self.call("worker", "task", "main-worker", "--scope", "src")
+        self.call(
+            "worker",
+            "worktree-task",
+            "other-worker",
+            "--scope",
+            "src/file.py",
+            error="overlaps task/main-worker",
+        )
+
+    def test_safe_retry_is_bounded_and_ambiguous_or_quota_failures_stop(self):
+        first = self.call(
+            "retry",
+            "task",
+            "job-1",
+            "--failure",
+            "timeout",
+            "--effect",
+            "no-effect",
+        )
+        self.assertEqual(first["decision"], "retry")
+        self.assertEqual(first["attempt"], 1)
+        self.call(
+            "retry",
+            "task",
+            "job-1",
+            "--failure",
+            "timeout",
+            "--effect",
+            "no-effect",
+            error="pending safe retry",
+        )
+        self.call(
+            "retry-result",
+            "task",
+            "job-1",
+            "1",
+            "transient-no-effect",
+            "--evidence",
+            "Request failed before dispatch",
+        )
+        second = self.call(
+            "retry",
+            "task",
+            "job-1",
+            "--failure",
+            "rate-limit",
+            "--effect",
+            "no-effect",
+        )
+        self.assertEqual(second["attempt"], 2)
+        self.call(
+            "retry-result",
+            "task",
+            "job-1",
+            "2",
+            "transient-no-effect",
+            "--evidence",
+            "Provider confirmed throttling before dispatch",
+        )
+        third = self.call(
+            "retry",
+            "task",
+            "job-1",
+            "--failure",
+            "connection",
+            "--effect",
+            "no-effect",
+        )
+        self.assertEqual(third["attempt"], 3)
+        self.call(
+            "retry-result",
+            "task",
+            "job-1",
+            "3",
+            "transient-no-effect",
+            "--evidence",
+            "Provider confirmed no request was accepted",
+        )
+        self.call(
+            "retry",
+            "task",
+            "job-1",
+            "--failure",
+            "timeout",
+            "--effect",
+            "no-effect",
+            error="safe retry limit reached",
+        )
+        ambiguous = self.call(
+            "retry",
+            "task",
+            "job-2",
+            "--failure",
+            "timeout",
+            "--effect",
+            "unknown",
+        )
+        self.assertEqual(ambiguous["decision"], "readback-required")
+        quota = self.call(
+            "retry",
+            "task",
+            "job-3",
+            "--failure",
+            "quota",
+            "--effect",
+            "no-effect",
+        )
+        self.assertEqual(quota["decision"], "quota-stop")
+
+    def test_interrupted_retry_requires_a_result_and_unknown_effect_stays_blocked(self):
+        retry = (
+            "retry",
+            "task",
+            "job",
+            "--failure",
+            "connection",
+            "--effect",
+            "no-effect",
+        )
+        self.call(*retry)
+        self.call("finish", "task", error="record retry results for: retry-job-1")
+        self.call(
+            "retry-result",
+            "task",
+            "job",
+            "1",
+            "unknown",
+            "--evidence",
+            "Worker stopped during dispatch",
+        )
+        self.assertIn("readback-job", self.call("resume", "task")["outstanding"])
+        self.call(
+            "resolve",
+            "task",
+            "readback-job",
+            "requirement-1",
+            "--evidence",
+            "Found the expected changes in the existing checkout",
+        )
+        self.call(*retry, error="retry stopped for job")
+        self.call("finish", "task")
+
 
 if __name__ == "__main__":
     unittest.main()

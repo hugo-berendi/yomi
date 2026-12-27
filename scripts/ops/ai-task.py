@@ -13,6 +13,9 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
+SAFE_RETRY_LIMIT = 3
+TRANSIENT_FAILURES = {"timeout", "rate-limit", "connection"}
+
 
 def timestamp():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -28,6 +31,40 @@ def git(repo, *args):
 
 def repository(path):
     return Path(git(path, "rev-parse", "--show-toplevel")).resolve()
+
+
+def common_git_dir(repo):
+    return str(
+        Path(
+            git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
+        ).resolve()
+    )
+
+
+def task_git_dir(task):
+    if "git_common_dir" in task:
+        return task["git_common_dir"]
+    try:
+        return common_git_dir(task["repo"])
+    except subprocess.CalledProcessError:
+        return None
+
+
+def duplicate_investigation(tasks, task):
+    request = " ".join(task["request"].split()).casefold()
+    git_dir = task_git_dir(task)
+    for existing in tasks.values():
+        if (
+            existing["id"] != task["id"]
+            and existing["status"] == "active"
+            and " ".join(existing["request"].split()).casefold() == request
+            and (
+                existing["repo"] == task["repo"]
+                or (git_dir is not None and task_git_dir(existing) == git_dir)
+            )
+        ):
+            return existing["id"]
+    return None
 
 
 def state_path():
@@ -96,6 +133,27 @@ def overlap(left, right):
     return left.is_relative_to(right) or right.is_relative_to(left)
 
 
+def scope_conflicts(tasks, task, paths):
+    repo = Path(task["repo"])
+    git_dir = task_git_dir(task)
+    for existing in tasks.values():
+        if not existing["workers"]:
+            continue
+        other_repo = Path(existing["repo"])
+        same_repo = git_dir is not None and git_dir == task_git_dir(existing)
+        for worker, data in existing["workers"].items():
+            for path in paths:
+                for owned in map(Path, data["scope"]):
+                    if overlap(path, owned) or (
+                        same_repo
+                        and overlap(
+                            path.relative_to(repo), owned.relative_to(other_repo)
+                        )
+                    ):
+                        yield path, f"overlaps {existing['id']}/{worker}"
+                        break
+
+
 def claim(tasks, task, args):
     repo = Path(task["repo"])
     paths = scope_paths(repo, args.scope)
@@ -107,11 +165,9 @@ def claim(tasks, task, args):
         raise ValueError(
             f"release active worker before changing its reservation: {args.worker}"
         )
-    for existing in tasks.values():
-        for worker, data in existing["workers"].items():
-            for path in paths:
-                if any(overlap(path, Path(owned)) for owned in data["scope"]):
-                    raise ValueError(f"scope {path} overlaps {existing['id']}/{worker}")
+    if conflict := next(scope_conflicts(tasks, task, paths), None):
+        path, issue = conflict
+        raise ValueError(f"scope {path} {issue}")
     task["workers"][args.worker] = reservation
     return True
 
@@ -121,7 +177,80 @@ def revisions(task, args):
     return {
         name: git(repo, "rev-parse", "--verify", "--end-of-options", ref + "^{commit}")
         for name, ref in [("base", args.base), ("head", args.head)]
+        if ref is not None
     }
+
+
+def preflight(tasks, task, args):
+    paths = scope_paths(Path(task["repo"]), args.scope)
+    issues = [issue for _, issue in scope_conflicts(tasks, task, paths)]
+    if duplicate := duplicate_investigation(tasks, task):
+        issues.append(f"duplicate active investigation: {duplicate}")
+    checked_at = datetime.fromisoformat(args.catalog_checked_at)
+    if checked_at.tzinfo is None:
+        raise ValueError(
+            "--catalog-checked-at requires an ISO 8601 timestamp with timezone"
+        )
+    if f"{args.provider}/{args.model}" not in args.compatible_model:
+        issues.append("not present in the supplied live catalog")
+    if args.review:
+        refs = revisions(task, args)
+        if any(
+            review["head"] == refs["head"]
+            and (not args.base or review["base"] == refs["base"])
+            for review in task["reviews"]
+        ):
+            issues.append("already reviewed")
+    return {
+        "ready": not issues,
+        "issues": list(dict.fromkeys(issues)),
+        "catalog_checked_at": args.catalog_checked_at,
+    }
+
+
+def retry(task, args):
+    history = task.setdefault("retries", {}).setdefault(args.job, [])
+    if history:
+        previous = history[-1]
+        if previous["decision"] == "retry" and "result" not in previous:
+            raise ValueError(f"pending safe retry: {args.job}")
+        if previous.get("result") != "transient-no-effect":
+            raise ValueError(f"retry stopped for job: {args.job}")
+    if args.effect == "unknown":
+        decision = "readback-required"
+    elif args.failure == "quota":
+        decision = "quota-stop"
+    elif args.effect != "no-effect" or args.failure not in TRANSIENT_FAILURES:
+        decision = "stop"
+    else:
+        if len(history) >= SAFE_RETRY_LIMIT:
+            raise ValueError(f"safe retry limit reached: {args.job}")
+        decision = "retry"
+    entry = {
+        "decision": decision,
+        "failure": args.failure,
+        "effect": args.effect,
+        "at": timestamp(),
+    }
+    if decision == "retry":
+        entry["attempt"] = len(history) + 1
+    history.append(entry)
+    return entry
+
+
+def retry_result(task, args):
+    history = task.get("retries", {}).get(args.job, [])
+    if not history or history[-1].get("attempt") != args.attempt:
+        raise ValueError(f"unknown current retry attempt: {args.job}/{args.attempt}")
+    entry = history[-1]
+    if "result" in entry:
+        if entry["result"] == args.result and entry["evidence"] == args.evidence:
+            return entry
+        raise ValueError(f"retry result already recorded: {args.job}/{args.attempt}")
+    if not args.evidence.strip():
+        raise ValueError("--evidence is required")
+    entry.update(result=args.result, evidence=args.evidence, completed_at=timestamp())
+    return entry
 
 
 def verifier_brief(task, refs):
@@ -144,6 +273,10 @@ def outstanding(task):
     items = {
         f"requirement-{i}": value for i, value in enumerate(task["requirements"], 1)
     }
+    for job, history in task.get("retries", {}).items():
+        last = history[-1]
+        if last["decision"] == "readback-required" or last.get("result") == "unknown":
+            items[f"readback-{job}"] = f"Verify existing effects for {job}"
     for index, event in enumerate(task["events"], 1):
         if event["kind"] in {"pending", "blocker", "job", "failed-check"}:
             items[f"event-{index}"] = event["text"]
@@ -151,6 +284,14 @@ def outstanding(task):
             for key in event["items"]:
                 items.pop(key, None)
     return items
+
+
+def pending_retries(task):
+    return {
+        f"retry-{job}-{last['attempt']}": f"Pending safe retry for {job}"
+        for job, history in task.get("retries", {}).items()
+        if (last := history[-1])["decision"] == "retry" and "result" not in last
+    }
 
 
 def run(tasks, args):
@@ -163,9 +304,11 @@ def run(tasks, args):
     if action == "start":
         if args.id in tasks:
             raise ValueError(f"task exists: {args.id}")
-        task = tasks[args.id] = {
+        repo = repository(args.repo)
+        task = {
             "id": args.id,
-            "repo": str(repository(args.repo)),
+            "repo": str(repo),
+            "git_common_dir": common_git_dir(repo),
             "request": args.request,
             "constraints": args.constraint,
             "requirements": args.requirement,
@@ -174,6 +317,9 @@ def run(tasks, args):
             "workers": {},
             "reviews": [],
         }
+        if duplicate := duplicate_investigation(tasks, task):
+            raise ValueError(f"duplicate active investigation: {duplicate}")
+        tasks[args.id] = task
     elif args.id not in tasks:
         raise ValueError(f"unknown task: {args.id}")
     else:
@@ -189,7 +335,7 @@ def run(tasks, args):
                 current = {"error": "current checkout state unavailable"}
             return task | {
                 "checkout": current,
-                "outstanding": outstanding(task),
+                "outstanding": outstanding(task) | pending_retries(task),
                 "resume_note": (
                     "Recheck worker and job references, Git state and existing effects "
                     "before retrying a write. Stored events are historical context."
@@ -209,13 +355,33 @@ def run(tasks, args):
             )
         elif task["status"] == "finished":
             raise ValueError(f"task is finished: {args.id}")
+        elif action == "preflight":
+            return preflight(tasks, task, args)
         elif action == "worker":
             if not claim(tasks, task, args):
                 return task
-        elif action == "release":
+        elif action in {"release", "recover"}:
             if args.worker not in task["workers"]:
                 raise ValueError(f"unknown worker: {args.worker}")
+            if action == "recover":
+                if not args.evidence or not args.evidence.strip():
+                    raise ValueError("--evidence is required")
+                task["events"].append(
+                    {
+                        "kind": "worker-recovered",
+                        "worker": args.worker,
+                        "reservation": task["workers"][args.worker],
+                        "text": args.evidence,
+                        "at": timestamp(),
+                    }
+                )
             del task["workers"][args.worker]
+        elif action in {"retry", "retry-result"}:
+            result = (
+                retry(task, args) if action == "retry" else retry_result(task, args)
+            )
+            task["updated"] = timestamp()
+            return result
         elif action == "resolve":
             unknown = set(args.items) - outstanding(task).keys()
             if unknown or not args.evidence.strip():
@@ -237,6 +403,8 @@ def run(tasks, args):
         elif action == "finish":
             if task["workers"]:
                 raise ValueError("release finished workers before closing the task")
+            if pending := pending_retries(task):
+                raise ValueError(f"record retry results for: {', '.join(pending)}")
             if items := outstanding(task):
                 raise ValueError(
                     f"resolve outstanding work with evidence: {', '.join(items)}"
@@ -302,6 +470,36 @@ def parser():
     worker.add_argument("--link")
     release = task_command("release", "release a worker's paths")
     release.add_argument("worker", type=identifier)
+    recover = task_command(
+        "recover", "release an interrupted worker after verification"
+    )
+    recover.add_argument("worker", type=identifier)
+    recover.add_argument("--evidence")
+    preflight = task_command(
+        "preflight", "check paths, catalog and prior review before delegation"
+    )
+    preflight.add_argument("--scope", action="append", required=True)
+    preflight.add_argument("--provider", required=True)
+    preflight.add_argument("--model", required=True)
+    preflight.add_argument("--compatible-model", action="append", default=[])
+    preflight.add_argument("--catalog-checked-at", required=True)
+    preflight.add_argument("--review", action="store_true")
+    preflight.add_argument("--base")
+    preflight.add_argument("--head", default="HEAD")
+    retry = task_command("retry", "record a decision about retrying a failed job")
+    retry.add_argument("job", type=identifier)
+    retry.add_argument("--failure", type=identifier, required=True)
+    retry.add_argument(
+        "--effect", choices=("no-effect", "unknown", "applied"), required=True
+    )
+    result = task_command("retry-result", "record the verified outcome of a safe retry")
+    result.add_argument("job", type=identifier)
+    result.add_argument("attempt", type=int)
+    result.add_argument(
+        "result",
+        choices=("succeeded", "transient-no-effect", "unknown", "failed", "quota"),
+    )
+    result.add_argument("--evidence", required=True)
     task_command("resume", "show checkpoint and current Git state")
     verify = task_command(
         "verify", "export a brief with acceptance criteria and pinned revisions"
@@ -323,7 +521,7 @@ def main():
     args = parser().parse_args()
     try:
         with ledger(
-            state_path(), args.action not in {"list", "resume", "verify"}
+            state_path(), args.action not in {"list", "resume", "verify", "preflight"}
         ) as tasks:
             value = run(tasks, args)
     except subprocess.CalledProcessError as error:
