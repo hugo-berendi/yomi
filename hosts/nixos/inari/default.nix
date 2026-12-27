@@ -35,6 +35,7 @@
     startDate = "2026-12-25";
     visibility = "public";
   };
+  yomi.nullstart-instagram.enable = true;
   yomi.machine.interactible = true;
   yomi.containers.enable = true;
   yomi.postgres.enable = true;

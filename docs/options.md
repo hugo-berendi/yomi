@@ -111,6 +111,30 @@ true
 *Declared by:*
  - [profiles/services/beszel-agent\.nix](../profiles/services/beszel-agent.nix)
 
+## yomi\.broxy\.takeOver
+
+Whether to enable production traffic and exclusive ownership of the subscription logins\.
+Disable this to restore CLIProxyAPI and run Broxy on loopback only
+\.
+
+*Type:*
+boolean
+
+*Default:*
+
+```nix
+false
+```
+
+*Example:*
+
+```nix
+true
+```
+
+*Declared by:*
+ - [hosts/nixos/inari/services/broxy\.nix](../hosts/nixos/inari/services/broxy.nix)
+
 ## yomi\.containers\.enable
 
 Whether to enable yomi’s OCI containers integration\.
@@ -3151,6 +3175,44 @@ string
 
 *Declared by:*
  - [modules/nixos/nginx\.nix](../modules/nixos/nginx.nix)
+
+## yomi\.nullstart-instagram\.enable
+
+Whether to enable posting Nullstart films to Instagram after YouTube\.
+
+*Type:*
+boolean
+
+*Default:*
+
+```nix
+false
+```
+
+*Example:*
+
+```nix
+true
+```
+
+*Declared by:*
+ - [hosts/nixos/inari/services/nullstart-instagram](../hosts/nixos/inari/services/nullstart-instagram)
+
+## yomi\.nullstart-instagram\.time
+
+Local time of the daily post, after the YouTube upload\.
+
+*Type:*
+string matching the pattern \[0-2]\[0-9]:\[0-5]\[0-9]
+
+*Default:*
+
+```nix
+"18:30"
+```
+
+*Declared by:*
+ - [hosts/nixos/inari/services/nullstart-instagram](../hosts/nixos/inari/services/nullstart-instagram)
 
 ## yomi\.nullstart-publish\.enable
 
