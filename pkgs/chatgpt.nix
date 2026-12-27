@@ -42,12 +42,13 @@
   stdenv,
   systemdLibs,
   tectonic-unwrapped,
+  tpm2-tss,
   vulkan-loader,
   wrapGAppsHook3,
   writeShellApplication,
   xdg-utils,
 }: let
-  version = "26.1201.41126";
+  version = "26.1218.51550";
   launcher = import ./chatgpt-launcher.nix {
     inherit flock writeShellApplication;
   };
@@ -58,7 +59,7 @@ in
 
     src = fetchurl {
       url = "https://persistent.oaistatic.com/codex-app-prod/linux/deb/pool/main/c/chatgpt/chatgpt_${version}_amd64.deb";
-      hash = "sha256-02rnMWlplgWDMsKwOWHBnnUuXDMBXUJbgGjCX4dpWqY=";
+      hash = "sha256-yyNjmfhOfHH1UHvzxfG+vtXh0j5pyUH/0zaJmgBEQgE=";
     };
 
     strictDeps = true;
@@ -101,6 +102,8 @@ in
       qt6.qtbase
       stdenv.cc.cc.lib
       systemdLibs
+      # remote-control-device-key.node links against the TPM2 ESYS, MU and TCTI libraries.
+      tpm2-tss
     ];
 
     runtimeDependencies = [

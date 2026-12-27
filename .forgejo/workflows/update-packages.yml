@@ -48,7 +48,10 @@ jobs:
         run: |
           for pkg in cliproxyapi-copilot-plugin helium sockseek suwayomi-server; do
             echo "::group::nix-update $pkg"
-            if nix run nixpkgs#nix-update -- --flake "$pkg"; then
+            version_args=()
+            # sockseek's Atom feed can contain only prereleases, hiding stable releases.
+            if [[ "$pkg" == sockseek ]]; then version_args+=(--use-github-releases); fi
+            if nix run nixpkgs#nix-update -- --flake "$pkg" "${version_args[@]}"; then
               if nix build ".#$pkg" --no-link; then
                 echo "$pkg updated and builds"
               else

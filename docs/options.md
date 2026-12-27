@@ -111,6 +111,30 @@ true
 *Declared by:*
  - [profiles/services/beszel-agent\.nix](../profiles/services/beszel-agent.nix)
 
+## yomi\.broxy\.takeOver
+
+Whether to enable production traffic and exclusive ownership of the subscription logins\.
+Disable this to restore CLIProxyAPI and run Broxy on loopback only
+\.
+
+*Type:*
+boolean
+
+*Default:*
+
+```nix
+false
+```
+
+*Example:*
+
+```nix
+true
+```
+
+*Declared by:*
+ - [hosts/nixos/inari/services/broxy\.nix](../hosts/nixos/inari/services/broxy.nix)
+
 ## yomi\.containers\.enable
 
 Whether to enable yomi’s OCI containers integration\.
