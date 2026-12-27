@@ -1,6 +1,7 @@
-# Routes Claude Code and Codex through CLIProxyAPI on inari, which holds the
-# pilot's Claude and ChatGPT subscription logins and spends the extra accounts
-# before the main ones (hosts/nixos/inari/services/cliproxyapi).
+# Routes Claude Code and Codex through Broxy on inari, which holds the pilot's
+# Claude and ChatGPT subscription logins and spends the week that ends first
+# (hosts/nixos/inari/services/broxy.nix). CLIProxyAPI answered here before; its
+# name stays in paths and in Codex's provider ID, which saved sessions refer to.
 #
 # The wrappers fall back to the binary's own login when this machine has no
 # key file or the proxy does not answer within two seconds, so a laptop away
