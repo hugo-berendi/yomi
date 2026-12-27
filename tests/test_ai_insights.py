@@ -2,6 +2,7 @@ import json
 import runpy
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 
 api = runpy.run_path(str(Path(__file__).parents[1] / "scripts/ops/ai-insights.py"))
@@ -70,6 +71,15 @@ class InsightsTest(unittest.TestCase):
                                 {"kind": "resolved", "items": ["event-1"]},
                             ],
                         },
+                        "legacy": {
+                            "status": "finished",
+                            "requirements": ["private acceptance criterion"],
+                            "events": [
+                                {"kind": "pending", "text": "private old progress"},
+                                {"kind": "done", "text": "private legacy evidence"},
+                            ],
+                            "reviews": [],
+                        },
                     }
                 )
             )
@@ -111,3 +121,91 @@ class InsightsTest(unittest.TestCase):
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
             self.assertNotIn("private", path.read_text())
             self.assertEqual(report["metrics"][-2]["value"], 1)
+
+    def test_weekly_report_uses_recent_evidence_and_testable_proposals(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            for name, date in (("current", "2026-12-23"), ("older", "2026-12-15")):
+                directory = root / name
+                directory.mkdir()
+                (directory / "results.json").write_text(
+                    json.dumps(
+                        self.run_data
+                        | {
+                            "at": date + "T10:00:00Z",
+                            "comparison": {
+                                "baseline": "private",
+                                "alerts": ["private"],
+                            },
+                        }
+                    )
+                )
+            ledger = root / "tasks.json"
+            ledger.write_text(
+                json.dumps(
+                    {
+                        "private": {
+                            "status": "finished",
+                            "events": [],
+                            "reviews": [
+                                {
+                                    "outcome": "false-positive",
+                                    "at": "2026-12-23T09:00:00Z",
+                                },
+                                {"outcome": "accepted", "at": "2026-12-15T09:00:00Z"},
+                            ],
+                        }
+                    }
+                )
+            )
+            now = datetime(2026, 12, 26, tzinfo=timezone.utc)
+            errors = {"usage_limit": {"events": 2, "runs": 2}}
+            history = {
+                "byMode": {},
+                "byModel": [],
+                "continuationNudges": 3,
+                "attributedNudges": 2,
+                "errors": errors,
+            }
+            report = api["enrich"](
+                {
+                    "metrics": [],
+                    "days": 7,
+                    "generatedAt": now.isoformat(),
+                    "history": {"current": history, "prior": history},
+                },
+                root,
+                ledger,
+                now,
+            )
+            report["proposals"] = api["proposals"](report)
+            self.assertEqual(
+                report["recentBenchmarks"], {"comparisons": 1, "alerts": 1}
+            )
+            self.assertEqual(
+                report["recentReviews"],
+                {"accepted": 0, "rejected": 0, "false-positive": 1},
+            )
+            self.assertEqual(len(report["proposals"]), 3)
+            self.assertIn("same baseline", report["proposals"][0]["trial"])
+            self.assertIn("nudges per 100", report["proposals"][1]["check"])
+            self.assertIn("headroom", report["proposals"][2]["trial"])
+            target = api["publish"](report, root)
+            self.assertNotIn("private", target.read_text())
+            text = root / "insights.txt"
+            self.assertEqual(text.stat().st_mode & 0o777, 0o600)
+            self.assertNotIn("secret", text.read_text())
+            self.assertIn("1 false-positive", text.read_text())
+            self.assertIn("1 across 1 matched comparisons", text.read_text())
+
+    def test_missing_recent_evidence_does_not_trigger_a_proposal(self):
+        self.assertEqual(
+            api["proposals"](
+                {
+                    "metrics": [],
+                    "recentBenchmarks": {"comparisons": 0, "alerts": None},
+                    "recentReviews": {"false-positive": 0},
+                }
+            ),
+            [],
+        )

@@ -30,7 +30,7 @@ class FeedbackTest(unittest.TestCase):
             );
             CREATE TABLE orchestration_v2_projection_turn_items (
                 thread_id TEXT, ordinal INTEGER, type TEXT, status TEXT,
-                payload_json TEXT, updated_at TEXT, provider_turn_id TEXT
+                payload_json TEXT, updated_at TEXT, provider_turn_id TEXT, run_id TEXT
             );
             CREATE TABLE orchestration_v2_projection_provider_turns (
                 provider_turn_id TEXT, thread_id TEXT, status TEXT,
@@ -47,12 +47,19 @@ class FeedbackTest(unittest.TestCase):
         self.ordinal = 0
 
     def item(
-        self, thread, kind, payload, status="completed", day="2026-12-22", turn=None
+        self,
+        thread,
+        kind,
+        payload,
+        status="completed",
+        day="2026-12-22",
+        turn=None,
+        run=None,
     ):
         self.ordinal += 1
         self.db.execute(
-            "INSERT INTO orchestration_v2_projection_turn_items VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (thread, self.ordinal, kind, status, json.dumps(payload), day, turn),
+            "INSERT INTO orchestration_v2_projection_turn_items VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (thread, self.ordinal, kind, status, json.dumps(payload), day, turn, run),
         )
 
     def assistant(self, thread, text="Done.", day="2026-12-22", turn=None):
@@ -121,7 +128,8 @@ class FeedbackTest(unittest.TestCase):
             "mcp__filesystem",
         ):
             self.assertNotIn(secret, serialized)
-        self.assertEqual(set(report), {"metrics", "corrections"})
+        self.assertEqual(set(report), {"metrics", "corrections", "history"})
+        self.assertEqual(report["history"], {"current": None, "prior": None})
         for metric in report["metrics"]:
             self.assertEqual(set(metric), {"label", "value", "unit", "note"})
 
@@ -291,6 +299,85 @@ class FeedbackTest(unittest.TestCase):
         metrics = {entry["label"]: entry for entry in report["metrics"]}
         self.assertIsNone(metrics["Repeated worker briefs"]["value"])
         self.assertIsNone(metrics["Review rounds beyond two"]["value"])
+
+    def test_historical_outcomes_use_run_links_and_selected_model(self):
+        lead = "private-thread-current"
+        worker = "private-worker"
+        self.db.executescript("""
+            CREATE TABLE orchestration_v2_projection_runs (
+                run_id TEXT, thread_id TEXT, status TEXT, completed_at TEXT,
+                payload_json TEXT
+            );
+            CREATE TABLE orchestration_v2_projection_subagents (
+                run_id TEXT, thread_id TEXT, child_thread_id TEXT, started_at TEXT
+            );
+            INSERT INTO orchestration_v2_projection_threads VALUES ('private-worker', NULL);
+            INSERT INTO orchestration_v2_projection_subagents VALUES
+                ('swarm', 'private-thread-current', 'private-worker', '2026-12-22');
+        """)
+        for run, thread, status, day, model in (
+            ("solo", lead, "failed", "2026-12-22", "gpt-6.2-sol"),
+            ("swarm", lead, "completed", "2026-12-22", "claude-opus-5-6"),
+            ("worker", worker, "interrupted", "2026-12-23", "claude-haiku-5-5"),
+            ("open", lead, "running", None, "claude-opus-5-6"),
+            ("prior", lead, "cancelled", "2026-12-15", "gpt-6.2-sol"),
+            ("deleted", "deleted-thread", "failed", "2026-12-22", "gpt-6.2-sol"),
+            ("unknown", lead, "completed", "2026-12-22", "/private/model"),
+        ):
+            self.db.execute(
+                "INSERT INTO orchestration_v2_projection_runs VALUES (?, ?, ?, ?, ?)",
+                (
+                    run,
+                    thread,
+                    status,
+                    day,
+                    json.dumps({"modelSelection": {"model": model}}),
+                ),
+            )
+        self.item(lead, "assistant_message", {"text": "Private response"}, run="solo")
+        self.candidate(lead, "Bitte bearbeite noch das andere Problem.")
+        self.candidate(lead, "continue")
+        self.item(lead, "assistant_message", {"text": "Private response"}, run=None)
+        self.candidate(lead, "mach weiter")
+        self.item(
+            lead,
+            "command_execution",
+            {"input": "private command"},
+            "failed",
+            run="solo",
+        )
+        for run, category in (
+            ("solo", "usage_limit"),
+            ("solo", "usage_limit"),
+            ("swarm", "usage_limit"),
+            ("swarm", "private error class"),
+            (None, "transport_error"),
+        ):
+            self.item(
+                lead,
+                "error",
+                {"failure": {"class": category, "message": "private failure"}},
+                "failed",
+                run=run,
+            )
+        report = self.build()
+        current = report["history"]["current"]
+        prior = report["history"]["prior"]
+        self.assertEqual(current["continuationNudges"], 2)
+        self.assertEqual(current["attributedNudges"], 1)
+        self.assertEqual(current["errors"]["usage_limit"], {"events": 3, "runs": 2})
+        self.assertEqual(current["errors"]["transport_error"], {"events": 1, "runs": 0})
+        self.assertEqual(current["errors"]["unknown"], {"events": 1, "runs": 1})
+        self.assertEqual(prior["byMode"]["solo"]["cancelled"], 1)
+        self.assertEqual(current["byMode"]["solo"]["runs"], 2)
+        self.assertEqual(current["byMode"]["swarm"]["completed"], 1)
+        self.assertEqual(current["byMode"]["worker"]["interrupted"], 1)
+        by_model = {row["model"]: row for row in current["byModel"]}
+        self.assertEqual(by_model["gpt-6.2-sol"]["toolFailures"], 1)
+        self.assertEqual(by_model["gpt-6.2-sol"]["continuationNudges"], 1)
+        self.assertEqual(by_model["claude-opus-5-6"]["mode"], "swarm")
+        self.assertIn("unknown", by_model)
+        self.assertNotIn("private", json.dumps(report).lower())
 
 
 if __name__ == "__main__":

@@ -24,7 +24,7 @@ done
 cat >"$units/yomi-ai-insights.service" <<EOF
 # Managed by Yomi ai-weekly
 [Unit]
-Description=Calculate private T3 task and benchmark statistics
+Description=Write the private T3 weekly report and statistics snapshot
 
 [Service]
 Type=oneshot
@@ -32,12 +32,12 @@ UMask=0077
 NoNewPrivileges=yes
 Nice=10
 TimeoutStartSec=5min
-ExecStart="$state/python/bin/python3" -I -B "$state/ai-insights.py" --results "$PWD/evals/agent-behaviour/var"
+ExecStart="$state/python/bin/python3" -I -B "$state/ai-insights.py" --days 7 --results "$PWD/evals/agent-behaviour/var"
 EOF
 cat >"$units/yomi-ai-insights.timer" <<'EOF'
 # Managed by Yomi ai-weekly
 [Unit]
-Description=Refresh private T3 task and benchmark statistics weekly
+Description=Refresh the private T3 report weekly
 
 [Timer]
 OnCalendar=Mon *-*-* 08:00:00

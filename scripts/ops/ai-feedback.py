@@ -7,7 +7,7 @@ import json
 import re
 import sqlite3
 import sys
-from collections import Counter
+from collections import Counter, defaultdict
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -30,6 +30,20 @@ CATEGORIES = {
 }
 
 TOOL_EVENTS = "('dynamic_tool', 'command_execution')"
+PROJECTION = "orchestration_v2_projection_"
+RUN_STATUSES = ("completed", "failed", "cancelled", "interrupted")
+ERROR_CLASSES = (
+    "provider_error",
+    "transport_error",
+    "usage_limit",
+    "validation_error",
+)
+CONTINUATION_LABELS = {"continue_work", "resume_after_interruption"}
+PUBLIC_MODEL = re.compile(
+    r"(?:auto|github-copilot/auto|(?:gpt-|claude-|gemini-|foundry/|opencode/|llama-cpp/)"
+    r"[a-z0-9][a-z0-9.-]{0,62})",
+    re.IGNORECASE,
+)
 
 
 def timestamp(value):
@@ -129,7 +143,10 @@ def repeated_call_counts(db, start, end):
             continue
         key = (thread, kind, signature)
         previous = last_by_signature.get(key)
-        if previous is not None and current_time - previous[0] <= REPEAT_WINDOW:
+        if (
+            previous is not None
+            and timedelta(0) <= current_time - previous[0] <= REPEAT_WINDOW
+        ):
             if previous[1] == "failed":
                 counts["retries"] += 1
             if kind == "dynamic_tool" and looks_like_read(name):
@@ -336,13 +353,124 @@ def category_for(labels, evidence):
 
 def corrections_for_period(db, start, end):
     counts = Counter(dict.fromkeys(CATEGORIES, 0))
+    nudges = []
     for thread, ordinal, message in candidate_rows(db, start, end):
         if not isinstance(message, str):
             continue
         labels = AI_AUDIT.correction_labels(message)
+        if CONTINUATION_LABELS.intersection(labels):
+            nudges.append((thread, ordinal))
         if labels:
             counts[category_for(labels, preceding_evidence(db, thread, ordinal))] += 1
-    return counts
+    return counts, nudges
+
+
+def historical_outcomes(db, start, end, nudges):
+    if not all(has_table(db, PROJECTION + name) for name in ("runs", "subagents")):
+        return None
+
+    runs = {}
+    groups = defaultdict(Counter)
+    modes = defaultdict(Counter)
+    for run_id, raw_model, raw_status, mode, tool_failures in db.execute(
+        f"""
+        SELECT r.run_id,
+          CASE WHEN json_valid(r.payload_json)
+            THEN json_extract(r.payload_json, '$.modelSelection.model') END,
+          r.status,
+          CASE WHEN EXISTS (
+            SELECT 1 FROM {PROJECTION}subagents s WHERE s.child_thread_id = r.thread_id
+          ) THEN 'worker'
+          WHEN EXISTS (
+            SELECT 1 FROM {PROJECTION}subagents s
+            WHERE s.thread_id = r.thread_id AND s.run_id = r.run_id
+              AND s.started_at <= r.completed_at
+          ) THEN 'swarm' ELSE 'solo' END,
+          (
+            SELECT count(*) FROM {PROJECTION}turn_items i
+            WHERE i.thread_id = r.thread_id AND i.run_id = r.run_id
+              AND i.type IN {TOOL_EVENTS} AND i.status = 'failed'
+          )
+        FROM {PROJECTION}runs r
+        JOIN {PROJECTION}threads t ON t.thread_id = r.thread_id
+        WHERE t.deleted_at IS NULL AND r.completed_at >= ? AND r.completed_at < ?
+          AND r.status IN ('completed', 'failed', 'cancelled', 'interrupted')
+        """,
+        (start, end),
+    ):
+        model = (
+            raw_model
+            if isinstance(raw_model, str) and PUBLIC_MODEL.fullmatch(raw_model)
+            else "unknown"
+        )
+        runs[run_id] = (model, mode)
+        for aggregate in (groups[(model, mode)], modes[mode]):
+            aggregate["runs"] += 1
+            aggregate[raw_status] += 1
+            aggregate["toolFailures"] += tool_failures
+
+    attributed_nudges = 0
+    for thread, ordinal in nudges:
+        prior = db.execute(
+            f"""
+            SELECT run_id FROM {PROJECTION}turn_items
+            WHERE thread_id = ? AND ordinal < ? AND type = 'assistant_message'
+              AND status = 'completed'
+            ORDER BY ordinal DESC LIMIT 1
+            """,
+            (thread, ordinal),
+        ).fetchone()
+        if prior and prior[0] in runs:
+            attributed_nudges += 1
+            model, mode = runs[prior[0]]
+            groups[(model, mode)]["continuationNudges"] += 1
+            modes[mode]["continuationNudges"] += 1
+
+    errors = Counter()
+    errors_by_run = Counter()
+    for run_id, raw_class in db.execute(
+        f"""
+        SELECT i.run_id, CASE WHEN json_valid(i.payload_json)
+          THEN json_extract(i.payload_json, '$.failure.class') END
+        FROM {PROJECTION}turn_items i
+        JOIN {PROJECTION}threads t ON t.thread_id = i.thread_id
+        WHERE t.deleted_at IS NULL AND i.updated_at >= ? AND i.updated_at < ?
+          AND i.type = 'error' AND i.status IN ('failed', 'interrupted')
+        """,
+        (start, end),
+    ):
+        category = raw_class if raw_class in ERROR_CLASSES else "unknown"
+        errors[category] += 1
+        if run_id in runs:
+            errors_by_run[(run_id, category)] += 1
+            model, mode = runs[run_id]
+            groups[(model, mode)]["errorEvents"] += 1
+            modes[mode]["errorEvents"] += 1
+
+    distinct_runs = Counter(category for _, category in errors_by_run)
+    fields = (
+        *RUN_STATUSES,
+        "runs",
+        "toolFailures",
+        "continuationNudges",
+        "errorEvents",
+    )
+    return {
+        "byModel": [
+            {"model": model, "mode": mode, **{key: counts[key] for key in fields}}
+            for (model, mode), counts in sorted(groups.items())
+        ],
+        "byMode": {
+            mode: {key: counts[key] for key in fields}
+            for mode, counts in sorted(modes.items())
+        },
+        "continuationNudges": len(nudges),
+        "attributedNudges": attributed_nudges,
+        "errors": {
+            category: {"events": count, "runs": distinct_runs[category]}
+            for category, count in sorted(errors.items())
+        },
+    }
 
 
 def average(values):
@@ -368,8 +496,10 @@ def build_report(db, days, until):
     previous_total, previous_free = intervention_free_proxy(
         db, previous_from, current_from
     )
-    current_corrections = corrections_for_period(db, current_from, to)
-    previous_corrections = corrections_for_period(db, previous_from, current_from)
+    current_corrections, current_nudges = corrections_for_period(db, current_from, to)
+    previous_corrections, previous_nudges = corrections_for_period(
+        db, previous_from, current_from
+    )
     repeated_briefs, review_rounds_beyond_two = delegated_worker_metrics(
         db, current_from, to
     )
@@ -463,13 +593,25 @@ def build_report(db, days, until):
             "Unresolved checks",
             None,
             "checks",
-            "Unavailable: command_execution completion records do not expose a structured check result, so a failed check cannot be distinguished from a later passing check without interpreting private command output.",
+            "Unavailable: command_execution completion records do not expose a structured check result, so a failed check cannot be distinguished from a later passing check without interpreting command output.",
         ),
         metric(
             "Repeated worker briefs",
             repeated_briefs,
             "brief groups",
             "Counts exact repeated delegate_task input.task strings within each thread; only hashes are retained in memory, no brief text is exported; null if delegation input is missing or the dynamic-tool query exceeds 20,000 rows.",
+        ),
+        metric(
+            "Continuation nudges",
+            len(current_nudges),
+            "candidates",
+            "Explicit continue/resume phrases after an assistant reply, from up to 500 recent user messages. Intent is unverified.",
+        ),
+        metric(
+            "Continuation nudges vs prior period",
+            len(current_nudges) - len(previous_nudges),
+            "candidates",
+            "Current window minus the immediately preceding window of equal length.",
         ),
         metric(
             "Review rounds beyond two",
@@ -495,6 +637,12 @@ def build_report(db, days, until):
         )
     return {
         "metrics": metrics,
+        "history": {
+            "current": historical_outcomes(db, current_from, to, current_nudges),
+            "prior": historical_outcomes(
+                db, previous_from, current_from, previous_nudges
+            ),
+        },
         "corrections": [
             {
                 "category": category,
