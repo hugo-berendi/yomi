@@ -9,7 +9,7 @@
   user = config.users.users.${pilot};
   ports = config.yomi.ports;
   stateDir = "/var/lib/broxy";
-  inherit (config.yomi.broxy) takeOver;
+  inherit (config.services.broxy) takeOver;
   apiPort =
     if takeOver
     then ports.cliproxyapi
