@@ -72,6 +72,7 @@ in {
       instance = "127.0.0.1:${toString ports.cliproxyapi-metrics}";
       claudeSessions = "${user.home}/.claude/projects";
       codexSessions = "${user.home}/.codex/sessions";
+      t3Cache = "${user.home}/.t3/userdata/usage-scan-cache-v21.json";
     };
     history.prometheus = {
       enable = true;
