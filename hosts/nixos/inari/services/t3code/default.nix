@@ -17,7 +17,7 @@ in {
     t3code = 8501;
   };
   # }}}
-  imports = [inputs.t3code-nix.nixosModules.default ./android.nix ./vm ./repair.nix ./custom-frontend.nix];
+  imports = [inputs.t3code-nix.nixosModules.default ./android.nix ./repair.nix ./custom-frontend.nix];
   services.t3code = {
     enable = true;
     user = pilot;
@@ -38,10 +38,6 @@ in {
     sopsFile = ../../secrets.yaml;
     owner = pilot;
   };
-  yomi.t3codeVm = {
-    enable = true;
-    toolingPackage = package.testTools;
-  };
   # T3 Code signs users in through Pocket ID (services.t3code.oidc).
   yomi.web.at.t3code = {
     transport = "nginx";
@@ -59,7 +55,6 @@ in {
 
     yomi.persistence.at.state.apps.t3code.directories = [
       "${config.home.homeDirectory}/.t3"
-      "${config.home.homeDirectory}/.local/state/t3code-vm"
     ];
   };
 }

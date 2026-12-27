@@ -13,9 +13,8 @@ from pathlib import Path
 
 
 def main():
-    assert socket.gethostname() == "t3code-vm", (
-        "Run this service test in the managed VM"
-    )
+    if "ID=hako" not in Path("/etc/os-release").read_text().splitlines():
+        raise SystemExit("Run this service test inside Hako")
     command = json.loads(os.environ["RCLONE_TEST_COMMAND"])
     with tempfile.TemporaryDirectory(prefix="obsidian-sync-", dir=".") as temporary:
         root = Path(temporary).resolve()
