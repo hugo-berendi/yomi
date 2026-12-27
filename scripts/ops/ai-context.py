@@ -33,6 +33,8 @@ COMMAND_WORDS = re.compile(
     r"shellcheck|pre-commit|task|cmake|ctest|bash|sh)\b"
 )
 TOKEN = re.compile(r"[a-z0-9][a-z0-9+._/-]*")
+LIFECYCLE = re.compile(r"^(?:deprecated|obsolete|superseded|retired|archived)\b", re.I)
+DIRECTIVE = re.compile(r"^(?:(always|must|do not|must not|never)\s+)(.+?)[.!]?$", re.I)
 STOP_WORDS = {
     "a",
     "an",
@@ -396,18 +398,13 @@ def discover_skills(roots):
     return sorted(skills.values(), key=lambda item: item["name"])
 
 
-def select_skills(skills, task, overrides, limit):
+def select_skills(skills, task, overrides):
     by_name = {skill["name"]: skill for skill in skills}
     missing = sorted(set(overrides) - set(by_name))
     if missing:
         raise ValueError("unknown skill override: " + ", ".join(missing))
     if overrides:
-        return [by_name[name] for name in overrides]
-    words = {
-        word
-        for word in TOKEN.findall(task.lower())
-        if word not in STOP_WORDS and len(word) > 2
-    }
+        return [by_name[name] for name in dict.fromkeys(overrides)]
     generic_terms = {
         "agent",
         "create",
@@ -437,7 +434,10 @@ def select_skills(skills, task, overrides, limit):
         "verify",
         "work",
     }
-    tokens = {token.strip(".") for token in TOKEN.findall(task.lower())}
+    task_tokens = tuple(token.strip(".") for token in TOKEN.findall(task.lower()))
+    tokens = set(task_tokens)
+    words = {word for word in tokens - STOP_WORDS if len(word) > 2}
+    task_phrase = f" {' '.join(task_tokens)} "
     authoring = tokens & {"skill", "skills", "skill.md"} and tokens & {
         "write",
         "create",
@@ -451,12 +451,21 @@ def select_skills(skills, task, overrides, limit):
     for skill in skills:
         name = skill["name"].lower()
         name_terms = set(name.split("-")) - generic_terms
-        description_terms = set(TOKEN.findall(skill["description"].lower()))
+        description_tokens = tuple(
+            token.strip(".") for token in TOKEN.findall(skill["description"].lower())
+        )
+        description_terms = set(description_tokens)
         matches = words & (description_terms - generic_terms)
         exact_name = name in tokens
         if name == "skill-creator" and "skill-authoring" in by_name and not exact_name:
             continue
         score = 2 * len(matches) + 3 * len(words & name_terms)
+        if (
+            matches
+            and len(description_tokens) > 1
+            and f" {' '.join(description_tokens)} " in task_phrase
+        ):
+            score += 3
         if name == "skill-authoring" and authoring:
             score += 8
         if (
@@ -471,10 +480,10 @@ def select_skills(skills, task, overrides, limit):
             continue
         ranked.append((score, skill["name"], skill))
     ranked.sort(key=lambda item: (-item[0], item[1]))
-    return [skill for _, _, skill in ranked[:limit]]
+    return [skill for _, _, skill in ranked]
 
 
-def select_commands(commands, task, limit=32):
+def select_commands(commands, task, overrides, limit=32):
     words = {
         word
         for word in TOKEN.findall(task.lower())
@@ -500,7 +509,7 @@ def select_commands(commands, task, limit=32):
 
     def rank(entry):
         command = entry["command"].lower()
-        searchable = f"{entry['source']} {command} {entry['kind']}"
+        searchable = " ".join([command, entry["kind"], *entry["sources"]]).lower()
         score = len(words & set(TOKEN.findall(searchable)))
         if entry["kind"] == "ci":
             score += 2
@@ -515,8 +524,10 @@ def select_commands(commands, task, limit=32):
     deduplicated = {}
     kind_priority = {"ci": 0, "recipe": 1, "project": 2, "inferred": 3}
     for entry in commands:
-        normalized = re.sub(r"\s+", " ", entry["command"].strip())
-        key = (normalized, str(Path(entry["source"]).parent))
+        normalized = entry["command"].strip()
+        directory = Path(entry["source"]).parent
+        # Workflow paths are evidence, not command working directories.
+        key = (normalized, None if entry["kind"] == "ci" else directory)
         previous = deduplicated.get(key)
         if previous is None:
             deduplicated[key] = {
@@ -525,13 +536,74 @@ def select_commands(commands, task, limit=32):
                 "sources": [entry["source"]],
             }
             continue
-        previous["sources"].append(entry["source"])
+        if entry["source"] not in previous["sources"]:
+            previous["sources"].append(entry["source"])
         if kind_priority.get(entry["kind"], 99) < kind_priority.get(
             previous["kind"], 99
         ):
             previous.update({**entry, "command": normalized})
     unique = list(deduplicated.values())
+    if overrides:
+        requested = dict.fromkeys(command.strip() for command in overrides)
+        missing = requested.keys() - {entry["command"] for entry in unique}
+        if missing:
+            raise ValueError("unknown tool override: " + ", ".join(sorted(missing)))
+        return [
+            entry
+            for command in requested
+            for entry in unique
+            if entry["command"] == command
+        ]
     return sorted(unique, key=rank)[:limit]
+
+
+def audit_lifecycle(agents, skills):
+    findings = []
+    directives = {}
+    descriptions = {}
+    for item in [*agents, *skills]:
+        source = {key: str(item[key]) for key in ("path", "name") if key in item}
+        if "description" in item:
+            selector = tuple(TOKEN.findall(item["description"].casefold()))
+            if selector in descriptions:
+                findings.append(
+                    {
+                        "kind": "overlap",
+                        "left": descriptions[selector],
+                        "right": source,
+                        "description": item["description"],
+                    }
+                )
+            else:
+                descriptions[selector] = source
+
+        in_fence = False
+        for number, line in enumerate(item["content"].splitlines(), 1):
+            stripped = line.strip()
+            if stripped.startswith(("```", "~~~")):
+                in_fence = not in_fence
+                continue
+            if in_fence:
+                continue
+            statement = stripped.lstrip("#*- ").replace("**", "")
+            evidence = {"line": number, "text": stripped[:240]}
+            if LIFECYCLE.match(statement):
+                findings.append(
+                    {"kind": "lifecycle", "source": source, "evidence": evidence}
+                )
+            match = DIRECTIVE.fullmatch(statement)
+            if not match:
+                continue
+            mode, action = match.groups()
+            positive = mode.casefold() in {"always", "must"}
+            normalized = " ".join(action.casefold().split())
+            citation = {**source, **evidence}
+            opposite = directives.get((normalized, not positive))
+            if opposite:
+                left, right = (citation, opposite) if positive else (opposite, citation)
+                findings.append({"kind": "conflict", "left": left, "right": right})
+            directives.setdefault((normalized, positive), citation)
+    return findings
 
 
 def byte_length(value):
@@ -543,90 +615,141 @@ def trim_utf8(text, length):
 
 
 def fit_output(report, max_bytes):
-    def encoded():
-        return json.dumps(report, ensure_ascii=False, indent=2) + "\n"
-
-    arrays = ("skills", "commands", "agents")
+    source_costs = report["source_costs"]
+    hidden_paths = set()
 
     def update_coverage():
-        report["selected_bytes"] = sum(
-            byte_length(item.get("content", item.get("command", "")))
-            for key in arrays
-            for item in report[key]
-        )
+        selected = {}
+        for item in [*report["skills"], *report["agents"]]:
+            selected[item["path"]] = byte_length(item["content"])
+        for tool in report["tools"]:
+            path = tool["source"]
+            selected[path] = selected.get(path, 0) + byte_length(tool["command"])
+        for item in source_costs:
+            path = item["path"]
+            item["selected_bytes"] = min(item["source_bytes"], selected.get(path, 0))
+        report["selected_bytes"] = sum(item["selected_bytes"] for item in source_costs)
         report["coverage_percent"] = (
             round(100 * report["selected_bytes"] / report["full_bytes"], 1)
             if report["full_bytes"]
             else 100.0
         )
+        report["source_costs"] = [
+            item for item in source_costs if item["path"] not in hidden_paths
+        ]
+        if hidden_paths:
+            hidden = [item for item in source_costs if item["path"] in hidden_paths]
+            report["source_costs"].append(
+                {
+                    "path": None,
+                    "sources": len(hidden),
+                    "source_bytes": sum(item["source_bytes"] for item in hidden),
+                    "selected_bytes": sum(item["selected_bytes"] for item in hidden),
+                }
+            )
 
     update_coverage()
-    while byte_length(encoded()) > max_bytes:
+    pretty = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
+    if byte_length(pretty) <= max_bytes:
+        return pretty
+    while True:
+        encoded = json.dumps(report, ensure_ascii=False, separators=(",", ":")) + "\n"
+        over = byte_length(encoded) - max_bytes
+        if over <= 0:
+            return encoded
+        report["output_truncated"] = True
+        unselected = {
+            item["path"] for item in source_costs if item["selected_bytes"] == 0
+        } - hidden_paths
+        if unselected:
+            hidden_paths.update(unselected)
+            update_coverage()
+            continue
+        if report["skill_catalog"]:
+            report["skill_catalog"].pop()
+            continue
+        if report["lifecycle_audit"]:
+            report["lifecycle_audit"].pop()
+            continue
         content_item = next(
-            (item for key in arrays for item in report[key] if item.get("content")),
+            (
+                item
+                for key in ("skills", "agents")
+                for item in reversed(report[key])
+                if item["content"]
+            ),
             None,
         )
         if content_item:
-            over = byte_length(encoded()) - max_bytes
             content_item["content"] = trim_utf8(
                 content_item["content"],
-                max(0, byte_length(content_item["content"]) - over - 32),
+                max(0, byte_length(content_item["content"]) - over - 16),
             )
-            report["output_truncated"] = True
             content_item["truncated"] = True
-            update_coverage()
-            continue
-        removed = False
-        for key in ("commands", "skills", "agents"):
-            if report[key]:
-                report[key].pop()
-                report["output_truncated"] = True
-                removed = True
-                break
-        if not removed:
+        elif report["tools"]:
+            report["tools"].pop()
+        elif report["skills"]:
+            report["skills"].pop()
+        elif report["agents"]:
+            report["agents"].pop()
+        else:
             raise ValueError(
-                f"output limit too small; minimum is {byte_length(encoded())} bytes"
+                f"output limit too small; minimum is {byte_length(encoded)} bytes"
             )
         update_coverage()
-    return encoded()
 
 
-def build_report(root, task, scopes, overrides, roots, skill_limit):
+def build_report(
+    root, task, scopes, skill_overrides, tool_overrides, roots, skill_limit
+):
     root_agents = agent_files(root)
     selected_agents = scoped_agents(root, root_agents, scopes)
     candidates = command_files(root, selected_agents, scopes)
     all_commands = command_entries(root, candidates)
-    commands = select_commands(all_commands, task)
+    tools = select_commands(all_commands, task, tool_overrides)
     skills = discover_skills(roots)
-    selected_skills = select_skills(skills, task, overrides, skill_limit)
-    source_paths = (
-        set(selected_agents) | set(candidates) | {skill["path"] for skill in skills}
+    matching_skills = select_skills(skills, task, skill_overrides)
+    selected_skills = (
+        matching_skills if skill_overrides else matching_skills[:skill_limit]
     )
     agents_output = [
         {"path": str(path.relative_to(root)), "content": read_text(path)}
         for path in selected_agents
     ]
-    skills_output = [
+    skill_catalog = [
         {
             "name": skill["name"],
             "path": str(skill["path"]),
             "description": skill["description"],
-            "content": skill["content"],
         }
-        for skill in selected_skills
+        for skill in matching_skills
+    ]
+    skills_output = [
+        {**entry, "content": skill["content"]}
+        for entry, skill in zip(skill_catalog, selected_skills, strict=False)
+    ]
+    source_paths = {str(path.relative_to(root)): path for path in candidates}
+    source_paths.update((str(skill["path"]), skill["path"]) for skill in skills)
+    source_costs = [
+        {"path": label, "source_bytes": path.stat().st_size}
+        for label, path in sorted(source_paths.items())
     ]
     return {
         "project": str(root),
         "task": task,
         "agents": agents_output,
-        "commands": commands,
+        "commands": tools,
+        "tools": tools,
         "skills": skills_output,
+        "skill_catalog": skill_catalog,
+        "lifecycle_audit": audit_lifecycle(agents_output, matching_skills),
+        "source_costs": source_costs,
         "available": {
             "agents": len(selected_agents),
             "commands": len(all_commands),
             "skills": len(skills),
         },
-        "full_bytes": sum(path.stat().st_size for path in source_paths),
+        "full_bytes": sum(item["source_bytes"] for item in source_costs),
         "selected_bytes": 0,
         "coverage_percent": 0,
         "output_truncated": False,
@@ -637,7 +760,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("project", nargs="?", type=Path, default=Path.cwd())
     parser.add_argument(
-        "--task", default="", help="task text used to select skills by metadata"
+        "--task", default="", help="task text used to select skills and rank tools"
     )
     parser.add_argument(
         "--scope",
@@ -650,6 +773,9 @@ def main(argv=None):
         action="append",
         default=[],
         help="explicit skill-name override; repeatable",
+    )
+    parser.add_argument(
+        "--tool", action="append", default=[], help="exact command override; repeatable"
     )
     parser.add_argument(
         "--skill-root", action="append", default=[], help="local skill root; repeatable"
@@ -668,6 +794,7 @@ def main(argv=None):
             args.task,
             args.scope,
             args.skill,
+            args.tool,
             skill_roots(args.skill_root),
             args.skill_limit,
         )

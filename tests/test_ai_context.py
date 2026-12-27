@@ -134,6 +134,69 @@ class AiContextTests(unittest.TestCase):
         self.assertNotEqual(missing.returncode, 0)
         self.assertIn("unknown skill override", missing.stderr)
 
+    def test_explicit_tool_override_wins_and_unknown_override_fails(self):
+        result = self.run_cli("--tool", "pytest -q")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            [item["command"] for item in json.loads(result.stdout)["tools"]],
+            ["pytest -q"],
+        )
+
+        missing = self.run_cli("--tool", "just absent")
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("unknown tool override", missing.stderr)
+
+    def test_catalog_deduplicates_tools_and_reports_per_source_costs(self):
+        (self.root / ".github/workflows").mkdir(parents=True)
+        (self.root / ".github/workflows/other.yml").write_text(
+            "steps:\n  - run: just check\n", encoding="utf-8"
+        )
+        report = json.loads(self.run_cli("--scope", "src").stdout)
+        check = next(
+            item for item in report["tools"] if item["command"] == "just check"
+        )
+        self.assertEqual(len(check["sources"]), 2)
+        self.assertEqual(report["commands"], report["tools"])
+        self.assertEqual(
+            sum(item["source_bytes"] for item in report["source_costs"]),
+            report["full_bytes"],
+        )
+        self.assertTrue(
+            all("selected_bytes" in item for item in report["source_costs"])
+        )
+
+    def test_lifecycle_audit_cites_markers_and_conflicting_lines(self):
+        (self.root / "AGENTS.md").write_text(
+            "Always run deployment checks.\n", encoding="utf-8"
+        )
+        self.write_skill(
+            "old-deploy",
+            "Deployment checks.",
+            "Deprecated: use deploy-checks instead.\nDo not run deployment checks.\n",
+        )
+        self.write_skill("deploy-checks", "Deployment checks.", "Current guide.")
+        report = json.loads(
+            self.run_cli(
+                "--task", "deployment checks", "--skill-root", str(self.skills)
+            ).stdout
+        )
+        lifecycle = report["lifecycle_audit"]
+        obsolete = next(item for item in lifecycle if item["kind"] == "lifecycle")
+        self.assertEqual(obsolete["source"]["name"], "old-deploy")
+        self.assertEqual(obsolete["evidence"]["line"], 6)
+        conflict = next(item for item in lifecycle if item["kind"] == "conflict")
+        self.assertEqual(conflict["left"]["line"], 1)
+        self.assertEqual(conflict["right"]["line"], 7)
+        overlap = next(item for item in lifecycle if item["kind"] == "overlap")
+        self.assertEqual(
+            {overlap["left"]["name"], overlap["right"]["name"]},
+            {"deploy-checks", "old-deploy"},
+        )
+        self.assertEqual(
+            {item["name"] for item in report["skill_catalog"]},
+            {"deploy-checks", "old-deploy"},
+        )
+
     def test_output_is_bounded_and_reports_byte_coverage(self):
         result = self.run_cli(
             "--task",
@@ -147,6 +210,14 @@ class AiContextTests(unittest.TestCase):
         self.assertLessEqual(len(result.stdout.encode("utf-8")), 1600)
         report = json.loads(result.stdout)
         self.assertGreater(report["full_bytes"], report["selected_bytes"])
+        self.assertEqual(
+            sum(item["source_bytes"] for item in report["source_costs"]),
+            report["full_bytes"],
+        )
+        self.assertEqual(
+            sum(item["selected_bytes"] for item in report["source_costs"]),
+            report["selected_bytes"],
+        )
         self.assertGreaterEqual(report["coverage_percent"], 0)
         self.assertLessEqual(report["coverage_percent"], 100)
 
