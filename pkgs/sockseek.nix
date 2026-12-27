@@ -13,11 +13,11 @@
 # the binary only needs its native dependencies patched in.
 stdenv.mkDerivation rec {
   pname = "sockseek";
-  version = "3.1.0";
+  version = "4.0.0";
 
   src = fetchurl {
     url = "https://github.com/fiso64/sockseek/releases/download/v${version}/sockseek_${version}_linux-x64.tar.gz";
-    hash = "sha256-GkTYt9PDNJetfhz3HIRcFigOIrF+1UncM2WO3mas4mQ=";
+    hash = "sha256-QrbqSDYThhzPC1L63ECQb2oSHJyPVJ0vGGjspnJYkzo=";
   };
 
   sourceRoot = ".";
