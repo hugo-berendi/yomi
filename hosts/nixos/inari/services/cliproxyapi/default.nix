@@ -6,7 +6,7 @@
 }: let
   pilot = config.yomi.pilot.name;
   port = config.yomi.ports.cliproxyapi;
-  legacy = !config.yomi.broxy.takeOver;
+  legacy = !config.services.broxy.takeOver;
   metricsPort =
     if legacy
     then config.yomi.ports.cliproxyapi-metrics
