@@ -34,6 +34,8 @@
     ../tests/test_ai_verify.py
     ../scripts/ops/ai-idle-update.py
     ../tests/test_ai_idle_update.py
+    ../scripts/ops/t3-upgrade-check.py
+    ../tests/test_t3_upgrade_check.py
     ../tests/test_package_repair_request.py
     ../tests/test_t3code_package_repair.py
     ../scripts/ci/request-package-repair.py

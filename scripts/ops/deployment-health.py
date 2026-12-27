@@ -43,7 +43,11 @@ def wait_healthy(checks, timeout, interval):
                 RuntimeError,
                 subprocess.SubprocessError,
             ) as error:
-                failures.append(f"{check['name']} ({type(error).__name__})")
+                # Only checks written to keep secrets out of stderr ask for it.
+                reason = type(error).__name__
+                if check.get("report") and getattr(error, "stderr", None):
+                    reason = error.stderr.decode(errors="replace").strip()
+                failures.append(f"{check['name']} ({reason})")
         if not failures:
             print(
                 "Post-activation checks passed: " + ", ".join(c["name"] for c in checks)

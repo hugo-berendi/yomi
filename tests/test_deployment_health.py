@@ -71,6 +71,18 @@ class DeploymentHealthTests(unittest.TestCase):
             self.assertTrue(health.wait_healthy([{"name": "application"}], 5, 1))
         probe.assert_called_once_with({"name": "application"}, 2)
 
+    def test_reported_failure_carries_the_reason(self):
+        error = health.subprocess.CalledProcessError(1, ["check"], stderr=b"stale\n")
+        for report, expected in ((True, "feature (stale)"), (False, "Error)")):
+            errors = io.StringIO()
+            with (
+                patch.object(health, "probe", side_effect=error),
+                patch.object(health.time, "monotonic", side_effect=[0, 1, 6]),
+                patch.object(health.sys, "stderr", errors),
+            ):
+                health.wait_healthy([{"name": "feature", "report": report}], 5, 1)
+            self.assertIn(expected, errors.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

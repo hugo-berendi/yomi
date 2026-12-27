@@ -4,7 +4,29 @@
   pkgs,
   ...
 }: let
-  checks = pkgs.writeText "inari-deployment-checks.json" (builtins.toJSON [
+  # {{{ T3 Code
+  # A user unit of the pilot's, so the upgrade's own success says nothing about it.
+  t3Unit = config.systemd.user.services.t3code-web;
+  t3Url = "http://127.0.0.1:${toString config.yomi.ports.t3code}";
+  t3Check = name: feature: arguments: {
+    name = "T3 Code ${name}";
+    command = ["${pkgs.python3}/bin/python3" "${../../../scripts/ops/t3-upgrade-check.py}" feature] ++ arguments;
+    report = true;
+  };
+  t3Checks = lib.optionals config.services.t3code.enable [
+    {
+      name = "T3 Code HTTP";
+      url = "${t3Url}/";
+    }
+    (t3Check "packaged version" "version" ["--url" t3Url "--version" config.services.t3code.package.version])
+    (t3Check "running build" "build" ["--exec-start" t3Unit.serviceConfig.ExecStart])
+    (t3Check "memory tools" "memory" [])
+    (t3Check "agent performance route" "dashboard" ["--url" t3Url])
+    (t3Check "patched web client" "client" ["--url" t3Url])
+    (t3Check "local unit override" "override" ["--home" config.users.users.${config.yomi.pilot.name}.home])
+  ];
+  # }}}
+  hostChecks = [
     {
       name = "nginx service";
       command = ["${config.systemd.package}/bin/systemctl" "is-active" "nginx.service"];
@@ -34,7 +56,8 @@
       name = "nginx HTTPS route";
       command = ["${lib.getExe pkgs.curl}" "--silent" "--show-error" "--fail" "--noproxy" "*" "--max-time" "5" "--resolve" "${config.yomi.web.at.grafana.host}:443:127.0.0.1" "${config.yomi.web.at.grafana.url}/api/health"];
     }
-  ]);
+  ];
+  checks = pkgs.writeText "inari-deployment-checks.json" (builtins.toJSON (hostChecks ++ t3Checks));
   readiness = pkgs.writeShellScript "inari-deployment-health" ''
     exec ${pkgs.python3}/bin/python3 ${../../../scripts/ops/deployment-health.py} ${checks}
   '';
