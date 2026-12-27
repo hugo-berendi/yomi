@@ -272,6 +272,9 @@ def proposals(report):
     return actions[:3]
 
 
+OUTCOMES = ("accepted", "corrected", "nudged", "reopened", "failed", "unknown")
+
+
 def render(report):
     def show(value):
         return "unavailable" if value is None else str(value)
@@ -315,6 +318,27 @@ def render(report):
             )
     else:
         lines.append("Run attribution unavailable in this projection.")
+    outcomes = report.get("outcomes")
+    if outcomes:
+
+        def tally(row):
+            return ", ".join(f"{row[key]} {key}" for key in OUTCOMES)
+
+        lines.append(
+            f"Request outcomes (next user message) · {outcomes['requests']} requests: "
+            f"{tally(outcomes)}. {outcomes['unknownWithoutFollowUp']} of the unknown "
+            "have no follow-up yet."
+        )
+        lines.extend(
+            f"Outcomes {mode} ({row['requests']}): {tally(row)}."
+            for mode, row in outcomes["byMode"].items()
+        )
+        lines.extend(
+            f"Outcomes {row['model']} {row['mode']} ({row['requests']}): {tally(row)}."
+            for row in sorted(outcomes["byModel"], key=lambda r: -r["requests"])[:6]
+        )
+    else:
+        lines.append("Request outcomes unavailable in this projection.")
     lines.extend(
         [
             "Tool activity · "
@@ -396,6 +420,9 @@ def main():
     command = [sys.executable, "-I", "-B", str(feedback), "--days", str(args.days)]
     if args.database is not None:
         command.extend(["--database", str(args.database)])
+    publishing = not (args.json or args.text)
+    if publishing:
+        command.append("--candidates")
     until = datetime.now(timezone.utc)
     report = json.loads(subprocess.check_output(command))
     snapshot = {
@@ -405,6 +432,7 @@ def main():
         "metrics": report["metrics"],
         "corrections": report["corrections"],
         "history": report["history"],
+        "outcomes": report["outcomes"],
     }
     enrich(snapshot, args.results, state / "ai-tasks/tasks.json", until)
     snapshot["proposals"] = proposals(snapshot)
@@ -414,6 +442,16 @@ def main():
         print(json.dumps(snapshot, allow_nan=False))
     else:
         print(publish(snapshot, state))
+        write_private(
+            state / "correction-candidates.json",
+            json.dumps(
+                {
+                    "generatedAt": snapshot["generatedAt"],
+                    "days": args.days,
+                    "recurring": report["candidates"],
+                }
+            ),
+        )
 
 
 if __name__ == "__main__":

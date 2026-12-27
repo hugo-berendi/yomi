@@ -1,7 +1,13 @@
 import json
+import os
 import runpy
+import sqlite3
+import stat
+import subprocess
+import sys
 import tempfile
 import unittest
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -209,3 +215,63 @@ class InsightsTest(unittest.TestCase):
             ),
             [],
         )
+
+    def test_publishing_writes_private_candidates_and_shows_unknown(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            database = root / "t3.sqlite"
+            with closing(sqlite3.connect(database)) as db, db:
+                db.executescript("""
+                    CREATE TABLE orchestration_v2_projection_threads (
+                        thread_id TEXT, deleted_at TEXT, payload_json TEXT);
+                    CREATE TABLE orchestration_v2_projection_turn_items (
+                        thread_id TEXT, ordinal INTEGER, type TEXT, status TEXT,
+                        payload_json TEXT, updated_at TEXT, provider_turn_id TEXT,
+                        run_id TEXT);
+                    CREATE TABLE orchestration_v2_projection_runs (
+                        run_id TEXT, thread_id TEXT, ordinal INTEGER, status TEXT,
+                        payload_json TEXT, completed_at TEXT);
+                    CREATE TABLE orchestration_v2_projection_subagents (
+                        thread_id TEXT, run_id TEXT, child_thread_id TEXT,
+                        started_at TEXT);
+                    INSERT INTO orchestration_v2_projection_threads
+                        VALUES ('t', NULL, '{}');
+                """)
+                now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+                for n, text in enumerate(("do it", "wrong one", "still wrong")):
+                    db.execute(
+                        "INSERT INTO orchestration_v2_projection_runs "
+                        "VALUES (?, 't', ?, 'completed', '{}', ?)",
+                        (f"r{n}", n + 1, now),
+                    )
+                    db.execute(
+                        "INSERT INTO orchestration_v2_projection_turn_items "
+                        "VALUES ('t', ?, 'user_message', 'completed', ?, ?, NULL, ?)",
+                        (
+                            n,
+                            json.dumps({"createdBy": "user", "text": text}),
+                            now,
+                            f"r{n}",
+                        ),
+                    )
+            script = Path(__file__).parents[1] / "scripts/ops/ai-insights.py"
+            subprocess.run(
+                [
+                    sys.executable,
+                    str(script),
+                    "--database",
+                    str(database),
+                    "--results",
+                    str(root / "none"),
+                ],
+                env={**os.environ, "XDG_STATE_HOME": str(root)},
+                check=True,
+                capture_output=True,
+            )
+            candidates = root / "yomi/correction-candidates.json"
+            self.assertEqual(stat.S_IMODE(candidates.stat().st_mode), 0o600)
+            self.assertNotIn("wrong one", candidates.read_text())
+            snapshot = json.loads((root / "yomi/insights.json").read_text())
+            self.assertNotIn("candidates", snapshot)
+            self.assertEqual(snapshot["outcomes"]["unknown"], 1)
+            self.assertIn("1 unknown", (root / "yomi/insights.txt").read_text())

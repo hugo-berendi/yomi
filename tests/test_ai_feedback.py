@@ -26,7 +26,7 @@ class FeedbackTest(unittest.TestCase):
         self.addCleanup(self.db.close)
         self.db.executescript("""
             CREATE TABLE orchestration_v2_projection_threads (
-                thread_id TEXT PRIMARY KEY, deleted_at TEXT
+                thread_id TEXT PRIMARY KEY, deleted_at TEXT, payload_json TEXT
             );
             CREATE TABLE orchestration_v2_projection_turn_items (
                 thread_id TEXT, ordinal INTEGER, type TEXT, status TEXT,
@@ -40,7 +40,7 @@ class FeedbackTest(unittest.TestCase):
                 runtime_request_id TEXT, thread_id TEXT, provider_turn_id TEXT,
                 kind TEXT, status TEXT, created_at TEXT, resolved_at TEXT
             );
-            INSERT INTO orchestration_v2_projection_threads VALUES
+            INSERT INTO orchestration_v2_projection_threads (thread_id, deleted_at) VALUES
                 ('private-thread-current', NULL), ('private-thread-prior', NULL),
                 ('deleted-thread', '2026-12-25');
         """)
@@ -128,7 +128,8 @@ class FeedbackTest(unittest.TestCase):
             "mcp__filesystem",
         ):
             self.assertNotIn(secret, serialized)
-        self.assertEqual(set(report), {"metrics", "corrections", "history"})
+        self.assertEqual(set(report), {"metrics", "corrections", "history", "outcomes"})
+        self.assertIsNone(report["outcomes"])
         self.assertEqual(report["history"], {"current": None, "prior": None})
         for metric in report["metrics"]:
             self.assertEqual(set(metric), {"label", "value", "unit", "note"})
@@ -306,12 +307,13 @@ class FeedbackTest(unittest.TestCase):
         self.db.executescript("""
             CREATE TABLE orchestration_v2_projection_runs (
                 run_id TEXT, thread_id TEXT, status TEXT, completed_at TEXT,
-                payload_json TEXT
+                payload_json TEXT, ordinal INTEGER
             );
             CREATE TABLE orchestration_v2_projection_subagents (
                 run_id TEXT, thread_id TEXT, child_thread_id TEXT, started_at TEXT
             );
-            INSERT INTO orchestration_v2_projection_threads VALUES ('private-worker', NULL);
+            INSERT INTO orchestration_v2_projection_threads VALUES
+                ('private-worker', NULL, NULL);
             INSERT INTO orchestration_v2_projection_subagents VALUES
                 ('swarm', 'private-thread-current', 'private-worker', '2026-12-22');
         """)
@@ -325,7 +327,9 @@ class FeedbackTest(unittest.TestCase):
             ("unknown", lead, "completed", "2026-12-22", "/private/model"),
         ):
             self.db.execute(
-                "INSERT INTO orchestration_v2_projection_runs VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO orchestration_v2_projection_runs "
+                "(run_id, thread_id, status, completed_at, payload_json) "
+                "VALUES (?, ?, ?, ?, ?)",
                 (
                     run,
                     thread,
@@ -378,6 +382,118 @@ class FeedbackTest(unittest.TestCase):
         self.assertEqual(by_model["claude-opus-5-6"]["mode"], "swarm")
         self.assertIn("unknown", by_model)
         self.assertNotIn("private", json.dumps(report).lower())
+
+    def outcome_tables(self):
+        self.db.executescript("""
+            CREATE TABLE orchestration_v2_projection_runs (
+                run_id TEXT, thread_id TEXT, ordinal INTEGER, status TEXT,
+                payload_json TEXT, completed_at TEXT
+            );
+            CREATE TABLE orchestration_v2_projection_subagents (
+                thread_id TEXT, run_id TEXT, child_thread_id TEXT, started_at TEXT
+            );
+        """)
+
+    def request(self, thread, text, status="completed", reply="Fertig.", **extra):
+        """A user message, its run and the agent's answer."""
+        run = f"run-{self.ordinal}"
+        self.db.execute(
+            "INSERT INTO orchestration_v2_projection_runs VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                run,
+                thread,
+                self.ordinal,
+                status,
+                json.dumps({"modelSelection": {"model": "claude-opus-5-6"}}),
+                "2026-12-22",
+            ),
+        )
+        payload = {"createdBy": "user", "text": text, **extra}
+        self.item(thread, "user_message", payload, run=run)
+        self.item(thread, "assistant_message", {"text": reply}, run=run)
+        return run
+
+    def test_outcomes_follow_the_next_user_message(self):
+        self.outcome_tables()
+        thread = "private-thread-current"
+        first = self.request(thread, "Add the secret widget")
+        self.db.execute(
+            "INSERT INTO orchestration_v2_projection_subagents VALUES (?, ?, 'c', '')",
+            (thread, first),
+        )
+        self.request(thread, "Das geht immer noch nicht")  # reopened the first
+        self.request(thread, "Nein, falsch. Nimm das andere", reply="Ich schaue.")
+        self.request(thread, "continue")  # nudged
+        self.request(thread, "danke, passt")  # accepted the previous one
+        self.item(thread, "user_message", {"createdBy": "agent", "text": "wrong"})
+        self.item(thread, "user_message", {"createdBy": "user", "text": "/compact"})
+        self.request("private-thread-prior", "Build it", status="failed")
+
+        report = self.build()
+        outcomes = report["outcomes"]
+        expected = {
+            "requests": 6,
+            "accepted": 1,
+            "corrected": 1,
+            "nudged": 1,
+            "reopened": 1,
+            "failed": 1,
+            "unknown": 1,
+        }
+        self.assertEqual({key: outcomes[key] for key in expected}, expected)
+        self.assertEqual(outcomes["unknownWithoutFollowUp"], 1)
+        self.assertEqual(outcomes["byMode"]["swarm"]["reopened"], 1)
+        self.assertEqual(outcomes["byMode"]["solo"]["requests"], 5)
+        self.assertEqual(
+            {row["model"] for row in outcomes["byModel"]}, {"claude-opus-5-6"}
+        )
+        serialized = json.dumps(report)
+        for secret in ("secret widget", "private-thread", "falsch"):
+            self.assertNotIn(secret, serialized)
+        self.assertNotIn("candidates", report)
+
+    def test_follow_up_judgement_claims_no_more_than_the_words(self):
+        for text, outcome in (
+            ("Still broken", "reopened"),
+            ("Es funktioniert immer noch nicht", "reopened"),
+            ("Why did you close it?", "corrected"),
+            ("Du sollst das selber machen", "corrected"),
+            ("Warum hörst du immer auf?", "nudged"),
+            ("?", "nudged"),
+            ("![shot](t3-context://x) Weiter", "nudged"),
+            ("Looks good, merge it", "accepted"),
+            ("Also setup a backup", "accepted"),
+            ("Make sure it still updates automatically", "unknown"),
+            ("Also nur zur Info: maximal 1200", "unknown"),
+            ("Läuft alles?", "unknown"),
+            ("Where is the config?", "unknown"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(feedback.judge(text, claimed=True)[0], outcome)
+        self.assertEqual(feedback.judge("Still broken", False)[0], "corrected")
+
+    def test_failed_run_that_was_resumed_is_judged_by_the_follow_up(self):
+        self.outcome_tables()
+        self.request("private-thread-current", "Build it", status="failed")
+        self.request("private-thread-current", "thanks")
+        outcomes = self.build()["outcomes"]
+        self.assertEqual((outcomes["failed"], outcomes["accepted"]), (0, 1))
+
+    def test_candidates_point_at_recurring_corrections_without_text(self):
+        self.outcome_tables()
+        for text in ("Build the secret", "wrong file", "that is wrong too"):
+            self.request("private-thread-current", text)
+        self.db.commit()
+        report = feedback.build_report(
+            self.db,
+            days=7,
+            until=datetime(2026, 12, 26, tzinfo=timezone.utc),
+            candidates=True,
+        )
+        (found,) = report["candidates"]
+        self.assertEqual((found["category"], found["count"]), ("rejected", 2))
+        self.assertEqual(set(found["occurrences"][0]), {"threadId", "runOrdinal"})
+        self.assertNotIn("secret", json.dumps(report["candidates"]))
 
 
 if __name__ == "__main__":

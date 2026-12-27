@@ -254,6 +254,110 @@ class RouteTests(unittest.TestCase):
         (self.root / route.SOL / "exclude-from-routing").touch()
         self.assertEqual(advice()[1], [])
 
+    def add_quota(self, *rows):
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.executemany("INSERT INTO quota VALUES (?,?,?,?,?,?)", rows)
+
+    def test_quota_state_tells_live_stale_and_unavailable_apart(self):
+        now = self.now
+        missing = route.quota_state(self.root / "absent.db", now)
+        self.assertEqual(missing["quota_status"], "unavailable")
+        self.assertIsNone(missing["quota_sample_age_seconds"])
+        self.assertEqual(
+            route.quota_state(self.database, now)["quota_status"], "unavailable"
+        )
+        self.add_quota((now - 2000, "codex", "a", "5h", 10, now + 10**7))
+        self.assertEqual(route.quota_state(self.database, now)["quota_status"], "live")
+        old = route.quota_state(self.database, now + route.QUOTA_MAX_AGE_MS)
+        self.assertEqual(old["quota_status"], "stale")
+        self.assertEqual(old["quota_sample_age_seconds"], 902)
+        self.assertIsNone(old["next_capacity"])
+
+    def test_reset_time_waits_for_every_exhausted_window_of_the_first_account(self):
+        now = self.now
+        self.add_quota(
+            (now, "codex", "a", "5h", 100, now + 60_000),
+            (now, "codex", "a", "7d", 100, now + 120_000),
+            (now, "codex", "b", "5h", 100, now + 300_000),
+            (now, "codex", "b", "7d", 40, now + 900_000),
+            (now, "claude", "c", "5h", 100, now + 90_000),
+            (now, "claude", "c", "7d", 10, now + 900_000),
+        )
+        state = route.quota_state(self.database, now)
+        self.assertEqual(state["next_capacity"]["provider"], "claude")
+        self.assertEqual(state["exhausted_until"]["codex"], "1970-01-01T02:48:40+00:00")
+        self.add_quota((now, "claude", "d", "5h", 0, None))
+        self.assertNotIn(
+            "claude", route.quota_state(self.database, now)["exhausted_until"]
+        )
+
+    def test_unused_window_without_reset_counts_as_headroom(self):
+        now = self.now
+        self.add_quota(
+            (now, "claude", "a", "5h", 0, None),
+            (now, "claude", "a", "7d", 20, now + 500),
+        )
+        self.assertEqual(route.quota_snapshot(self.database, now), {"claude": 80})
+
+    def test_split_advice(self):
+        def advise(parts=4, dependent=False, shared=False, quota=None, history=None):
+            found = route.split_advice(
+                parts, dependent, shared, {} if quota is None else quota, history
+            )
+            return found["advice"], found["workers"]
+
+        ample = {"codex": 0, "claude": 80}
+        self.assertEqual(advise(quota=ample), ("swarm", 4))
+        self.assertEqual(advise(dependent=True, quota=ample), ("solo", 1))
+        self.assertEqual(advise(shared=True, quota=ample), ("solo", 1))
+        self.assertEqual(advise(parts=1, quota=ample), ("solo", 1))
+        self.assertEqual(advise(parts=None, quota=ample), ("solo", 1))
+        self.assertEqual(advise(quota={"codex": 5, "claude": 8}), ("solo", 1))
+        self.assertEqual(advise(quota={"claude": 25}), ("swarm", 2))
+        self.assertEqual(advise(), ("swarm", 2))
+        flaky = {"runs": 20, "failed": 8}
+        self.assertEqual(advise(quota=ample, history=flaky), ("swarm", 2))
+
+    def test_worker_history_counts_only_delegated_runs(self):
+        t3 = self.root / "t3.sqlite"
+        with closing(sqlite3.connect(t3)) as db, db:
+            db.executescript("""
+                CREATE TABLE orchestration_v2_projection_subagents(
+                  child_thread_id TEXT, started_at TEXT);
+                CREATE TABLE orchestration_v2_projection_runs(
+                  thread_id TEXT, status TEXT);
+                INSERT INTO orchestration_v2_projection_subagents VALUES
+                  ('a', '1970-01-01T02:00:00.000Z'), ('b', '1970-01-01T02:00:00.000Z');
+                INSERT INTO orchestration_v2_projection_runs VALUES
+                  ('a', 'completed'), ('b', 'failed'), ('root', 'failed');
+            """)
+        self.assertEqual(route.worker_history(t3, self.now), {"runs": 2, "failed": 1})
+        self.assertIsNone(route.worker_history(self.root / "absent", self.now))
+
+    def test_explicit_model_wins_over_split_advice(self):
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPT),
+                "--model",
+                "my-model",
+                "--parts",
+                "3",
+                "--shared-files",
+                "--quota-db",
+                str(self.root / "absent.db"),
+                "--t3-db",
+                str(self.root / "absent.sqlite"),
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        advice = json.loads(result.stdout)
+        self.assertEqual(advice["model"], "my-model")
+        self.assertEqual(advice["split"]["advice"], "solo")
+        self.assertEqual(advice["quota_status"], "unavailable")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -7,6 +7,7 @@ import sqlite3
 import time
 from collections import defaultdict
 from contextlib import closing
+from datetime import datetime, timedelta, timezone
 from itertools import product
 from pathlib import Path
 from statistics import mean
@@ -21,6 +22,11 @@ WINDOWS = {"5h", "7d"}
 MODEL_WINDOWS = {"claude-opus": "7d-opus", "claude-sonnet": "7d-sonnet"}
 QUOTA_MAX_AGE_MS = 15 * 60 * 1000
 MIN_CASE_SAMPLES = 3
+LOW_HEADROOM = 10
+SCARCE_HEADROOM = 30
+MAX_WORKERS = 4
+MIN_WORKER_RUNS = 10
+HIGH_WORKER_FAILURE = 0.25
 CATEGORY_ROLES = {
     "agents": "implement",
     "autonomy": "implement",
@@ -34,12 +40,21 @@ CATEGORY_ROLES = {
 }
 
 
-def quota_snapshot(database, now):
-    """Report provider and model headroom using the best complete account."""
-    grouped = defaultdict(dict)
+def usable_sample(used, resets, sampled, now):
+    """Accept a fresh sample; an unused window has no reset time yet."""
+    return (
+        sampled >= now - QUOTA_MAX_AGE_MS
+        and isinstance(used, (int, float))
+        and 0 <= used <= 100
+        and (resets > now if isinstance(resets, int) else resets is None and used == 0)
+    )
+
+
+def quota_rows(database, now):
+    """Latest sample per account window, or None when the database is unreadable."""
     try:
         with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
-            rows = db.execute(
+            return db.execute(
                 """
                 SELECT provider, account, kind, used_percent, resets_ms, time_ms
                 FROM (
@@ -53,19 +68,59 @@ def quota_snapshot(database, now):
                 ) WHERE latest = 1
                 """,
                 (now,),
-            )
-            for provider, account, kind, used, resets, sampled in rows:
-                windows = grouped[provider].setdefault(account, {})
-                if (
-                    sampled >= now - QUOTA_MAX_AGE_MS
-                    and isinstance(resets, int)
-                    and resets > now
-                    and isinstance(used, (int, float))
-                    and 0 <= used <= 100
-                ):
-                    windows[kind] = 100 - used
+            ).fetchall()
     except sqlite3.Error:
-        return {}
+        return None
+
+
+def quota_state(database, now):
+    """Say whether headroom is measured, outdated or missing, and when it returns."""
+    rows = quota_rows(database, now)
+    if not rows:
+        return {
+            "quota_status": "unavailable",
+            "quota_sample_age_seconds": None,
+            "exhausted_until": {},
+            "next_capacity": None,
+        }
+    age = max(0, now - max(row[5] for row in rows))
+    accounts = defaultdict(lambda: defaultdict(list))
+    for provider, account, _kind, used, resets, sampled in rows:
+        blocked = accounts[provider][account]
+        if not usable_sample(used, resets, sampled, now):
+            blocked.append(None)
+        elif used >= 100 and _kind in WINDOWS:
+            blocked.append(resets)
+    returns = {}
+    for provider, values in accounts.items():
+        # An account is back once all its exhausted windows reset. One with
+        # headroom, or unknown state, keeps the provider out of this list.
+        if all(blocked and None not in blocked for blocked in values.values()):
+            returns[provider] = min(max(blocked) for blocked in values.values())
+    stamps = {
+        provider: datetime.fromtimestamp(value / 1000, timezone.utc).isoformat(
+            timespec="seconds"
+        )
+        for provider, value in sorted(returns.items())
+    }
+    first = min(returns, key=returns.get, default=None)
+    return {
+        "quota_status": "live" if age <= QUOTA_MAX_AGE_MS else "stale",
+        "quota_sample_age_seconds": age // 1000,
+        "exhausted_until": stamps,
+        "next_capacity": {"provider": first, "at": stamps[first]} if first else None,
+    }
+
+
+def quota_snapshot(database, now):
+    """Report provider and model headroom using the best complete account."""
+    grouped = defaultdict(dict)
+    for provider, account, kind, used, resets, sampled in (
+        quota_rows(database, now) or []
+    ):
+        windows = grouped[provider].setdefault(account, {})
+        if usable_sample(used, resets, sampled, now):
+            windows[kind] = 100 - used
 
     report = {}
     for provider, accounts in grouped.items():
@@ -124,7 +179,7 @@ def available_advice(
     candidates.extend(m for m in role_fit if m in available and m not in candidates)
     for model in candidates:
         capacity = headroom(model)
-        if capacity is None or capacity > 10:
+        if capacity is None or capacity > LOW_HEADROOM:
             note = (
                 "quota unknown"
                 if capacity is None
@@ -373,6 +428,68 @@ def inferred_role(case_ids, case_directory):
     return "implement", "default role; no known case category"
 
 
+def worker_history(database, now):
+    """Terminal and failed delegated runs of the last 14 days."""
+    since = datetime.fromtimestamp(now / 1000, timezone.utc) - timedelta(days=14)
+    try:
+        with closing(
+            sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=5)
+        ) as db:
+            total, failed = db.execute(
+                """
+                SELECT count(*), coalesce(sum(r.status = 'failed'), 0)
+                FROM orchestration_v2_projection_subagents s
+                JOIN orchestration_v2_projection_runs r
+                  ON r.thread_id = s.child_thread_id
+                WHERE s.started_at >= ?
+                  AND r.status IN ('completed', 'failed', 'interrupted')
+                """,
+                (since.strftime("%Y-%m-%dT%H:%M:%S"),),
+            ).fetchone()
+    except sqlite3.Error:
+        return None
+    return {"runs": total, "failed": failed}
+
+
+def split_advice(parts, dependent, shared_files, quota, history):
+    """Advise solo or swarm. The caller decides."""
+
+    def solo(reason):
+        return {"advice": "solo", "workers": 1, "reason": reason}
+
+    if dependent or shared_files:
+        return solo("the parts depend on each other or share files")
+    if parts is None:
+        return solo("number of independent parts not given")
+    if parts < 2:
+        return solo("there is only one part")
+    known = [quota[name] for name in ("codex", "claude") if name in quota]
+    best = max(known, default=None)
+    if best is not None and best <= LOW_HEADROOM:
+        return solo(f"quota is low: at most {best}% headroom observed")
+    workers = min(parts, MAX_WORKERS)
+    notes = [f"{parts} independent parts"]
+    if best is None:
+        workers = min(workers, 2)
+        notes.append("headroom unknown, so at most 2 workers")
+    elif best <= SCARCE_HEADROOM:
+        workers = min(workers, 2)
+        notes.append(f"only {best}% headroom, so at most 2 workers")
+    if history and history["runs"] >= MIN_WORKER_RUNS:
+        rate = history["failed"] / history["runs"]
+        notes.append(f"{history['failed']}/{history['runs']} recent worker runs failed")
+        if rate >= HIGH_WORKER_FAILURE:
+            workers = min(workers, 2)
+    return {"advice": "swarm", "workers": workers, "reason": "; ".join(notes)}
+
+
+def positive(value):
+    count = int(value)
+    if count < 1:
+        raise argparse.ArgumentTypeError("expected at least one part")
+    return count
+
+
 def nonnegative(value):
     count = int(value)
     if count < 0:
@@ -413,7 +530,19 @@ def main():
     parser.add_argument(
         "--quota-db",
         type=Path,
-        default=Path.home() / ".local/state/broxy-pilot/broxy.db",
+        default=Path("/var/lib/broxy/broxy.db"),
+    )
+    parser.add_argument(
+        "--parts", type=positive, help="number of independent parts of the task"
+    )
+    parser.add_argument(
+        "--dependent", action="store_true", help="parts depend on each other"
+    )
+    parser.add_argument(
+        "--shared-files", action="store_true", help="parts edit the same files"
+    )
+    parser.add_argument(
+        "--t3-db", type=Path, default=Path.home() / ".t3/userdata/statev2.sqlite"
     )
     parser.add_argument(
         "--eval-dir",
@@ -421,7 +550,26 @@ def main():
         default=Path(__file__).resolve().parents[2] / "evals/agent-behaviour/var",
     )
     args = parser.parse_args()
+    now = time.time_ns() // 1_000_000
+    database = args.quota_db.expanduser().resolve()
+    splitting = args.parts is not None or args.dependent or args.shared_files
+
+    def split(quota):
+        if not splitting:
+            return {}
+        history = worker_history(args.t3_db.expanduser().resolve(), now)
+        return {
+            "split": split_advice(
+                args.parts, args.dependent, args.shared_files, quota, history
+            )
+        }
+
     if args.model is not None:
+        extra = (
+            {**quota_state(database, now), **split(quota_snapshot(database, now))}
+            if splitting
+            else {}
+        )
         print(
             json.dumps(
                 {
@@ -434,6 +582,7 @@ def main():
                         if args.available
                         else "unchecked"
                     ),
+                    **extra,
                 },
                 indent=2,
             )
@@ -443,9 +592,7 @@ def main():
         parser.error(
             "provide a live --available model allowlist or an explicit --model"
         )
-    quota = quota_snapshot(
-        args.quota_db.expanduser().resolve(), time.time_ns() // 1_000_000
-    )
+    quota = quota_snapshot(database, now)
     role, role_source = (
         (args.role, "explicit role")
         if args.role
@@ -469,6 +616,8 @@ def main():
                 "reason": reason,
                 "role": role,
                 "role_source": role_source,
+                **quota_state(database, now),
+                **split(quota),
                 "provider_headroom_percent": {
                     p: quota.get(p) for p in ("codex", "claude")
                 },

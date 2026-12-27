@@ -15,10 +15,12 @@ roles. Honor requested models and effort. Report unavailable choices.
 For long tasks that need a checkpoint, use ~/projects/yomi/scripts/ops/ai-task.py
 to reserve distinct paths and track pending checks. Use preflight before
 fan-out. After interruption, check partial work and live jobs before recovery.
-Retry only known transient failures with no effect. For advice, pass ai-route.py
-live --available IDs and matching --case IDs. Explicit choices take priority.
+Retry only known transient failures with no effect. For advice on model and
+split, run ai-route.py --role ROLE --parts N with one --available per live
+model ID. It reads current quota. Explicit choices take priority.
 
 Give workers a scope and acceptance check. Preserve permissions and omit secrets.
-Avoid nested or duplicate work. Review pinned diffs independently against the brief.
+Avoid nested or duplicate work. Give reviewers the original
+request, constraints and a pinned diff, without your explanation or verdict.
 Verify findings and stop when no concrete risk remains. Separate access and
 quota failures from capability gaps. The lead verifies the integrated result.

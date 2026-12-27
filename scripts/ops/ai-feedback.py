@@ -15,6 +15,7 @@ from pathlib import Path
 MAX_TOOL_CALLS_PER_PERIOD = 20_000
 MAX_CANDIDATES_PER_PERIOD = 500
 MAX_CONTEXT_ITEMS = 12
+MAX_REQUESTS = 5_000
 REPEAT_WINDOW = timedelta(minutes=30)
 
 AUDIT_PATH = Path(__file__).with_name("ai-audit.py")
@@ -473,6 +474,224 @@ def historical_outcomes(db, start, end, nudges):
     }
 
 
+OUTCOMES = ("accepted", "corrected", "nudged", "reopened", "failed", "unknown")
+# Session controls and answers to the agent's own questions judge nothing.
+CONTROL = re.compile(r"^/(?:compact|clear|model|goal (?:clear|resume|pause))\b")
+PERSISTS = re.compile(
+    r"^still\b|\bstill (?:not|no\b|broken|wrong|fail\w*|doesn|does not|can['’]?t|cannot|"
+    r"the same|happen\w*|see\w*|show\w*|get\w*)|immer noch|\bschon wieder\b|"
+    r"\bbroken again\b|\bsame (?:error|problem|issue)\b|"
+    r"(?:geht|funktioniert|klappt|läuft|lädt)\w* (?:\w+ ){0,2}(?:nicht|ned|nich)\b|"
+    r"\b(?:does(?:n['’]?t| not)|not) (?:work|load)",
+    re.IGNORECASE,
+)
+CLAIMED = re.compile(
+    r"\b(?:done|fixed|finished|complete[d]?|deployed|merged|committed|pushed|works now|"
+    r"fertig|erledigt|behoben|gefixt|umgesetzt|funktioniert|committet|gepusht|gemergt)\b",
+    re.IGNORECASE,
+)
+SIGNALS = (
+    (
+        "nudged",
+        "nudge",
+        r"^(?:please )?(?:continue|keep going|go on|proceed)\b|"
+        r"^(?:mach(?:e)? )?weiter(?:machen)?\b|^[?.! ]*\?[?.! ]*$|^\.+$|"
+        r"\bmach (?:\w+ ){0,2}weiter\b|\bhör(?:st|e)? (?:\w+ ){0,3}auf\b|"
+        r"\bnicht aufhören\b|\bdon['’]?t stop\b|\bwhy (?:did|do) you (?:keep )?stop|"
+        r"\bare you (?:done|finished)\b|\bbist du (?:schon )?fertig\b|"
+        r"\bist (?:\w+ ){0,3}(?:schon )?fertig\?|\bany (?:progress|update)\b|"
+        r"\bwie (?:läuft|weit)",
+    ),
+    (
+        "corrected",
+        "rejected",
+        r"^(?:no+|nope|nah|nein|ne|nono)\b(?! (?:problem|worries|rush))|"
+        r"\b(?:falsch|wrong)\b|\bnot what i\b|\bi meant\b|\bich meinte\b|"
+        r"\bmeinte ich\b|\binstead\b|\bstattdessen\b|\bwtf\b|\bcooked\b|"
+        r"\bi (?:don['’]?t|do not) like\b|\bkein fan\b|\bgefällt mir nicht\b|"
+        r"\bwhy (?:did|does) (?:you|it)\b|\b(?:warum|wieso) (?:hast|steht|ist|zeigt)\b|"
+        r"\bich hab(?:e)? (?:doch )?gesagt\b|\byou should(?:n['’]?t| not)\b|"
+        r"\bdu (?:sollst|solltest|hast (?:doch|immer))\b|\brevert\b|\bundo\b|"
+        r"\brückgängig\b|\b(?:entfern\w*|nimm) (?:\S+ ){0,3}wieder\b",
+    ),
+    (
+        "accepted",
+        "acknowledged",
+        r"^(?:thanks|thank you|thx|danke|perfe[ck]t|great|super|nice|awesome|geil|top|"
+        r"passt|sieht gut aus|looks good|lgtm|ok(?:ay)?|yes|yep|yeah|ja|jo|jup|sure|"
+        r"go|do (?:it|that|all)|mach das|gemacht|switched|geswitched|rebuil[dt]ed|"
+        r"merge|ship it|läuft|works)\b",
+    ),
+    (
+        "accepted",
+        "new_topic",
+        r"^also (?:set ?up|add|make|create|check|fix|please)\b|"
+        r"^(?:next|another|one more|btw|außerdem|als nächstes|noch (?:was|etwas))\b|"
+        r"^(?:can|could) you also\b|^kannst du (?:auch|noch)\b|^new task\b",
+    ),
+)
+
+
+def opening(message):
+    """The first words the user wrote, without leading attachments and quotes."""
+    text = re.sub(r"^(?:\s|!?\[[^\]]*\]\([^)]*\))+", "", message)
+    return text.partition("\n")[0][:300].strip()
+
+
+def judge(message, claimed):
+    """Return (outcome, signal) for the message that followed a request."""
+    text = opening(message)
+    labels = AI_AUDIT.correction_labels(text)
+    if PERSISTS.search(text):
+        return ("reopened" if claimed else "corrected"), "problem_persists"
+    for label in ("wrong_target", "requested_action_missed"):
+        if label in labels:
+            return "corrected", label
+    for outcome, signal, pattern in SIGNALS:
+        # "Läuft alles?" asks; it does not acknowledge.
+        if signal == "acknowledged" and text.endswith("?"):
+            continue
+        if re.search(pattern, text, re.IGNORECASE):
+            return outcome, signal
+    return "unknown", "unclear_follow_up"
+
+
+def request_rows(db, start, end):
+    return db.execute(
+        f"""
+        SELECT i.thread_id, i.ordinal, i.run_id,
+          coalesce(json_extract(i.payload_json, '$.startedAt'), i.updated_at),
+          substr(json_extract(i.payload_json, '$.text'), 1, 2000),
+          json_extract(i.payload_json, '$.messageId'),
+          CASE WHEN json_valid(t.payload_json) THEN
+            json_extract(t.payload_json, '$.lineage.rootThreadId') END
+        FROM {PROJECTION}turn_items i
+        JOIN {PROJECTION}threads t ON t.thread_id = i.thread_id
+        WHERE t.deleted_at IS NULL AND i.updated_at >= ? AND i.updated_at < ?
+          AND i.type = 'user_message' AND i.status = 'completed'
+          AND CASE WHEN json_valid(i.payload_json)
+            THEN json_extract(i.payload_json, '$.createdBy') = 'user' ELSE 0 END
+        ORDER BY i.updated_at DESC, i.ordinal DESC
+        LIMIT ?
+        """,
+        (start, end, MAX_REQUESTS),
+    ).fetchall()
+
+
+def request_outcomes(db, start, end):
+    """Judge each request by what the user did next in the same root thread.
+
+    Returns the aggregate and the private (signal, thread, run ordinal) of every
+    correction, or (None, []) without the run tables.
+    """
+    if not all(has_table(db, PROJECTION + name) for name in ("runs", "subagents")):
+        return None, []
+    roots = defaultdict(list)
+    for thread, ordinal, run_id, sent, text, message_id, root in request_rows(
+        db, start, end
+    ):
+        if not isinstance(text, str) or CONTROL.match(text.strip()):
+            continue
+        if str(message_id).startswith("async-answer"):
+            continue
+        roots[root or thread].append((sent, ordinal, thread, run_id, text))
+
+    totals = Counter()
+    groups = defaultdict(Counter)
+    modes = defaultdict(Counter)
+    corrections = []
+    no_follow_up = 0
+    for messages in roots.values():
+        messages.sort(key=lambda item: (item[0], item[1]))
+        for index, (_, _, thread, run_id, _) in enumerate(messages):
+            run = db.execute(
+                f"""
+                SELECT thread_id, ordinal, status, CASE WHEN json_valid(payload_json)
+                  THEN json_extract(payload_json, '$.modelSelection.model') END
+                FROM {PROJECTION}runs WHERE run_id = ?
+                """,
+                (run_id,),
+            ).fetchone()
+            if run is None:
+                continue
+            run_thread, run_ordinal, status, model = run
+            if not (isinstance(model, str) and PUBLIC_MODEL.fullmatch(model)):
+                model = "unknown"
+            mode = (
+                "swarm"
+                if db.execute(
+                    f"""SELECT 1 FROM {PROJECTION}subagents
+                    WHERE thread_id = ? AND run_id = ? LIMIT 1""",
+                    (run_thread, run_id),
+                ).fetchone()
+                else "solo"
+            )
+            following = messages[index + 1] if index + 1 < len(messages) else None
+            resumed = (
+                status != "failed"
+                or db.execute(
+                    f"""SELECT 1 FROM {PROJECTION}runs
+                    WHERE thread_id = ? AND ordinal > ? AND status = 'completed'
+                    LIMIT 1""",
+                    (run_thread, run_ordinal),
+                ).fetchone()
+            )
+            signal = None
+            if not resumed:
+                outcome = "failed"
+            elif following is None:
+                outcome = "unknown"
+                no_follow_up += 1
+            else:
+                claimed = False
+                if PERSISTS.search(opening(following[4])):
+                    reply = db.execute(
+                        f"""
+                        SELECT CASE WHEN json_valid(payload_json)
+                          THEN json_extract(payload_json, '$.text') END
+                        FROM {PROJECTION}turn_items
+                        WHERE run_id = ? AND type = 'assistant_message'
+                          AND status = 'completed' AND (thread_id != ? OR ordinal < ?)
+                        ORDER BY ordinal DESC LIMIT 1
+                        """,
+                        (run_id, following[2], following[1]),
+                    ).fetchone()
+                    claimed = bool(
+                        reply and isinstance(reply[0], str) and CLAIMED.search(reply[0])
+                    )
+                outcome, signal = judge(following[4], claimed)
+            if outcome in ("corrected", "reopened"):
+                corrections.append((signal, thread, run_ordinal))
+            for counts in (totals, groups[(model, mode)], modes[mode]):
+                counts["requests"] += 1
+                counts[outcome] += 1
+
+    def row(counts):
+        return {key: counts[key] for key in ("requests", *OUTCOMES)}
+
+    return {
+        **row(totals),
+        "unknownWithoutFollowUp": no_follow_up,
+        "byMode": {mode: row(counts) for mode, counts in sorted(modes.items())},
+        "byModel": [
+            {"model": model, "mode": mode, **row(counts)}
+            for (model, mode), counts in sorted(groups.items())
+        ],
+    }, corrections
+
+
+def recurring_corrections(corrections):
+    """Private pointers for writing regression cases. No message text."""
+    grouped = defaultdict(list)
+    for signal, thread, run_ordinal in corrections:
+        grouped[signal].append({"threadId": thread, "runOrdinal": run_ordinal})
+    return [
+        {"category": signal, "count": len(found), "occurrences": found}
+        for signal, found in sorted(grouped.items(), key=lambda item: -len(item[1]))
+        if len(found) > 1
+    ]
+
+
 def average(values):
     return round(sum(values) / len(values), 3) if values else None
 
@@ -481,7 +700,7 @@ def metric(label, value, unit, note):
     return {"label": label, "value": value, "unit": unit, "note": note}
 
 
-def build_report(db, days, until):
+def build_report(db, days, until, candidates=False):
     current_start = until - timedelta(days=days)
     previous_start = current_start - timedelta(days=days)
     previous_from, current_from, to = map(iso, (previous_start, current_start, until))
@@ -635,7 +854,11 @@ def build_report(db, days, until):
                 "Difference in locally classified opening-line correction candidates; bounded to 500 recent user messages per period.",
             )
         )
+    outcomes, corrected = request_outcomes(db, current_from, to)
+    private = {"candidates": recurring_corrections(corrected)} if candidates else {}
     return {
+        **private,
+        "outcomes": outcomes,
         "metrics": metrics,
         "history": {
             "current": historical_outcomes(db, current_from, to, current_nudges),
@@ -654,11 +877,11 @@ def build_report(db, days, until):
     }
 
 
-def audit(database, days, until=None):
+def audit(database, days, until=None, candidates=False):
     until = until or datetime.now(timezone.utc)
     uri = database.expanduser().resolve().as_uri() + "?mode=ro"
-    with closing(sqlite3.connect(uri, uri=True)) as db:
-        return build_report(db, days, until)
+    with closing(sqlite3.connect(uri, uri=True, timeout=10)) as db:
+        return build_report(db, days, until, candidates)
 
 
 def main():
@@ -667,11 +890,16 @@ def main():
     parser.add_argument(
         "--database", type=Path, default=Path.home() / ".t3/userdata/statev2.sqlite"
     )
+    parser.add_argument(
+        "--candidates",
+        action="store_true",
+        help="include private thread IDs of recurring corrections",
+    )
     args = parser.parse_args()
     if not 1 <= args.days <= 3650:
         parser.error("--days must be between 1 and 3650")
     try:
-        report = audit(args.database, args.days)
+        report = audit(args.database, args.days, candidates=args.candidates)
     except sqlite3.Error:
         parser.exit(
             1, "Could not read the T3 v2 projection. Check --database and its schema.\n"
