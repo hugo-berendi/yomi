@@ -45,6 +45,8 @@ in {
 
   services.broxy = {
     enable = true;
+    # Set to false to go back to CLIProxyAPI, which keeps its logins and state.
+    takeOver = true;
     user = pilot;
     port = apiPort;
     webPort = ports.broxy;
@@ -55,15 +57,19 @@ in {
     keyFile = config.sops.secrets.cliproxyapi_api_key.path;
     credentialsDir = "${user.home}/.cli-proxy-api";
     copilot.credentialsDir = config.services.broxy.credentialsDir;
-    antigravity.credentialsDir = config.services.broxy.credentialsDir;
+    # Google refuses these logins for anything but its own app, and nothing
+    # refreshes them after the takeover. Do not offer models that cannot answer.
+    antigravity.credentialsDir = lib.mkIf (!takeOver) config.services.broxy.credentialsDir;
     ownLogins = takeOver;
     protocolPort = ports.broxy-protocol;
     queuePort = ports.broxy-queue;
     managementKeyFile = config.sops.secrets.cliproxyapi_management_key.path;
     prometheus.enable = true;
-    # CLIProxyAPI still carries most requests, so its counts belong on the page too.
+    # What CLIProxyAPI counted belongs on the page too. After the takeover the
+    # first run brings in its last hours, and later ones find nothing new.
     history.usage = {
       enable = true;
+      instance = "127.0.0.1:${toString ports.cliproxyapi-metrics}";
       claudeSessions = "${user.home}/.claude/projects";
       codexSessions = "${user.home}/.codex/sessions";
     };
@@ -98,14 +104,27 @@ in {
 
   # Home Manager and the system manager can switch in either order. Never
   # refresh the shared credentials while the old listener is still running.
-  systemd.services.broxy.preStart = lib.mkIf takeOver (lib.mkBefore ''
-    ${pkgs.python3}/bin/python3 - <<'PYTHON'
-    import socket
-    with socket.socket() as listener:
-        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        listener.bind(("0.0.0.0", ${toString apiPort}))
-    PYTHON
-  '');
+  # Wait for it here: a start that fails takes the units that require broxy
+  # down with it, and CLIProxyAPI may take up to 90 s to end its streams.
+  systemd.services.broxy = lib.mkIf takeOver {
+    serviceConfig.TimeoutStartSec = 240;
+    preStart = lib.mkBefore ''
+      ${pkgs.python3}/bin/python3 - <<'PYTHON'
+      import socket, sys, time
+      deadline = time.monotonic() + 150
+      while True:
+          with socket.socket() as listener:
+              listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+              try:
+                  listener.bind(("0.0.0.0", ${toString apiPort}))
+                  break
+              except OSError as error:
+                  if time.monotonic() >= deadline:
+                      sys.exit(f"Port ${toString apiPort} is still in use: {error}")
+          time.sleep(0.5)
+      PYTHON
+    '';
+  };
 
   yomi.persistence.at.state.apps.broxy.directories = [
     {
