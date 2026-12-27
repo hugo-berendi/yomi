@@ -467,6 +467,8 @@ class FeedbackTest(unittest.TestCase):
             ("Also nur zur Info: maximal 1200", "unknown"),
             ("Läuft alles?", "unknown"),
             ("Where is the config?", "unknown"),
+            ("Still thinking about the carpool app, add a map", "unknown"),
+            ("Still?", "reopened"),
         ):
             with self.subTest(text=text):
                 self.assertEqual(feedback.judge(text, claimed=True)[0], outcome)

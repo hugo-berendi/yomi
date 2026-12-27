@@ -179,9 +179,13 @@ def read_manifest(directory):
     manifest = json.loads((directory / MANIFEST).read_text(encoding="utf-8"))
     if manifest["version"] != 1 or not manifest["images"]:
         raise ValueError("unsupported or empty baseline manifest")
-    for name in manifest["images"]:
-        if not (directory / safe_name(name)).is_file():
+    for name, digest in manifest["images"].items():
+        image = directory / safe_name(name)
+        if not image.is_file():
             raise ValueError(f"baseline image is missing: {name}")
+        # compare() trusts these hashes to skip identical images.
+        if hashlib.sha256(image.read_bytes()).hexdigest() != digest:
+            raise ValueError(f"baseline image was modified: {name}")
     return manifest
 
 

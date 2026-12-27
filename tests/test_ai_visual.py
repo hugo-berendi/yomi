@@ -167,6 +167,13 @@ class CompareTest(unittest.TestCase):
         self.assertEqual(result["added"], [prefix + "added.png"])
         self.assertEqual(result["removed"], [prefix + "removed.png"])
         self.assertIn("densest window", visual["summary"](result))
+        # A baseline image that no longer matches its manifest is no evidence.
+        image = baseline / ".ai-verify-artifacts/same.png"
+        original = image.read_bytes()
+        draw(image, icon=False)
+        with self.assertRaisesRegex(ValueError, "modified"):
+            visual["compare"](artifacts(later), baseline, self.root / "out2", MAGICK)
+        image.write_bytes(original)
         # A second record replaces the first.
         self.assertEqual(visual["record"](artifacts(later), baseline, "broxy", None), 3)
 

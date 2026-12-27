@@ -478,7 +478,7 @@ OUTCOMES = ("accepted", "corrected", "nudged", "reopened", "failed", "unknown")
 # Session controls and answers to the agent's own questions judge nothing.
 CONTROL = re.compile(r"^/(?:compact|clear|model|goal (?:clear|resume|pause))\b")
 PERSISTS = re.compile(
-    r"^still\b|\bstill (?:not|no\b|broken|wrong|fail\w*|doesn|does not|can['’]?t|cannot|"
+    r"^still[?.! ]*$|\bstill (?:not|no\b|broken|wrong|fail\w*|doesn|does not|can['’]?t|cannot|"
     r"the same|happen\w*|see\w*|show\w*|get\w*)|immer noch|\bschon wieder\b|"
     r"\bbroken again\b|\bsame (?:error|problem|issue)\b|"
     r"(?:geht|funktioniert|klappt|läuft|lädt)\w* (?:\w+ ){0,2}(?:nicht|ned|nich)\b|"
