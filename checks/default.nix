@@ -30,6 +30,10 @@
     ../tests/test_ai_route.py
     ../scripts/ops/ai-task.py
     ../tests/test_ai_task.py
+    ../scripts/ops/ai-verify.py
+    ../tests/test_ai_verify.py
+    ../scripts/ops/ai-idle-update.py
+    ../tests/test_ai_idle_update.py
     ../tests/test_package_repair_request.py
     ../tests/test_t3code_package_repair.py
     ../tests/test_t3code_test_workspace.py

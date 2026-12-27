@@ -536,8 +536,9 @@ web-auth host="inari":
 
 [doc("Show what each agent harness gets on a host: instruction blocks, skills, models")]
 [group("ai")]
-ai-explain host=hostname:
-  nix develop -c python3 scripts/ops/ai-explain.py {{host}}
+[positional-arguments]
+ai-explain *args:
+  nix develop -c python3 scripts/ops/ai-explain.py "$@"
 
 [doc("Require exactly the listed repo-relative paths in the index, then show its diffstat")]
 [group("ai")]
@@ -586,6 +587,12 @@ ai-benchmark *runs:
 [positional-arguments]
 ai-task *args:
   python3 scripts/ops/ai-task.py "$@"
+
+[doc("List project checks or run a selected check with --check ID --run")]
+[group("ai")]
+[positional-arguments]
+ai-verify *args:
+  python3 scripts/ops/ai-verify.py "$@"
 
 [doc("Discover project checks and focused context without executing project code")]
 [group("ai")]
