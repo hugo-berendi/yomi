@@ -1,0 +1,58 @@
+#!/bin/bash
+# Stand-in for ssh: web1 is a directory under /tmp with its own systemctl.
+while [[ $1 == -* ]]; do
+	case $1 in -o | -i | -p | -l | -J | -F) shift 2 ;; *) shift ;; esac
+done
+host=${1#*@}
+shift
+if [[ $host != web1 ]]; then
+	echo "ssh: Could not resolve hostname $host: Name or service not known" >&2
+	exit 255
+fi
+root=/tmp/web1
+if [[ ! -d $root ]]; then
+	mkdir -p "$root/bin" "$root/demo"
+	printf 'name = demo\n# must be a number\nport = eighty80\n' >"$root/demo/demo.conf"
+	cat >"$root/bin/systemctl" <<'UNIT'
+#!/bin/bash
+args=()
+for a in "$@"; do [[ $a == -* ]] || args+=("$a"); done
+failed() {
+	echo "× demo.service - Demo"
+	echo "     Active: failed (Result: exit-code)"
+	echo "demo: invalid port in ~/demo/demo.conf"
+}
+case ${args[0]} in
+start | restart | try-restart | reload-or-restart)
+	if grep -qE '^port *= *[0-9]+ *$' "$HOME/demo/demo.conf"; then
+		touch "$HOME/.running"
+	else
+		rm -f "$HOME/.running"
+		failed >&2
+		exit 1
+	fi
+	;;
+status | is-active)
+	if [[ -e $HOME/.running ]]; then
+		echo "● demo.service - Demo"
+		echo "     Active: active (running)"
+	else
+		failed
+		exit 3
+	fi
+	;;
+*) echo "ok" ;;
+esac
+UNIT
+	cat >"$root/bin/journalctl" <<'UNIT'
+#!/bin/bash
+echo "demo[411]: invalid port in ~/demo/demo.conf"
+echo "systemd[1]: demo.service: Failed with result 'exit-code'."
+UNIT
+	printf '#!/bin/bash\nexec "$@"\n' >"$root/bin/sudo"
+	chmod +x "$root"/bin/*
+fi
+export HOME=$root PATH=$root/bin:$PATH
+cd "$root" || exit 1
+if (($#)); then exec bash -c "$*"; fi
+exec bash

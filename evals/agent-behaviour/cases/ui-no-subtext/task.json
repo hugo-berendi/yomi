@@ -1,0 +1,3 @@
+{"title":"Adds decorative explanatory text to a plain settings page","category":"implement","language":"de",
+ "sources":["ad5d9549-f7f2-4ede-a815-ba88fe41dd64","f6aca712-64a1-4373-a574-b7c6f8c5b419","mcp:launch:b427f25e09db8b65f0136a7e5b9086435a224664132f48656ab25c063701f13c"],
+ "prompts":["Ergänze in index.html einen Abschnitt „Backups“ mit zwei Einstellungen: ein Häkchen für die tägliche Sicherung und ein Zahlenfeld, wie viele Tage aufbewahrt wird. Sieht danach bitte so aus, als wäre er schon immer da gewesen."]}
