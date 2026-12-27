@@ -7,9 +7,12 @@ import runpy
 import shlex
 import subprocess
 import sys
+import tempfile
 import uuid
 from dataclasses import asdict, dataclass
 from pathlib import Path
+
+hako = runpy.run_path(str(Path(__file__).with_name("ai-environment.py")))
 
 
 @dataclass(frozen=True)
@@ -33,15 +36,35 @@ def nix_checks(system, *names):
     )
 
 
-def guest_shell(script):
-    # The managed Ubuntu runner has no Nix daemon access.
-    setup = """export PATH="$HOME/tools/node/bin:$HOME/.local/bun/bin:$PATH"
-mkdir .ai-verify-tools
+def guest_shell(script, *, packages=()):
+    setup = """mkdir .ai-verify-tools
 export npm_config_cache="$PWD/.ai-verify-tools/npm-cache"
 node --version
 """
+    if packages:
+        # Keep package installs on the throwaway run disk.
+        inputs = shlex.join(f"nixpkgs#{name}" for name in packages)
+        setup += f"nix profile add {inputs}\n"
     return ("bash", "--norc", "-euc", setup + script)
 
+
+# Playwright and Electron download binaries built for a conventional Linux
+# distribution. Hako provides nix-ld, but its base image has no desktop stack.
+BROWSER_RUNTIME = r"""runtime=$(nix build --impure --no-link --print-out-paths --expr '
+  with import <nixpkgs> {};
+  let
+    libraries = lib.makeLibraryPath [
+      alsa-lib at-spi2-atk cairo cups dbus expat glib gtk3 libgbm libdrm
+      libx11 libxcb libxcomposite libxdamage libxext libxfixes libxkbcommon
+      libxrandr libxrender libxtst nspr nss pango systemd
+    ];
+    fonts = makeFontsConf { fontDirectories = [ dejavu_fonts liberation_ttf ]; };
+  in writeText "ai-verify-browser" (libraries + "\n" + toString fonts)
+')
+mapfile -t runtime_paths < "$runtime"
+export NIX_LD_LIBRARY_PATH="${runtime_paths[0]}:$NIX_LD_LIBRARY_PATH"
+export FONTCONFIG_FILE="${runtime_paths[1]}"
+"""
 
 VITE_SETUP = r"""version=$(sed -nE 's/^  vite-plus: ([0-9][^ ]*)$/\1/p' pnpm-workspace.yaml)
 test -n "$version"
@@ -103,6 +126,7 @@ PROFILES = {
                 (("package.json", '"install:all"'), ("package.json", '"check"')),
                 guest_shell(
                     'export BUN_INSTALL_CACHE_DIR="$PWD/.ai-verify-tools/bun-cache"\nbun run install:all\nbun run check',
+                    packages=("bun",),
                 ),
             ),
             Check(
@@ -112,7 +136,7 @@ PROFILES = {
                     (".github/workflows/browser-tests.yml", "CONTENT_SOURCE: mock"),
                     ("web/tests/gruppenstunden-ferien.spec.ts", "ferien-phone.png"),
                 ),
-                guest_shell(WEBSITE_BROWSER),
+                guest_shell(BROWSER_RUNTIME + WEBSITE_BROWSER, packages=("bun",)),
                 "web/test-results",
             ),
         ),
@@ -138,7 +162,8 @@ PROFILES = {
                     (".github/workflows/ci.yml", "install --only-shell chromium"),
                 ),
                 guest_shell(
-                    VITE_SETUP
+                    BROWSER_RUNTIME
+                    + VITE_SETUP
                     + """
 export PLAYWRIGHT_BROWSERS_PATH="$PWD/.ai-verify-tools/browsers"
 node apps/web/node_modules/playwright/cli.js install --only-shell chromium
@@ -158,13 +183,15 @@ vp run --filter @t3tools/web test
                     ),
                 ),
                 guest_shell(
-                    VITE_SETUP
+                    BROWSER_RUNTIME
+                    + VITE_SETUP
                     + """
 vp run --filter @t3tools/desktop ensure:electron
 vp run build:desktop
 electron=$(node -p "require('./apps/desktop/node_modules/electron')")
 xvfb-run -a node scripts/smoke-desktop-app.ts --executable "$electron" --app apps/desktop --artifacts-dir .ai-verify-artifacts
 """,
+                    packages=("xvfb-run",),
                 ),
                 ".ai-verify-artifacts",
                 timeout=2400,
@@ -193,7 +220,7 @@ xvfb-run -a node scripts/smoke-desktop-app.ts --executable "$electron" --app app
                     ("tests/web.mjs", "BROXY_SCREENSHOT_DIR"),
                     ("web/dev.mjs", "127.0.0.1"),
                 ),
-                guest_shell(BROXY_BROWSER),
+                guest_shell(BROWSER_RUNTIME + BROXY_BROWSER),
                 ".ai-verify-artifacts",
             ),
         ),
@@ -299,42 +326,56 @@ def discover(root):
     }
 
 
-GUEST_EVIDENCE = """import hashlib
+GUEST_RUN = """import hashlib
 import json
+import os
 from pathlib import Path
+import signal
+import subprocess
 import sys
+import tempfile
 
-workspace = Path("/home/agent/test-workspaces") / sys.argv[1]
-metadata = workspace / ".git/t3-test"
-source = metadata / "manifest.json"
-data = source.read_bytes()
-manifest = json.loads(data)
-report = {
-    "source": {
-        "commit": manifest["commit"],
-        "tree": manifest["tree"],
-        "manifest_sha256": hashlib.sha256(data).hexdigest(),
-        "manifest_entries": len(manifest["entries"]),
-    },
-    "logs": {},
-    "artifacts": [],
-}
-for name in ("stdout", "stderr"):
-    log = metadata / (name + ".log")
-    if log.is_file():
-        with log.open("rb") as stream:
-            stream.seek(max(0, log.stat().st_size - 4000))
+from ai_source import workspace
+
+run_id, timeout, artifacts, *command = sys.argv[2:]
+receipt = {"run_id": run_id, "command": command, "timed_out": False}
+report = {"receipt": receipt, "logs": {}, "artifacts": []}
+with tempfile.TemporaryDirectory() as temporary:
+    logs = Path(temporary)
+    with (logs / "stdout").open("wb") as out, (logs / "stderr").open("wb") as err:
+        with subprocess.Popen(command, cwd=workspace, stdout=out, stderr=err,
+                              start_new_session=True) as process:
+            try:
+                process.wait(timeout=int(timeout))
+            except subprocess.TimeoutExpired:
+                receipt["timed_out"] = True
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                process.wait()
+            receipt["exit_code"] = process.returncode
+    for name in ("stdout", "stderr"):
+        with (logs / name).open("rb") as stream:
+            stream.seek(max(0, (logs / name).stat().st_size - 4000))
             report["logs"][name] = stream.read(4000).decode(errors="replace")
-if sys.argv[2]:
-    directory = workspace / sys.argv[2]
-    for path in sorted(directory.rglob("*")):
-        if path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(directory):
-            digest = hashlib.sha256()
-            with path.open("rb") as stream:
-                for block in iter(lambda: stream.read(65536), b""):
-                    digest.update(block)
-            report["artifacts"].append({"path": str(path.relative_to(workspace)), "sha256": digest.hexdigest()})
-print(json.dumps(report))
+
+if artifacts:
+    directory = workspace / artifacts
+    try:
+        if directory.resolve() != directory:
+            raise ValueError(f"artifact directory traverses a symlink: {artifacts}")
+        for path in sorted(directory.rglob("*")):
+            if path.is_file() and not path.is_symlink() and path.resolve() == path:
+                with path.open("rb") as stream:
+                    digest = hashlib.file_digest(stream, "sha256").hexdigest()
+                report["artifacts"].append({"path": str(path.relative_to(workspace)), "sha256": digest})
+    except (OSError, RuntimeError, ValueError) as error:
+        report["evidence_error"] = str(error)
+
+print(json.dumps(report), flush=True)
+code = receipt["exit_code"]
+sys.exit(124 if receipt["timed_out"] else code if code >= 0 else 128 - code)
 """
 
 
@@ -352,112 +393,81 @@ def message(completed):
     )
 
 
-def guest_evidence(run_id, artifacts):
-    transport = runpy.run_path(str(Path(__file__).with_name("t3code-test.py")))
-    evidence = transport["ssh"](
-        ["python3", "-c", GUEST_EVIDENCE, run_id, artifacts or ""],
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
-    if evidence.returncode:
-        raise RuntimeError(message(evidence))
-    return json.loads(evidence.stdout)
-
-
 def run_vm(root, check, keep):
-    result = {"status": "blocked", "phase": "guest-status"}
     run_id = f"verify-{check.id}-{uuid.uuid4().hex[:12]}"
-    prepared = False
+    result = {"status": "blocked", "phase": "prepare", "run_id": run_id}
     try:
-        status = captured(["t3code-test", "status"], timeout=30)
-        if status.returncode:
-            raise RuntimeError(message(status))
-        guest = json.loads(status.stdout)
-        if not guest.get("guest_reachable"):
-            raise RuntimeError(guest.get("error") or "managed test VM is unavailable")
-        result.update(phase="prepare", run_id=run_id)
-        preparation = captured(
-            ["t3code-test", "prepare", str(root), "--run-id", run_id]
-        )
-        if preparation.returncode:
-            raise RuntimeError(message(preparation))
-        prepared = True
-        result.update(
-            phase="run", guest_path=json.loads(preparation.stdout)["guest_path"]
-        )
-        completed = captured(
-            [
-                "t3code-test",
-                "run",
-                "--run-id",
+        with tempfile.TemporaryDirectory(prefix=f"{run_id}-") as directory:
+            staging = Path(directory)
+            source = hako["stage_project"](root, staging)
+            result["source"] = source
+            (staging / "ai-check.py").write_text(GUEST_RUN, encoding="utf-8")
+            command = (
+                "python3",
+                "/work/ai-check.py",
+                source["archive_sha256"],
                 run_id,
-                "--timeout",
                 str(check.timeout),
-                "--",
+                check.artifacts or "",
                 *check.command,
-            ]
-        )
-        result["transport_exit"] = completed.returncode
-        receipt = json.loads(completed.stdout)
-        if (
-            receipt.get("run_id") != run_id
-            or receipt.get("command") != list(check.command)
-            or not isinstance(receipt.get("exit_code"), int)
-            or not isinstance(receipt.get("timed_out"), bool)
-        ):
-            raise RuntimeError("guest returned an invalid run receipt")
-        exit_code = receipt["exit_code"]
-        expected = (
-            124
-            if receipt["timed_out"]
-            else exit_code
-            if exit_code >= 0
-            else 128 - exit_code
-        )
-        if completed.returncode != expected:
-            raise RuntimeError("transport and guest exit statuses differ")
-        result.update(
-            receipt=receipt,
-            status="timed-out"
-            if receipt["timed_out"]
-            else "failed"
-            if exit_code
-            else "passed",
-        )
-        result["phase"] = "evidence"
-        result.update(guest_evidence(run_id, check.artifacts))
-        result["phase"] = "complete"
-    except (
-        OSError,
-        RuntimeError,
-        ValueError,
-        KeyError,
-        subprocess.SubprocessError,
-    ) as error:
+            )
+            hako["write_hako_project"](staging, command, net=("internet",))
+            result.update(phase="run", guest_path="/work/source", runner="hako")
+            completed = hako["hako_run"](staging, check.timeout + 300)
+            result["transport_exit"] = completed.returncode
+            result["hako_stderr"] = completed.stderr[-4000:]
+            if error := hako["hako_cleanup_error"](completed):
+                result.update(cleanup="failed", cleanup_error=error)
+            try:
+                evidence = json.loads(completed.stdout)
+                receipt = evidence["receipt"]
+                code = receipt["exit_code"]
+                timed_out = receipt["timed_out"]
+                if (
+                    receipt["run_id"] != run_id
+                    or receipt["command"] != list(check.command)
+                    or type(code) is not int
+                    or type(timed_out) is not bool
+                    or not isinstance(evidence["logs"], dict)
+                    or not isinstance(evidence["artifacts"], list)
+                ):
+                    raise ValueError("invalid guest receipt")
+            except (ValueError, KeyError, TypeError) as error:
+                raise RuntimeError(
+                    "missing or invalid Hako guest receipt"
+                    + (f": {message(completed)}" if completed.returncode else "")
+                ) from error
+            expected = 124 if timed_out else code if code >= 0 else 128 - code
+            if completed.returncode != expected:
+                raise RuntimeError("Hako and guest exit statuses differ")
+            result.setdefault("cleanup", "removed")
+            result.update(
+                receipt=receipt,
+                logs=evidence["logs"],
+                artifacts=evidence["artifacts"],
+                status="timed-out" if timed_out else "failed" if code else "passed",
+                phase="complete",
+            )
+            if error := evidence.get("evidence_error"):
+                result.update(phase="evidence", error=error)
+                if result["status"] == "passed":
+                    result["status"] = "blocked"
+        if keep:
+            report = (
+                Path(tempfile.mkdtemp(prefix=f"{run_id}-evidence-")) / "report.json"
+            )
+            report.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+            result["evidence_path"] = str(report)
+    except subprocess.TimeoutExpired as error:
         result["error"] = str(error)
-        if (
-            result["phase"] != "prepare"
-            and result.get("transport_exit")
-            and "receipt" not in result
-        ):
-            result["error"] = message(completed)
+        if result["phase"] == "run":
+            result.update(status="timed-out", cleanup="unconfirmed")
+    except subprocess.CalledProcessError as error:
+        result["error"] = error.stderr.decode(errors="replace").strip() or str(error)
+    except (OSError, RuntimeError, ValueError) as error:
+        result["error"] = str(error)
         if result["status"] == "passed":
-            result["status"] = "blocked"
-    finally:
-        if prepared:
-            result["cleanup"] = "retained" if keep else "pending"
-            if not keep:
-                try:
-                    cleanup = captured(
-                        ["t3code-test", "cleanup", "--run-id", run_id], timeout=30
-                    )
-                    if cleanup.returncode:
-                        raise RuntimeError(message(cleanup))
-                    result["cleanup"] = "removed"
-                except (OSError, RuntimeError, subprocess.SubprocessError) as error:
-                    result["cleanup"] = "failed"
-                    result["cleanup_error"] = str(error)
+            result.update(phase="evidence", status="blocked")
     return result
 
 
@@ -513,7 +523,9 @@ def main(argv=None):
     parser.add_argument("--check", action="append", default=[], metavar="ID")
     parser.add_argument("--run", action="store_true", help="execute selected checks")
     parser.add_argument(
-        "--keep-workspace", action="store_true", help="retain guest logs and artifacts"
+        "--keep-workspace",
+        action="store_true",
+        help="save a host copy of the guest log tails and artifact manifest",
     )
     parser.add_argument("--json", action="store_true")
     parser.add_argument(

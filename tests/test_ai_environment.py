@@ -3,10 +3,13 @@ import json
 import os
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+
+import tomllib
 
 REPO = Path(__file__).resolve().parents[1]
 CLI = REPO / "scripts/ops/ai-environment.py"
@@ -101,33 +104,106 @@ class AiEnvironmentTests(unittest.TestCase):
         self.assertEqual(report["javascript"]["package_managers"], ["pnpm"])
         self.assertEqual(report["javascript"]["package_files"], ["package.json"])
 
-    def test_prepare_calls_only_managed_wrapper_for_javascript(self):
-        (self.root / "src/package.json").write_text("{}", encoding="utf-8")
-        report = MODULE.discover(self.root, ["src"])
-        wrapper_result = subprocess.CompletedProcess(
-            ["t3code-test"], 0, '{"run_id":"case-123","guest_path":"/tmp/case"}\n', ""
-        )
-        with patch.object(MODULE.subprocess, "run") as run:
-            run.return_value = wrapper_result
-            result = MODULE.prepare(report, "case-123")
-        self.assertEqual(result, {"run_id": "case-123", "guest_path": "/tmp/case"})
-        run.assert_called_once()
-        command = run.call_args.args[0]
-        self.assertEqual(command[:2], ["t3code-test", "prepare"])
-        self.assertEqual(command[command.index("--run-id") + 1], "case-123")
-        self.assertNotIn("--include-path", command)
-        self.assertTrue(run.call_args.kwargs["capture_output"])
+    def init_fixture(self):
+        def git(*args):
+            return MODULE.git(self.root, *args, isolated=True)
 
-    def test_prepare_rejects_invalid_runner_json(self):
+        git("init", "--quiet", "--template=")
+        (self.root / ".gitignore").write_text("ignored.txt\n")
+        (self.root / "src/package.json").write_text("{}")
+        (self.root / "deleted.txt").write_text("committed")
+        (self.root / "hako.toml").write_text("# original configuration")
+        git("add", ".")
+        git(
+            "-c",
+            "user.name=Test Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "--quiet",
+            "--message=fixture",
+        )
+        return git("rev-parse", "HEAD").decode().strip()
+
+    def test_prepare_only_shares_disposable_snapshot(self):
+        commit = self.init_fixture()
+        (self.root / "deleted.txt").unlink()
+        (self.root / "src/package.json").write_text("staged version")
+        MODULE.git(self.root, "add", "src/package.json", isolated=True)
+        (self.root / "src/package.json").write_text("latest working-tree version")
+        (self.root / "src/new.js").write_text("new file")
+        (self.root / "src/new.js").chmod(0o751)
+        (self.root / "src/alias").symlink_to("new.js")
+        (self.root / "ignored.txt").write_text("ignored")
+        (self.root / ".env").write_text("secret")
+        (self.root / "fixture.txt").write_text(
+            "-----BEGIN PRIVATE KEY-----\n" + "A" * 24 + "\n-----END PRIVATE KEY-----"
+        )
+        report = MODULE.discover(self.root, ["src"])
+
+        def hako_run(staging, timeout):
+            self.assertNotEqual(staging, self.root)
+            config = tomllib.loads((staging / "hako.toml").read_text())["vm"]["check"]
+            self.assertEqual(config["project"], "copy")
+            self.assertEqual(config["net"], ["none"])
+            self.assertTrue(config["run"])
+            with tarfile.open(staging / "source.tar") as archive:
+                self.assertEqual(
+                    sorted(archive.getnames()),
+                    [
+                        ".gitignore",
+                        "hako.toml",
+                        "src/alias",
+                        "src/new.js",
+                        "src/package.json",
+                    ],
+                )
+                self.assertEqual(archive.getmember("src/alias").linkname, "new.js")
+                self.assertEqual(archive.getmember("src/new.js").mode, 0o751)
+                with archive.extractfile("src/package.json") as entry:
+                    self.assertEqual(entry.read(), b"latest working-tree version")
+            return subprocess.CompletedProcess([], 0, "/work/source\n", "")
+
+        before = MODULE.git(self.root, "status", "--porcelain")
+        with patch.object(MODULE, "hako_run", side_effect=hako_run) as run:
+            result = MODULE.prepare(report, "case-123")
+        self.assertEqual(result["source"]["commit"], commit)
+        self.assertEqual(
+            result["source"]["omitted_likely_secrets"], [".env", "fixture.txt"]
+        )
+        self.assertEqual(result["cleanup"], "removed")
+        self.assertFalse(run.call_args.args[0].exists())
+        self.assertEqual(MODULE.git(self.root, "status", "--porcelain"), before)
+
+    def test_prepare_refuses_tracked_likely_secret_and_escaping_symlink(self):
+        self.init_fixture()
+        env_file = self.root / ".env"
+        env_file.write_text("secret")
+        MODULE.git(self.root, "add", ".env", isolated=True)
         report = MODULE.discover(self.root, [])
-        report["javascript"]["detected"] = True
-        with patch.object(MODULE.subprocess, "run") as run:
-            run.return_value = subprocess.CompletedProcess(
-                ["t3code-test"], 0, "not json", ""
-            )
-            with self.assertRaisesRegex(RuntimeError, "invalid JSON"):
+        with patch.object(MODULE, "hako_run") as run:
+            with self.assertRaisesRegex(ValueError, "tracked likely-secret"):
                 MODULE.prepare(report, "case-123")
-        run.assert_called_once()
+            MODULE.git(self.root, "rm", "--cached", ".env", isolated=True)
+            (self.root / "escape").symlink_to("../outside")
+            with self.assertRaisesRegex(ValueError, "symlink escapes"):
+                MODULE.prepare(report, "case-123")
+        run.assert_not_called()
+
+    def test_prepare_reports_hako_failure(self):
+        self.init_fixture()
+        report = MODULE.discover(self.root, [])
+        with (
+            patch.object(
+                MODULE,
+                "hako_run",
+                return_value=subprocess.CompletedProcess(
+                    [], 1, "", "hako: unavailable"
+                ),
+            ),
+            self.assertRaisesRegex(RuntimeError, "hako: unavailable"),
+        ):
+            MODULE.prepare(report, "case-123")
 
     def test_prepare_refuses_non_javascript_without_invoking_wrapper(self):
         report = MODULE.discover(self.root, [])

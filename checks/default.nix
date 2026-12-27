@@ -36,16 +36,8 @@
     ../tests/test_ai_idle_update.py
     ../tests/test_package_repair_request.py
     ../tests/test_t3code_package_repair.py
-    ../tests/test_t3code_test_workspace.py
-    ../tests/test_t3code_test_transport.py
-    ../tests/test_t3code_vm_bootstrap.py
-    ../tests/test_t3code_vm_provision.py
     ../scripts/ci/request-package-repair.py
-    ../scripts/ops/t3code-test.py
-    ../scripts/ops/t3code_workspace
     ../hosts/nixos/inari/services/t3code/repair/launch.py
-    ../hosts/nixos/inari/services/t3code/vm/bootstrap.py
-    ../hosts/nixos/inari/services/t3code/vm/provision.py
   ];
   jobsSource = testSource [
     ../tests/test_service_jobs.py

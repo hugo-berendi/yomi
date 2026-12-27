@@ -600,7 +600,7 @@ ai-verify *args:
 ai-context *args:
   python3 scripts/ops/ai-context.py "$@"
 
-[doc("Discover a project environment or prepare its managed test workspace")]
+[doc("Discover a project environment or verify its source in a disposable Hako VM")]
 [group("ai")]
 [positional-arguments]
 ai-environment *args:

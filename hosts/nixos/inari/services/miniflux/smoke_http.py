@@ -52,9 +52,8 @@ class Model(BaseHTTPRequestHandler):
 
 
 def main():
-    assert socket.gethostname() == "t3code-vm", (
-        "Run this service smoke test in the managed guest"
-    )
+    if "ID=hako" not in Path("/etc/os-release").read_text().splitlines():
+        raise SystemExit("Run this service test inside Hako")
     with tempfile.TemporaryDirectory() as tmp:
         state = Path(tmp) / "edition.json"
         model = HTTPServer(("127.0.0.1", 0), Model)
