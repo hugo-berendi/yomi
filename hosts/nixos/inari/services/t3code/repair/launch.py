@@ -163,8 +163,8 @@ Fix the update on the update-packages branch, run required lint and Nix checks, 
 dry-build the affected package or NixOS host. Commit only your fixes, then push using a
 normal push (never force push). If there is no PR, create one after the fix and assign
 Hugo. Do not merge, switch NixOS, modify secrets, weaken checks, or start other agents.
-Run Nix builds and checks on this host with Nix, as CI does; the test VM is too
-small for them. Use the isolated test VM only for heavy non-Nix tests. If the remote
+Run Nix builds and checks on this host with Nix, as CI does; Hako does not
+run them. Use a throwaway Hako VM only for heavy non-Nix tests. If the remote
 moved, stop and report it.
 Report the PR link, commit and validation in this thread.
 <failure-report>

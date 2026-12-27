@@ -46,9 +46,8 @@
     # and drive the emulator.
     user = config.yomi.pilot.name;
     # The device grows to about 8 GiB of disk images. /raid5pool is not wiped
-    # on boot and has room, unlike zroot (88 % full); the T3 Code test VM keeps
-    # its disk there too. The Google and game logins live in it; losing it
-    # means signing in again, not losing game progress, so no backup.
+    # on boot and has room, unlike zroot (88 % full). The Google and game
+    # logins live in it; losing it means signing in again, not losing game progress, so no backup.
     stateDir = "/raid5pool/immortal-rising-farm";
     # The pilot's runtime directory (uid 1001, lingering), where the device
     # panel looks for the emulator's gRPC endpoint.

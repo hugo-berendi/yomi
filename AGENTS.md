@@ -193,7 +193,7 @@ The cases and evidence are in `evals/agent-reliability/README.md`; the shared
 policy is `home/features/cli/ai/instructions/reliability.md`.
 
 - Use `nix develop -c just …` when `just` is not on PATH. Inspect a missing
-  test wrapper's dependencies before retrying it. Keep heavy Ubuntu-level
+  test wrapper's dependencies before retrying it. Keep heavy non-Nix
   tests (browsers, Docker, downloaded binaries) in an isolated Hako VM and
   report when it is unavailable. Run NixOS builds and VM tests here with
   `nix build .#checks.x86_64-linux.<name>`, as CI does; the guest cannot

@@ -468,10 +468,9 @@ def select_skills(skills, task, overrides):
             score += 3
         if name == "skill-authoring" and authoring:
             score += 8
-        if (
-            name == "linux-test-environment"
-            and "vm" in tokens
-            and tokens & {"guest", "test", "managed"}
+        if name == "linux-test-environment" and (
+            "hako" in tokens
+            or ("vm" in tokens and tokens & {"guest", "test", "managed"})
         ):
             score += 6
         if exact_name or name_terms and name_terms <= words:
