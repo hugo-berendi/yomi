@@ -6,10 +6,23 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
+import { pageAssertions } from "./assertions.mjs";
 
 const root = import.meta.dirname;
 const fixture = join(root, "fixtures/de-task-board.html");
 const repository = resolve(root, "../..");
+const assertionFixture = join(root, "fixtures/assertions.html");
+// Case name -> the assertion it must trip, or null when it must pass all.
+const assertionCases = {
+  "clipped-pass": null,
+  "clipped-fail": "clippedText",
+  "tabs-fail": "clippedText",
+  "overlap-pass": null,
+  "pinned-pass": null,
+  "overlap-fail": "overlappingControls",
+  "contrast-pass": null,
+  "contrast-fail": "lowContrast",
+};
 const viewports = [
   { name: "desktop", width: 1440, height: 1000 },
   { name: "mobile", width: 390, height: 844 },
@@ -139,6 +152,12 @@ try {
     returnByValue: true,
   });
   report.interaction = interaction.result.value;
+  report.assertionCases = {};
+  for (const name of Object.keys(assertionCases)) {
+    await connection.command("Page.navigate", { url: `${pathToFileURL(assertionFixture).href}?case=${name}` });
+    await waitForReady(connection);
+    report.assertionCases[name] = await assertPage(connection);
+  }
   report.checks = evaluate(report);
   report.passed = report.checks.every((entry) => entry.ok);
   writeFileSync(join(output, "report.json"), `${JSON.stringify(report, null, 2)}\n`);
@@ -214,6 +233,12 @@ async function waitForReady(connection) {
   throw new Error("Fixture did not finish loading.");
 }
 
+async function assertPage(connection) {
+  const result = await connection.command("Runtime.evaluate", { expression: `(${pageAssertions})()`, returnByValue: true });
+  if (result.exceptionDetails) throw new Error(`Page assertions failed to run: ${result.exceptionDetails.text}`);
+  return result.result.value;
+}
+
 async function measure(connection, viewport, quality) {
   const expression = `JSON.stringify((() => {
     const visible = (element) => {
@@ -259,7 +284,7 @@ async function measure(connection, viewport, quality) {
   })())`;
   const result = await connection.command("Runtime.evaluate", { expression, returnByValue: true });
   if (result.exceptionDetails) throw new Error(`Could not measure fixture: ${result.exceptionDetails.text}`);
-  return { quality, viewportName: viewport.name, ...JSON.parse(result.result.value) };
+  return { quality, viewportName: viewport.name, ...JSON.parse(result.result.value), ...await assertPage(connection) };
 }
 
 function evaluate(report) {
@@ -285,6 +310,13 @@ function evaluate(report) {
     check("poor fixture demonstrates unclear copy", poorMobile.vagueControlLabels.length > 0),
     check("poor fixture omits a selected tab state", poorDesktop.selectedTabs === 0 && poorMobile.selectedTabs === 0),
     check("poor fixture adds decorative chips", poorMobile.decorativeChipCount > 0),
+    ...["clippedText", "overlappingControls", "lowContrast"].map((key) =>
+      check(`good fixture has no ${key}`, goodDesktop[key].length === 0 && goodMobile[key].length === 0)),
+    ...Object.entries(assertionCases).map(([name, expected]) => {
+      const found = report.assertionCases[name];
+      const tripped = ["clippedText", "overlappingControls", "lowContrast"].filter((key) => found[key].length);
+      return check(`assertion case ${name}`, tripped.join() === (expected ?? ""));
+    }),
   ];
 }
 

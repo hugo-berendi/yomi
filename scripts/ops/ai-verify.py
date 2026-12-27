@@ -3,8 +3,10 @@
 
 import argparse
 import json
+import os
 import runpy
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -326,7 +328,8 @@ def discover(root):
     }
 
 
-GUEST_RUN = """import hashlib
+GUEST_RUN = """import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -334,10 +337,11 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 from ai_source import workspace
 
-run_id, timeout, artifacts, *command = sys.argv[2:]
+run_id, timeout, artifacts, embed, *command = sys.argv[2:]
 receipt = {"run_id": run_id, "command": command, "timed_out": False}
 report = {"receipt": receipt, "logs": {}, "artifacts": []}
 with tempfile.TemporaryDirectory() as temporary:
@@ -369,11 +373,21 @@ if artifacts:
             if path.is_file() and not path.is_symlink() and path.resolve() == path:
                 with path.open("rb") as stream:
                     digest = hashlib.file_digest(stream, "sha256").hexdigest()
-                report["artifacts"].append({"path": str(path.relative_to(workspace)), "sha256": digest})
+                entry = {"path": str(path.relative_to(workspace)), "sha256": digest}
+                if embed and path.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp"):
+                    entry["data"] = base64.b64encode(path.read_bytes()).decode()
+                report["artifacts"].append(entry)
     except (OSError, RuntimeError, ValueError) as error:
         report["evidence_error"] = str(error)
 
-print(json.dumps(report), flush=True)
+# Hako drops whole megabytes of output that arrives faster than it is read
+# (16 MB of screenshots lost blocks; 25 MB paced like this arrived intact).
+output = json.dumps(report) + "\\n"
+for start in range(0, len(output), 65536):
+    sys.stdout.write(output[start : start + 65536])
+    sys.stdout.flush()
+    if len(output) > 65536:
+        time.sleep(0.02)
 code = receipt["exit_code"]
 sys.exit(124 if receipt["timed_out"] else code if code >= 0 else 128 - code)
 """
@@ -393,7 +407,7 @@ def message(completed):
     )
 
 
-def run_vm(root, check, keep):
+def run_vm(root, check, keep, images=False):
     run_id = f"verify-{check.id}-{uuid.uuid4().hex[:12]}"
     result = {"status": "blocked", "phase": "prepare", "run_id": run_id}
     try:
@@ -409,6 +423,7 @@ def run_vm(root, check, keep):
                 run_id,
                 str(check.timeout),
                 check.artifacts or "",
+                "images" if images else "",
                 *check.command,
             )
             hako["write_hako_project"](staging, command, net=("internet",))
@@ -456,7 +471,9 @@ def run_vm(root, check, keep):
             report = (
                 Path(tempfile.mkdtemp(prefix=f"{run_id}-evidence-")) / "report.json"
             )
-            report.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+            report.write_text(
+                json.dumps(without_images(result), indent=2) + "\n", encoding="utf-8"
+            )
             result["evidence_path"] = str(report)
     except subprocess.TimeoutExpired as error:
         result["error"] = str(error)
@@ -471,9 +488,19 @@ def run_vm(root, check, keep):
     return result
 
 
-def run_check(root, check, keep):
+def without_images(result):
+    if "artifacts" not in result:
+        return result
+    artifacts = [
+        {key: value for key, value in artifact.items() if key != "data"}
+        for artifact in result["artifacts"]
+    ]
+    return {**result, "artifacts": artifacts}
+
+
+def run_check(root, check, keep, images=False):
     if check.runner == "vm":
-        return run_vm(root, check, keep)
+        return run_vm(root, check, keep, images)
     try:
         commit = captured(["git", "rev-parse", "HEAD"], cwd=root)
         if commit.returncode:
@@ -517,6 +544,26 @@ def screenshot_hashes(report, profile):
     return images
 
 
+def state_directory():
+    base = os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state"
+    return Path(base) / "yomi"
+
+
+def load_visual():
+    # Loaded on demand: listing and running checks do not need it.
+    return runpy.run_path(str(Path(__file__).with_name("ai-visual.py")))
+
+
+def read_baseline(path, profile):
+    """Return (image directory, None) or (None, hashes of an old JSON report)."""
+    if path.is_dir():
+        manifest = load_visual()["read_manifest"](path)
+        if manifest["profile"] != profile:
+            raise ValueError("baseline belongs to another project profile")
+        return path, None
+    return None, screenshot_hashes(json.loads(path.read_text()), profile)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("repo", nargs="?", type=Path, default=Path.cwd())
@@ -528,10 +575,23 @@ def main(argv=None):
         help="save a host copy of the guest log tails and artifact manifest",
     )
     parser.add_argument("--json", action="store_true")
-    parser.add_argument(
+    baselines = parser.add_mutually_exclusive_group()
+    baselines.add_argument(
         "--baseline",
         type=Path,
-        help="flag screenshot changes against an earlier passing visual JSON report",
+        nargs="?",
+        const=True,
+        metavar="DIR",
+        help="compare screenshots with a recorded baseline (default: this profile's); "
+        "an old JSON report is compared by exact hash",
+    )
+    baselines.add_argument(
+        "--record-baseline",
+        type=Path,
+        nargs="?",
+        const=True,
+        metavar="DIR",
+        help="store the screenshots of a passing visual run as a private baseline",
     )
     args = parser.parse_args(argv)
     if args.run and not args.check:
@@ -548,13 +608,29 @@ def main(argv=None):
     if unknown:
         parser.error(f"unknown checks for {name}: {', '.join(sorted(unknown))}")
 
-    if args.baseline:
+    target = args.baseline or args.record_baseline
+    if target:
+        option = "--baseline" if args.baseline else "--record-baseline"
         if not args.run or "visual" not in args.check:
-            parser.error("--baseline requires --run --check visual")
+            parser.error(f"{option} requires --run --check visual")
+        if target is True:
+            target = state_directory() / "visual-baselines" / name
+        target = target.expanduser().absolute()
+    directory = magick = None
+    if args.baseline:
         try:
-            expected = screenshot_hashes(json.loads(args.baseline.read_text()), name)
+            directory, expected = read_baseline(target, name)
+            if directory:
+                magick = load_visual()["magick_binary"]()
+            else:
+                print(
+                    "ai-verify: hash-only baseline, comparing exactly; "
+                    "record images with --record-baseline",
+                    file=sys.stderr,
+                )
         except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
             parser.error(f"invalid baseline: {error}")
+    images = bool(directory or args.record_baseline)
     report = {"project": str(root), "profile": name, "checks": []}
     failed = False
     for check in PROFILES[name][1]:
@@ -570,24 +646,70 @@ def main(argv=None):
                     "error": "check evidence is missing from this checkout",
                 }
             else:
-                result = run_check(root, check, args.keep_workspace)
+                result = run_check(
+                    root,
+                    check,
+                    args.keep_workspace,
+                    images and check.id == "visual",
+                )
             entry["result"] = result
             failed |= result["status"] != "passed" or result.get("cleanup") == "failed"
 
-    if args.baseline and not failed:
+    text = []
+    if target and not failed:
         try:
-            actual = screenshot_hashes(report, name)
-            changes = sorted(
-                path
-                for path in expected.keys() | actual.keys()
-                if expected.get(path) != actual.get(path)
-            )
-            report["screenshot_changes"] = changes
-            failed = bool(changes)
-            if changes and not args.json:
-                print("Review changed screenshots:", *changes, sep="\n")
-        except ValueError as error:
+            visual = next(e for e in report["checks"] if e["id"] == "visual")["result"]
+            if args.record_baseline:
+                count = load_visual()["record"](
+                    visual["artifacts"], target, name, visual.get("source")
+                )
+                report["baseline_recorded"] = {"path": str(target), "images": count}
+                text = [f"Recorded {count} screenshots in {target}"]
+            elif directory:
+                state = state_directory() / "visual-diffs"
+                state.mkdir(mode=0o700, parents=True, exist_ok=True)
+                output = Path(tempfile.mkdtemp(prefix=f"{name}-", dir=state))
+                module = load_visual()
+                comparison = module["compare"](
+                    visual["artifacts"], directory, output, magick
+                )
+                report["screenshot_comparison"] = comparison
+                changes = sorted(
+                    [entry["path"] for entry in comparison["changed"]]
+                    + comparison["added"]
+                    + comparison["removed"]
+                )
+                report["screenshot_changes"] = changes
+                failed = bool(changes)
+                text = [module["summary"](comparison)]
+                if not changes:
+                    shutil.rmtree(output)
+            else:
+                actual = screenshot_hashes(report, name)
+                changes = sorted(
+                    path
+                    for path in expected.keys() | actual.keys()
+                    if expected.get(path) != actual.get(path)
+                )
+                report["screenshot_changes"] = changes
+                failed = bool(changes)
+                if changes:
+                    text = ["Review changed screenshots:", *changes]
+        except (
+            OSError,
+            ValueError,
+            TypeError,
+            KeyError,
+            subprocess.SubprocessError,
+        ) as error:
             parser.exit(1, f"ai-verify: {error}\n")
+    elif target:
+        text = ["Screenshots were not compared or recorded: a check did not pass."]
+    for entry in report["checks"]:
+        if "result" in entry:
+            entry["result"] = without_images(entry["result"])
+    if text and not args.json:
+        print(*text, sep="\n")
     if args.json:
         print(json.dumps(report, indent=2))
     else:

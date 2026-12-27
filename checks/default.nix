@@ -32,6 +32,8 @@
     ../tests/test_ai_task.py
     ../scripts/ops/ai-verify.py
     ../tests/test_ai_verify.py
+    ../scripts/ops/ai-visual.py
+    ../tests/test_ai_visual.py
     ../scripts/ops/ai-idle-update.py
     ../tests/test_ai_idle_update.py
     ../scripts/ops/t3-upgrade-check.py
@@ -114,7 +116,7 @@ in
         touch "$out"
       '';
     # Unit tests that load their script from the repository by path.
-    python-units = pkgs.runCommand "python-unit-tests" {nativeBuildInputs = [pkgs.python3 pkgs.gitMinimal];} ''
+    python-units = pkgs.runCommand "python-unit-tests" {nativeBuildInputs = [pkgs.python3 pkgs.gitMinimal pkgs.imagemagick];} ''
       cd ${pythonSource}
       PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests
       touch "$out"

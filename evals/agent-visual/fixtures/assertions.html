@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Assertion fixtures</title>
+    <style>
+      body { margin: 0; padding: 16px; font: 14px sans-serif; color: #202b38; background: #fff; }
+      button { font: inherit; color: #202b38; background: #eef1f4; border: 0; padding: 8px 12px; white-space: nowrap; }
+      .scroll { width: 300px; overflow: auto; }
+      .wide { width: 700px; }
+      .label { width: 260px; overflow: hidden; white-space: nowrap; }
+      .tabs { display: flex; width: 320px; overflow-x: auto; }
+    </style>
+  </head>
+  <body>
+    <!-- Each case is loaded as ?case=<name>; "-pass" is the nearest correct version. -->
+    <template id="clipped-pass">
+      <div class="scroll"><div class="wide"><p class="label">Kurzer Name</p><p>Eine lange Zeile, die man durch Scrollen vollständig lesen kann.</p></div></div>
+      <div class="tabs" role="tablist"><button role="tab">Offen</button><button role="tab">Erledigt</button></div>
+    </template>
+    <template id="clipped-fail">
+      <div class="scroll"><div class="wide"><p class="label">Ein sehr langer Name, der in seiner Spalte abgeschnitten wird</p></div></div>
+    </template>
+    <template id="tabs-fail">
+      <div class="tabs" role="tablist"><button role="tab">Offene Aufgaben</button><button role="tab">Erledigte Aufgaben</button><button role="tab">Archivierte Aufgaben</button></div>
+    </template>
+    <template id="overlap-pass">
+      <button>Speichern</button> <button>Verwerfen</button>
+    </template>
+    <template id="pinned-pass">
+      <div style="height: 2000px"><button style="position: absolute; top: 40px">Darunter</button></div>
+      <button style="position: fixed; top: 40px; left: 16px">Leiste</button>
+    </template>
+    <template id="overlap-fail">
+      <button>Speichern</button> <button style="margin-left: -40px">Verwerfen</button>
+    </template>
+    <template id="contrast-pass">
+      <p style="color: #5d6872">Heute fällig</p>
+      <p style="color: #fff; background: #245c78">Aktiv</p>
+    </template>
+    <template id="contrast-fail">
+      <p style="color: #9aa3ab">Heute fällig</p>
+      <p style="opacity: .4">Morgen fällig</p>
+    </template>
+    <script>
+      document.body.append(document.getElementById(new URLSearchParams(location.search).get("case")).content.cloneNode(true));
+    </script>
+  </body>
+</html>
