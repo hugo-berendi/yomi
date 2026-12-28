@@ -2,7 +2,7 @@ name: Update Flake Inputs
 on:
   # Daily at 18:00 Berlin (the Forgejo host's local time), so a merged bump is
   # live after inari's 04:00 auto-upgrade. Only llm-agents and t3code-nix move
-  # on most days; the full update runs Monday and Thursday (see the update
+  # on most days; the wider update runs Monday and Thursday (see the update
   # step). The writes land on the NVMe holding zroot, which is near its rated
   # endurance.
   # update-packages runs 30 minutes later on the same runner.
@@ -58,11 +58,24 @@ jobs:
         # follows and
         # is prebuilt on cache.numtide.com, so bumping it is nearly free;
         # t3code-nix moves with it.
-        # Everything else, nixpkgs above all, can move a stdenv and rebuild the
-        # world, so it only moves on Monday and Thursday.
+        # A nixpkgs update can move stdenv, so it only runs Monday and Thursday.
+        # Keep Hakari at its locked revision. Forgejo refused the runner's
+        # deploy key when the update tried to read that repository.
         run: |
           case "$(date +%u)" in
-            1|4) nix flake update ;;
+            1|4)
+              python3 - <<'PY'
+          import json
+          import os
+
+          with open("flake.lock") as lock_file:
+              lock = json.load(lock_file)
+          inputs = sorted(set(lock["nodes"][lock["root"]]["inputs"]) - {"hakari"})
+          if not inputs:
+              raise SystemExit("No flake inputs selected for update")
+          os.execvp("nix", ["nix", "flake", "update", *inputs])
+          PY
+              ;;
             *) nix flake update llm-agents t3code-nix ;;
           esac
       - name: Commit to the update branch
