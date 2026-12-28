@@ -7,9 +7,11 @@ import json
 import os
 import tempfile
 import threading
+import tracemalloc
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 SPEC = importlib.util.spec_from_file_location(
     "t3_upgrade_check", Path(__file__).parents[1] / "scripts/ops/t3-upgrade-check.py"
@@ -110,6 +112,46 @@ class T3UpgradeCheckTests(unittest.TestCase):
         )
         self.assertEqual(status, 1)
         self.assertNotIn("hunter2", message)
+
+    def test_memory_names_only_missing_tools_in_order(self):
+        for program, missing in (
+            (b"", "t3_memory_list, t3_memory_put, t3_memory_delete"),
+            (b"t3_memory_put", "t3_memory_list, t3_memory_delete"),
+            (b"t3_memory_delete t3_memory_list t3_memory_pu", "t3_memory_put"),
+        ):
+            with self.subTest(program):
+                self.assertEqual(
+                    self.run_check("memory", *self.process(program)),
+                    (1, f"T3 Code memory: running server lacks {missing}\n"),
+                )
+
+    def test_memory_tools_across_chunk_boundaries(self):
+        tools = b"t3_memory_delete t3_memory_put t3_memory_list"
+        # Chunks shorter than a name must work too, as reads may come up short.
+        for chunk in (1, 5, 16, 17, 64):
+            for offset in range(chunk):
+                location = self.process(b"x" * offset + tools)
+                with (
+                    self.subTest(chunk=chunk, offset=offset),
+                    mock.patch.object(t3, "CHUNK", chunk),
+                ):
+                    self.assertEqual(self.run_check("memory", *location), (0, ""))
+
+    def test_memory_scan_does_not_load_whole_program(self):
+        tools = b" ".join(t3.MEMORY_TOOLS)
+        location = self.process(b"\0" * (32 * t3.CHUNK) + tools)
+        tracemalloc.start()
+        self.addCleanup(tracemalloc.stop)
+        self.assertEqual(self.run_check("memory", *location), (0, ""))
+        self.assertLess(tracemalloc.get_traced_memory()[1], 8 * t3.CHUNK)
+
+    def test_unreadable_program_is_not_the_server(self):
+        location = self.process(b"")
+        with mock.patch.object(t3, "missing_from", side_effect=PermissionError):
+            self.assertEqual(
+                self.run_check("memory", *location),
+                (1, "T3 Code memory: no t3 server process found\n"),
+            )
 
     def test_process_from_older_build_fails(self):
         location = self.process(b"")

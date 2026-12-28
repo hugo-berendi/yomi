@@ -16,6 +16,8 @@ from urllib.request import urlopen
 
 UNIT = "t3code-web.service"
 TIMEOUT = 3
+CHUNK = 256 * 1024
+MEMORY_TOOLS = (b"t3_memory_list", b"t3_memory_put", b"t3_memory_delete")
 
 
 class Failure(Exception):
@@ -69,6 +71,20 @@ def check_build(args):
     raise Failure("the running process is an older build; restart " + UNIT)
 
 
+def missing_from(path, needles):
+    """Return the needles absent from a file too large to load whole."""
+    missing = list(needles)
+    overlap = max(map(len, needles)) - 1
+    tail = b""
+    with path.open("rb", buffering=0) as file:
+        while missing and (chunk := file.read(CHUNK)):
+            # Keep the previous end: a needle may span two chunks.
+            window = tail + chunk
+            missing = [needle for needle in missing if needle not in window]
+            tail = window[-overlap:]
+    return missing
+
+
 def check_memory(args):
     for process in unit_processes(args):
         try:
@@ -78,17 +94,15 @@ def check_memory(args):
             if b"serve" not in (process / "cmdline").read_bytes().split(b"\0"):
                 continue
             environment = (process / "environ").read_bytes().split(b"\0")
-            program = (process / "exe").read_bytes()
+            missing = missing_from(process / "exe", MEMORY_TOOLS)
         except OSError:
             # The sandbox launcher refuses inspection by anyone but root.
             continue
         # Never print the environment: it may hold secrets.
         if b"T3CODE_MEMORY_ENABLED=false" in environment:
             raise Failure("memory is disabled in the running server")
-        tools = (b"t3_memory_list", b"t3_memory_put", b"t3_memory_delete")
-        missing = [tool.decode() for tool in tools if tool not in program]
         if missing:
-            raise Failure("running server lacks " + ", ".join(missing))
+            raise Failure("running server lacks " + b", ".join(missing).decode())
         return
     raise Failure("no t3 server process found")
 
