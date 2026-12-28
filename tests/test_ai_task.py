@@ -241,6 +241,49 @@ class TaskLedgerTest(unittest.TestCase):
         self.assertEqual(recovered["events"][-1]["kind"], "worker-recovered")
         self.assertEqual(partial.read_text(), "partial work\n")
 
+    def test_delayed_recovery_cannot_release_a_replacement_worker(self):
+        claim = ("worker", "task", "sol", "--scope", "src")
+        previous = self.call(*claim)["workers"]["sol"]
+        self.call("release", "task", "sol")
+        current = self.call(*claim)["workers"]["sol"]
+        recover = ("recover", "task", "sol", "--evidence", "Session confirmed stopped")
+        self.call(*recover, error="--reservation")
+        self.call("release", "task", "sol", error="--reservation")
+        self.assertNotEqual(previous["id"], current["id"])
+        self.call(
+            *recover, "--reservation", previous["id"], error="reservation changed"
+        )
+        self.assertEqual(self.call("resume", "task")["workers"]["sol"], current)
+        recovered = self.call(*recover, "--reservation", current["id"])
+        self.assertEqual(recovered["workers"], {})
+        self.assertEqual(recovered["events"][-1]["reservation"], current)
+
+    def test_removed_worktree_cannot_take_more_worker_reservations(self):
+        worktree = self.repo.parent / "worktree"
+        self.git("worktree", "add", "--quiet", "--detach", str(worktree), "HEAD")
+        self.call(
+            "start",
+            "worktree-task",
+            "--repo",
+            str(worktree),
+            "--request",
+            "Temporary worktree investigation",
+        )
+        self.call("worker", "worktree-task", "sol", "--scope", "src")
+        self.git("worktree", "remove", str(worktree))
+        self.call(
+            "worker",
+            "worktree-task",
+            "luna",
+            "--scope",
+            "tests",
+            error="current checkout unavailable",
+        )
+        recovered = self.call(
+            "recover", "worktree-task", "sol", "--evidence", "Session confirmed stopped"
+        )
+        self.assertEqual(recovered["workers"], {})
+
     def test_preflight_checks_live_model_scope_duplicate_and_review_budget(self):
         self.call("worker", "task", "other", "--scope", "src")
         self.call("start", "second", "--request", "Different investigation")

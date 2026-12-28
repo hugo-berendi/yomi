@@ -13,6 +13,7 @@ import tempfile
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from uuid import uuid4
 
 SAFE_RETRY_LIMIT = 3
 TRANSIENT_FAILURES = {"timeout", "rate-limit", "connection"}
@@ -118,7 +119,14 @@ def ledger(directory, write):
                 os.close(dir_fd)
 
 
-def scope_paths(repo, scopes):
+def scope_paths(task, scopes):
+    repo = Path(task["repo"])
+    try:
+        current = repository(repo)
+    except subprocess.CalledProcessError:
+        raise ValueError(f"current checkout unavailable: {repo}") from None
+    if current != repo:
+        raise ValueError(f"current checkout unavailable: {repo}")
     result = set()
     for scope in scopes:
         if Path(scope).is_absolute():
@@ -156,12 +164,11 @@ def scope_conflicts(tasks, task, paths):
 
 
 def claim(tasks, task, args):
-    repo = Path(task["repo"])
-    paths = scope_paths(repo, args.scope)
+    paths = scope_paths(task, args.scope)
     reservation = {"scope": [str(path) for path in paths], "link": args.link}
     current = task["workers"].get(args.worker)
     if current is not None:
-        if current == reservation:
+        if all(current[key] == value for key, value in reservation.items()):
             return False
         raise ValueError(
             f"release active worker before changing its reservation: {args.worker}"
@@ -169,8 +176,47 @@ def claim(tasks, task, args):
     if conflict := next(scope_conflicts(tasks, task, paths), None):
         path, issue = conflict
         raise ValueError(f"scope {path} {issue}")
-    task["workers"][args.worker] = reservation
+    task["workers"][args.worker] = reservation | {"id": uuid4().hex}
     return True
+
+
+def release_worker(task, args):
+    reservation = task["workers"].get(args.worker)
+    if reservation is None:
+        raise ValueError(f"unknown worker: {args.worker}")
+    reservation_id = reservation.get("id")
+    if args.reservation is not None and args.reservation != reservation_id:
+        raise ValueError(f"worker reservation changed: {args.worker}")
+    if (
+        reservation_id
+        and args.reservation is None
+        and any(
+            event["kind"] in {"worker-released", "worker-recovered"}
+            and event["worker"] == args.worker
+            for event in task["events"]
+        )
+    ):
+        raise ValueError(
+            f"--reservation is required for a reused worker: {args.worker}"
+        )
+
+    kind = "worker-released"
+    evidence = {}
+    if args.action == "recover":
+        if not args.evidence.strip():
+            raise ValueError("--evidence is required")
+        kind = "worker-recovered"
+        evidence = {"text": args.evidence}
+    task["events"].append(
+        {
+            "kind": kind,
+            "worker": args.worker,
+            "reservation": reservation,
+            "at": timestamp(),
+            **evidence,
+        }
+    )
+    del task["workers"][args.worker]
 
 
 def revisions(task, args):
@@ -183,7 +229,7 @@ def revisions(task, args):
 
 
 def preflight(tasks, task, args):
-    paths = scope_paths(Path(task["repo"]), args.scope)
+    paths = scope_paths(task, args.scope)
     issues = [issue for _, issue in scope_conflicts(tasks, task, paths)]
     if duplicate := duplicate_investigation(tasks, task):
         issues.append(f"duplicate active investigation: {duplicate}")
@@ -372,21 +418,7 @@ def run(tasks, args):
             if not claim(tasks, task, args):
                 return task
         elif action in {"release", "recover"}:
-            if args.worker not in task["workers"]:
-                raise ValueError(f"unknown worker: {args.worker}")
-            if action == "recover":
-                if not args.evidence or not args.evidence.strip():
-                    raise ValueError("--evidence is required")
-                task["events"].append(
-                    {
-                        "kind": "worker-recovered",
-                        "worker": args.worker,
-                        "reservation": task["workers"][args.worker],
-                        "text": args.evidence,
-                        "at": timestamp(),
-                    }
-                )
-            del task["workers"][args.worker]
+            release_worker(task, args)
         elif action in {"retry", "retry-result"}:
             result = (
                 retry(task, args) if action == "retry" else retry_result(task, args)
@@ -485,7 +517,13 @@ def parser():
         "recover", "release an interrupted worker after verification"
     )
     recover.add_argument("worker", type=identifier)
-    recover.add_argument("--evidence")
+    recover.add_argument("--evidence", default="")
+    for command in (release, recover):
+        command.add_argument(
+            "--reservation",
+            type=identifier,
+            help="expected reservation ID from resume, required for a reused worker name",
+        )
     preflight = task_command(
         "preflight", "check paths, catalog and prior review before delegation"
     )
