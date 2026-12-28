@@ -123,9 +123,10 @@ def scope_paths(task, scopes):
     repo = Path(task["repo"])
     try:
         current = repository(repo)
+        git_dir = common_git_dir(repo)
     except subprocess.CalledProcessError:
         raise ValueError(f"current checkout unavailable: {repo}") from None
-    if current != repo:
+    if current != repo or git_dir != task.get("git_common_dir", git_dir):
         raise ValueError(f"current checkout unavailable: {repo}")
     result = set()
     for scope in scopes:

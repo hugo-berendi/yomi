@@ -279,6 +279,15 @@ class TaskLedgerTest(unittest.TestCase):
             "tests",
             error="current checkout unavailable",
         )
+        self.git("init", "--quiet", str(worktree))
+        self.call(
+            "worker",
+            "worktree-task",
+            "luna",
+            "--scope",
+            "tests",
+            error="current checkout unavailable",
+        )
         recovered = self.call(
             "recover", "worktree-task", "sol", "--evidence", "Session confirmed stopped"
         )
