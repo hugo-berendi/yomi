@@ -1,4 +1,6 @@
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import sqlite3
@@ -8,6 +10,7 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest import mock
 
 SCRIPT = Path(
     os.environ.get("AI_ROUTE", Path(__file__).parents[1] / "scripts/ops/ai-route.py")
@@ -32,6 +35,12 @@ class RouteTests(unittest.TestCase):
                 )
             """)
 
+    def snapshot(self, now):
+        return route.quota_snapshot(route.quota_rows(self.database, now), now)
+
+    def state(self, now, database=None):
+        return route.quota_state(route.quota_rows(database or self.database, now), now)
+
     def test_quota_pairs_windows_per_account_and_keeps_freshest_value(self):
         now = self.now
         with closing(sqlite3.connect(self.database)) as db, db:
@@ -48,11 +57,9 @@ class RouteTests(unittest.TestCase):
                     (now, "claude", "second", "7d", 1, now + 500),
                 ],
             )
-        self.assertEqual(route.quota_snapshot(self.database, now), {"codex": 67})
-        self.assertEqual(route.quota_snapshot(self.database, now + 501), {})
-        self.assertEqual(
-            route.quota_snapshot(self.database, now + route.QUOTA_MAX_AGE_MS + 1), {}
-        )
+        self.assertEqual(self.snapshot(now), {"codex": 67})
+        self.assertEqual(self.snapshot(now + 501), {})
+        self.assertEqual(self.snapshot(now + route.QUOTA_MAX_AGE_MS + 1), {})
 
     def test_exhausted_account_does_not_conflate_stale_others(self):
         now = self.now
@@ -74,7 +81,7 @@ class RouteTests(unittest.TestCase):
                     (now, "claude", "full", "7d", 80, now + 500),
                 ],
             )
-        self.assertEqual(route.quota_snapshot(self.database, now), {"codex": 0})
+        self.assertEqual(self.snapshot(now), {"codex": 0})
 
     def test_model_specific_limits_constrain_only_the_corresponding_account(self):
         now = self.now
@@ -99,7 +106,7 @@ class RouteTests(unittest.TestCase):
                     ),
                 ],
             )
-        quota = route.quota_snapshot(self.database, now)
+        quota = self.snapshot(now)
         self.assertEqual(quota, {"claude": 86, "claude-opus": 3})
         self.assertEqual(
             route.available_advice(
@@ -120,7 +127,7 @@ class RouteTests(unittest.TestCase):
                     (now, "claude", "alpha", "7d-sonnet", 95, now + 500),
                 ],
             )
-        quota = route.quota_snapshot(self.database, now)
+        quota = self.snapshot(now)
         self.assertEqual(quota, {"claude": 80, "claude-opus": 0, "claude-sonnet": 5})
         self.assertIsNone(
             route.available_advice({route.OPUS}, "design", "medium", 0, quota)[0]
@@ -260,15 +267,13 @@ class RouteTests(unittest.TestCase):
 
     def test_quota_state_tells_live_stale_and_unavailable_apart(self):
         now = self.now
-        missing = route.quota_state(self.root / "absent.db", now)
+        missing = self.state(now, self.root / "absent.db")
         self.assertEqual(missing["quota_status"], "unavailable")
         self.assertIsNone(missing["quota_sample_age_seconds"])
-        self.assertEqual(
-            route.quota_state(self.database, now)["quota_status"], "unavailable"
-        )
+        self.assertEqual(self.state(now)["quota_status"], "unavailable")
         self.add_quota((now - 2000, "codex", "a", "5h", 10, now + 10**7))
-        self.assertEqual(route.quota_state(self.database, now)["quota_status"], "live")
-        old = route.quota_state(self.database, now + route.QUOTA_MAX_AGE_MS)
+        self.assertEqual(self.state(now)["quota_status"], "live")
+        old = self.state(now + route.QUOTA_MAX_AGE_MS)
         self.assertEqual(old["quota_status"], "stale")
         self.assertEqual(old["quota_sample_age_seconds"], 902)
         self.assertIsNone(old["next_capacity"])
@@ -284,13 +289,11 @@ class RouteTests(unittest.TestCase):
             (now, "claude", "c", "7d", 10, now + 900_000),
             (now, "claude", "c", "7d-opus", 100, now - 1),
         )
-        state = route.quota_state(self.database, now)
+        state = self.state(now)
         self.assertEqual(state["next_capacity"]["provider"], "claude")
         self.assertEqual(state["exhausted_until"]["codex"], "1970-01-01T02:48:40+00:00")
         self.add_quota((now, "claude", "d", "5h", 0, None))
-        self.assertNotIn(
-            "claude", route.quota_state(self.database, now)["exhausted_until"]
-        )
+        self.assertNotIn("claude", self.state(now)["exhausted_until"])
 
     def test_unused_window_without_reset_counts_as_headroom(self):
         now = self.now
@@ -298,7 +301,7 @@ class RouteTests(unittest.TestCase):
             (now, "claude", "a", "5h", 0, None),
             (now, "claude", "a", "7d", 20, now + 500),
         )
-        self.assertEqual(route.quota_snapshot(self.database, now), {"claude": 80})
+        self.assertEqual(self.snapshot(now), {"claude": 80})
 
     def test_used_window_without_reset_still_constrains_routing(self):
         now = self.now
@@ -307,15 +310,58 @@ class RouteTests(unittest.TestCase):
             (now, "claude", "a", "7d", 20, now + 500),
             (now, "claude", "a", "7d-opus", 100, None),
         )
-        quota = route.quota_snapshot(self.database, now)
+        quota = self.snapshot(now)
         self.assertEqual(quota, {"claude": 80, "claude-opus": 0})
         self.assertIsNone(
             route.available_advice({route.OPUS}, "design", "medium", 0, quota)[0]
         )
         self.add_quota((now, "claude", "a", "7d", 100, None))
-        quota = route.quota_snapshot(self.database, now)
+        quota = self.snapshot(now)
         self.assertEqual(quota["claude"], 0)
-        self.assertIsNone(route.quota_state(self.database, now)["next_capacity"])
+        self.assertIsNone(self.state(now)["next_capacity"])
+
+    def test_quota_rows_take_the_newest_sample_of_every_window(self):
+        now = self.now
+        reset = now + 500
+        self.add_quota(
+            (now, "codex", "b", "5h", 10, reset),
+            (now, "codex", "b", "5h", 20, None),
+            (now - 5, "codex", "b", "5h", 30, reset),
+            (now + 1, "codex", "b", "5h", 40, reset),
+            (now + 1, "codex", "future", "5h", 40, reset),
+            (now - 10**7, "claude", "retired", "7d", 50, now - 1),
+            (now, "claude", None, "7d-opus", 60, reset),
+            (now, "codex", "b", "7d-opus", 70, reset),
+            (now, "claude", "a", "30d", 80, reset),
+            (now, "other", "a", "5h", 90, reset),
+        )
+        expected = [
+            ("claude", None, "7d-opus", 60, reset, now),
+            ("claude", "retired", "7d", 50, now - 1, now - 10**7),
+            ("codex", "b", "5h", 20, None, now),
+        ]
+        self.assertEqual(route.quota_rows(self.database, now), expected)
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute(
+                "CREATE INDEX quota_key ON quota (time_ms, provider, account, kind)"
+            )
+        self.assertEqual(route.quota_rows(self.database, now), expected)
+
+    def test_routing_reads_quota_once(self):
+        for selection in (["--available", route.SOL], ["--model", route.SOL]):
+            argv = [
+                "ai-route.py",
+                *selection,
+                *("--parts", "2", "--quota-db", str(self.database)),
+                *("--t3-db", str(self.root / "absent"), "--eval-dir", str(self.root)),
+            ]
+            with (
+                mock.patch.object(sys, "argv", argv),
+                mock.patch.object(route, "quota_rows", return_value=[]) as rows,
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                self.assertEqual(route.main(), 0)
+            rows.assert_called_once()
 
     def test_split_respects_quota_of_eligible_model(self):
         now = route.time.time_ns() // 1_000_000

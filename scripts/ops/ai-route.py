@@ -54,28 +54,35 @@ def quota_rows(database, now):
     """Latest sample per account window, or None when the database is unreadable."""
     try:
         with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
+            # The index starts with time_ms and lacks used_percent. Listing the
+            # windows from it and then seeking each newest row avoids sorting
+            # the whole history, which a window function or GROUP BY would do.
             return db.execute(
                 """
-                SELECT provider, account, kind, used_percent, resets_ms, time_ms
+                SELECT q.provider, q.account, q.kind,
+                       q.used_percent, q.resets_ms, q.time_ms
                 FROM (
-                  SELECT *, row_number() OVER (
-                    PARTITION BY provider, account, kind ORDER BY time_ms DESC, rowid DESC
-                  ) AS latest
-                  FROM quota WHERE time_ms <= ?
+                  SELECT DISTINCT provider, account, kind
+                  FROM quota WHERE time_ms <= :now
                     AND (kind IN ('5h', '7d') OR
                          (provider = 'claude' AND kind IN ('7d-opus', '7d-sonnet')))
                     AND provider IN ('codex', 'claude')
-                ) WHERE latest = 1
+                ) AS w JOIN quota AS q ON q.rowid = (
+                  SELECT rowid FROM quota
+                  WHERE time_ms <= :now AND provider = w.provider
+                    AND account IS w.account AND kind = w.kind
+                  ORDER BY time_ms DESC, rowid DESC LIMIT 1
+                )
+                ORDER BY q.provider, q.account, q.kind
                 """,
-                (now,),
+                {"now": now},
             ).fetchall()
     except sqlite3.Error:
         return None
 
 
-def quota_state(database, now):
+def quota_state(rows, now):
     """Say whether headroom is measured, outdated or missing, and when it returns."""
-    rows = quota_rows(database, now)
     if not rows:
         return {
             "quota_status": "unavailable",
@@ -114,12 +121,10 @@ def quota_state(database, now):
     }
 
 
-def quota_snapshot(database, now):
+def quota_snapshot(rows, now):
     """Report provider and model headroom using the best complete account."""
     grouped = defaultdict(dict)
-    for provider, account, kind, used, resets, sampled in (
-        quota_rows(database, now) or []
-    ):
+    for provider, account, kind, used, resets, sampled in rows or []:
         windows = grouped[provider].setdefault(account, {})
         if usable_sample(used, resets, sampled, now):
             windows[kind] = 100 - used
@@ -576,16 +581,13 @@ def main():
         }
 
     if args.model is not None:
-        extra = (
-            {
-                **quota_state(database, now),
-                **split(
-                    args.model, quota_snapshot(database, now), "explicit selection"
-                ),
+        extra = {}
+        if splitting:
+            rows = quota_rows(database, now)
+            extra = {
+                **quota_state(rows, now),
+                **split(args.model, quota_snapshot(rows, now), "explicit selection"),
             }
-            if splitting
-            else {}
-        )
         print(
             json.dumps(
                 {
@@ -608,7 +610,8 @@ def main():
         parser.error(
             "provide a live --available model allowlist or an explicit --model"
         )
-    quota = quota_snapshot(database, now)
+    rows = quota_rows(database, now)
+    quota = quota_snapshot(rows, now)
     role, role_source = (
         (args.role, "explicit role")
         if args.role
@@ -632,7 +635,7 @@ def main():
                 "reason": reason,
                 "role": role,
                 "role_source": role_source,
-                **quota_state(database, now),
+                **quota_state(rows, now),
                 **split(model, quota, reason),
                 "provider_headroom_percent": {
                     p: quota.get(p) for p in ("codex", "claude")
