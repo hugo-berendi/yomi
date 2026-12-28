@@ -282,6 +282,7 @@ class RouteTests(unittest.TestCase):
             (now, "codex", "b", "7d", 40, now + 900_000),
             (now, "claude", "c", "5h", 100, now + 90_000),
             (now, "claude", "c", "7d", 10, now + 900_000),
+            (now, "claude", "c", "7d-opus", 100, now - 1),
         )
         state = route.quota_state(self.database, now)
         self.assertEqual(state["next_capacity"]["provider"], "claude")
@@ -299,24 +300,79 @@ class RouteTests(unittest.TestCase):
         )
         self.assertEqual(route.quota_snapshot(self.database, now), {"claude": 80})
 
-    def test_split_advice(self):
-        def advise(parts=4, dependent=False, shared=False, quota=None, history=None):
-            found = route.split_advice(
-                parts, dependent, shared, {} if quota is None else quota, history
+    def test_used_window_without_reset_still_constrains_routing(self):
+        now = self.now
+        self.add_quota(
+            (now, "claude", "a", "5h", 15, None),
+            (now, "claude", "a", "7d", 20, now + 500),
+            (now, "claude", "a", "7d-opus", 100, None),
+        )
+        quota = route.quota_snapshot(self.database, now)
+        self.assertEqual(quota, {"claude": 80, "claude-opus": 0})
+        self.assertIsNone(
+            route.available_advice({route.OPUS}, "design", "medium", 0, quota)[0]
+        )
+        self.add_quota((now, "claude", "a", "7d", 100, None))
+        quota = route.quota_snapshot(self.database, now)
+        self.assertEqual(quota["claude"], 0)
+        self.assertIsNone(route.quota_state(self.database, now)["next_capacity"])
+
+    def test_split_respects_quota_of_eligible_model(self):
+        now = route.time.time_ns() // 1_000_000
+        self.add_quota(
+            (now, "codex", "a", "5h", 0, None),
+            (now, "codex", "a", "7d", 0, None),
+            (now, "claude", "b", "5h", 0, None),
+            (now, "claude", "b", "7d", 0, None),
+            (now, "claude", "b", "7d-opus", 75, now + 60_000),
+        )
+
+        def advise():
+            return json.loads(
+                subprocess.check_output(
+                    [
+                        sys.executable,
+                        str(SCRIPT),
+                        "--role",
+                        "design",
+                        "--available",
+                        route.OPUS,
+                        "--parts",
+                        "4",
+                        "--quota-db",
+                        str(self.database),
+                        "--t3-db",
+                        str(self.root / "absent.sqlite"),
+                        "--eval-dir",
+                        str(self.root),
+                    ],
+                    text=True,
+                )
             )
+
+        advice = advise()
+        self.assertEqual(advice["model"], route.OPUS)
+        self.assertEqual(advice["split"]["workers"], 2)
+        self.add_quota((now, "claude", "b", "7d-opus", 100, now + 60_000))
+        advice = advise()
+        self.assertIsNone(advice["model"])
+        self.assertEqual(advice["split"]["advice"], "solo")
+
+    def test_split_advice(self):
+        def advise(parts=4, dependent=False, shared=False, headroom=None, history=None):
+            found = route.split_advice(parts, dependent, shared, headroom, history)
             return found["advice"], found["workers"]
 
-        ample = {"codex": 0, "claude": 80}
-        self.assertEqual(advise(quota=ample), ("swarm", 4))
-        self.assertEqual(advise(dependent=True, quota=ample), ("solo", 1))
-        self.assertEqual(advise(shared=True, quota=ample), ("solo", 1))
-        self.assertEqual(advise(parts=1, quota=ample), ("solo", 1))
-        self.assertEqual(advise(parts=None, quota=ample), ("solo", 1))
-        self.assertEqual(advise(quota={"codex": 5, "claude": 8}), ("solo", 1))
-        self.assertEqual(advise(quota={"claude": 25}), ("swarm", 2))
+        self.assertEqual(advise(headroom=80), ("swarm", 4))
+        self.assertEqual(advise(dependent=True, headroom=80), ("solo", 1))
+        self.assertEqual(advise(shared=True, headroom=80), ("solo", 1))
+        self.assertEqual(advise(parts=1, headroom=80), ("solo", 1))
+        self.assertEqual(advise(parts=None, headroom=80), ("solo", 1))
+        self.assertEqual(advise(headroom=8), ("solo", 1))
+        self.assertEqual(advise(headroom=25), ("swarm", 2))
         self.assertEqual(advise(), ("swarm", 2))
         flaky = {"runs": 20, "failed": 8}
-        self.assertEqual(advise(quota=ample, history=flaky), ("swarm", 2))
+        self.assertEqual(advise(headroom=80, history=flaky), ("swarm", 2))
 
     def test_worker_history_counts_only_delegated_runs(self):
         t3 = self.root / "t3.sqlite"

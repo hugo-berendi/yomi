@@ -41,12 +41,12 @@ CATEGORY_ROLES = {
 
 
 def usable_sample(used, resets, sampled, now):
-    """Accept a fresh sample; an unused window has no reset time yet."""
+    """A fresh sample can measure usage without a known reset time."""
     return (
         sampled >= now - QUOTA_MAX_AGE_MS
         and isinstance(used, (int, float))
         and 0 <= used <= 100
-        and (resets > now if isinstance(resets, int) else resets is None and used == 0)
+        and (resets is None or isinstance(resets, int) and resets > now)
     )
 
 
@@ -85,11 +85,13 @@ def quota_state(database, now):
         }
     age = max(0, now - max(row[5] for row in rows))
     accounts = defaultdict(lambda: defaultdict(list))
-    for provider, account, _kind, used, resets, sampled in rows:
+    for provider, account, kind, used, resets, sampled in rows:
         blocked = accounts[provider][account]
+        if kind not in WINDOWS:
+            continue
         if not usable_sample(used, resets, sampled, now):
             blocked.append(None)
-        elif used >= 100 and _kind in WINDOWS:
+        elif used >= 100:
             blocked.append(resets)
     returns = {}
     for provider, values in accounts.items():
@@ -164,21 +166,26 @@ def fit(role, difficulty, retries):
     }[role]
 
 
+def model_headroom(model, quota):
+    for model_prefix in MODEL_WINDOWS:
+        if model.startswith(model_prefix + "-") and model_prefix in quota:
+            return quota[model_prefix]
+    if model.startswith("claude-"):
+        return quota.get("claude")
+    if model in (SOL, LUNA, ASTRA):
+        return quota.get("codex")
+    return None
+
+
 def available_advice(
     available, role, difficulty, retries, quota, preference_order=None
 ):
-    def headroom(model):
-        for model_prefix in MODEL_WINDOWS:
-            if model.startswith(model_prefix + "-") and model_prefix in quota:
-                return quota[model_prefix]
-        return quota.get("claude" if model.startswith("claude-") else "codex")
-
     role_fit = fit(role, difficulty, retries)
     preferred = preference_order or role_fit
     candidates = [m for m in preferred if m in role_fit and m in available]
     candidates.extend(m for m in role_fit if m in available and m not in candidates)
     for model in candidates:
-        capacity = headroom(model)
+        capacity = model_headroom(model, quota)
         if capacity is None or capacity > LOW_HEADROOM:
             note = (
                 "quota unknown"
@@ -192,7 +199,7 @@ def available_advice(
             )
             return model, f"{source}, {note}"
     for model in candidates:
-        if headroom(model) > 0:
+        if model_headroom(model, quota) > 0:
             return model, "only accounts with low observed headroom fit the role"
     return None, "no eligible model with usable or unknown headroom fits the role"
 
@@ -451,7 +458,7 @@ def worker_history(database, now):
     return {"runs": total, "failed": failed}
 
 
-def split_advice(parts, dependent, shared_files, quota, history):
+def split_advice(parts, dependent, shared_files, headroom, history):
     """Advise solo or swarm. The caller decides."""
 
     def solo(reason):
@@ -463,18 +470,16 @@ def split_advice(parts, dependent, shared_files, quota, history):
         return solo("number of independent parts not given")
     if parts < 2:
         return solo("there is only one part")
-    known = [quota[name] for name in ("codex", "claude") if name in quota]
-    best = max(known, default=None)
-    if best is not None and best <= LOW_HEADROOM:
-        return solo(f"quota is low: at most {best}% headroom observed")
+    if headroom is not None and headroom <= LOW_HEADROOM:
+        return solo(f"quota is low: {headroom}% headroom observed for the model")
     workers = min(parts, MAX_WORKERS)
     notes = [f"{parts} independent parts"]
-    if best is None:
+    if headroom is None:
         workers = min(workers, 2)
         notes.append("headroom unknown, so at most 2 workers")
-    elif best <= SCARCE_HEADROOM:
+    elif headroom <= SCARCE_HEADROOM:
         workers = min(workers, 2)
-        notes.append(f"only {best}% headroom, so at most 2 workers")
+        notes.append(f"only {headroom}% headroom, so at most 2 workers")
     if history and history["runs"] >= MIN_WORKER_RUNS:
         rate = history["failed"] / history["runs"]
         notes.append(f"{history['failed']}/{history['runs']} recent worker runs failed")
@@ -554,19 +559,30 @@ def main():
     database = args.quota_db.expanduser().resolve()
     splitting = args.parts is not None or args.dependent or args.shared_files
 
-    def split(quota):
+    def split(model, quota, reason):
         if not splitting:
             return {}
+        if model is None:
+            return {"split": {"advice": "solo", "workers": 1, "reason": reason}}
         history = worker_history(args.t3_db.expanduser().resolve(), now)
         return {
             "split": split_advice(
-                args.parts, args.dependent, args.shared_files, quota, history
+                args.parts,
+                args.dependent,
+                args.shared_files,
+                model_headroom(model, quota),
+                history,
             )
         }
 
     if args.model is not None:
         extra = (
-            {**quota_state(database, now), **split(quota_snapshot(database, now))}
+            {
+                **quota_state(database, now),
+                **split(
+                    args.model, quota_snapshot(database, now), "explicit selection"
+                ),
+            }
             if splitting
             else {}
         )
@@ -617,7 +633,7 @@ def main():
                 "role": role,
                 "role_source": role_source,
                 **quota_state(database, now),
-                **split(quota),
+                **split(model, quota, reason),
                 "provider_headroom_percent": {
                     p: quota.get(p) for p in ("codex", "claude")
                 },
