@@ -147,11 +147,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798395024,
-        "narHash": "sha256-fYoF++7ekmTogATiJjCMUdsNFcMQ2DgkUeZL8W5Nx6w=",
+        "lastModified": 1798402522,
+        "narHash": "sha256-+v/B7tNy30ofpzMoh6x4Fn0XR850xi6XmjaZcqzq6aU=",
         "ref": "refs/heads/main",
-        "rev": "a191b651b5ff101bbe5ad273a7f8df9ceab40e37",
-        "revCount": 40,
+        "rev": "5bdc873c16ca3a8f702f1a9218218408826707b3",
+        "revCount": 43,
         "type": "git",
         "url": "https://git.hugo-berendi.de/hugo-berendi/broxy.git"
       },
@@ -1786,11 +1786,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797771259,
-        "narHash": "sha256-tprinbpQFVgzUfM8P6CBG+WilsX3GzLxnHLBr6FzzOo=",
+        "lastModified": 1798400407,
+        "narHash": "sha256-or9SgzBJMsmsFSPoavwG4BCAMVi5AW6CZEayYcuNn7c=",
         "ref": "refs/heads/main",
-        "rev": "9a2561cc4f58f25dfecf907078961caad6831f82",
-        "revCount": 34,
+        "rev": "a91ec0375b03d55972779ccacc7bc793159f65c1",
+        "revCount": 39,
         "type": "git",
         "url": "ssh://forgejo@ssh.git.hugo-berendi.de/hugo-berendi/skills.git"
       },
@@ -2030,11 +2030,11 @@
         "nixpkgs": "nixpkgs_6"
       },
       "locked": {
-        "lastModified": 1798384040,
-        "narHash": "sha256-TS3cx7dieWLRREYd5smD4DyJaVKtYGHOazvhZwy2soI=",
+        "lastModified": 1798402394,
+        "narHash": "sha256-9QXuZkg0+kntwxv571VxcW/X3mfDTwxzyhQLywGgdkc=",
         "ref": "refs/heads/main",
-        "rev": "e60855e58a76fef9d3734ec2dc0ae33df24ce93b",
-        "revCount": 62,
+        "rev": "08f297821cf698ef230e038e22901d4fd35b97f8",
+        "revCount": 65,
         "type": "git",
         "url": "https://git.hugo-berendi.de/hugo-berendi/t3code-nix.git"
       },
