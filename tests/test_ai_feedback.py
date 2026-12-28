@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 FEEDBACK_PATH = Path(
     os.environ.get(
@@ -234,6 +235,85 @@ class FeedbackTest(unittest.TestCase):
         self.assertEqual(
             metrics["Intervention-free completion proxy vs prior period"]["value"], 0
         )
+
+    def test_report_reads_the_item_table_once_and_copies_no_payloads(self):
+        self.outcome_tables()
+        # The indexes T3 has. None of them covers updated_at.
+        self.db.executescript("""
+            CREATE INDEX items_thread ON orchestration_v2_projection_turn_items
+                (thread_id, ordinal);
+            CREATE INDEX items_run ON orchestration_v2_projection_turn_items
+                (run_id, ordinal);
+            CREATE INDEX items_user ON orchestration_v2_projection_turn_items
+                (thread_id, ordinal) WHERE type = 'user_message';
+        """)
+        self.request("private-thread-current", "Build it")
+        self.request("private-thread-current", "continue")
+        self.db.commit()
+
+        statements = []
+        self.db.set_trace_callback(statements.append)
+        self.build()
+        self.db.set_trace_callback(None)
+        create = "CREATE TEMP TABLE feedback_window AS"
+        queries = [sql.replace(create, "").strip() for sql in statements]
+        scans = [
+            sql
+            for sql in queries
+            if sql.startswith("SELECT")
+            and any(
+                row[3] == "SCAN i"
+                for row in self.db.execute(f"EXPLAIN QUERY PLAN {sql}")
+            )
+        ]
+        self.assertEqual(len(scans), 1, scans)
+        columns = self.db.execute("SELECT * FROM temp.feedback_window").description
+        self.assertEqual(
+            {column[0] for column in columns},
+            {"item", "thread_id", "ordinal", "type", "status", "updated_at"},
+        )
+
+        for sql in statements:
+            if "ORDER BY w.thread_id" in sql:
+                plan = self.db.execute(f"EXPLAIN QUERY PLAN {sql}").fetchall()
+                self.assertFalse(any("TEMP B-TREE" in row[3] for row in plan), plan)
+
+    def test_audit_reads_one_snapshot_while_items_change(self):
+        self.db.commit()
+        self.db.execute("PRAGMA journal_mode=WAL")
+        self.item("private-thread-current", "dynamic_tool", {"input": "original"})
+        self.db.commit()
+        index = feedback.index_window
+
+        def concurrent_write(reader, start, end):
+            index(reader, start, end)
+            self.db.execute("DELETE FROM orchestration_v2_projection_turn_items")
+            self.item("deleted-thread", "dynamic_tool", {"input": "replacement"})
+            self.db.commit()
+            rows = list(feedback.tool_calls(reader, start, end))
+            self.assertEqual([row[-1] for row in rows], ["original"])
+
+        with patch.object(feedback, "index_window", concurrent_write):
+            feedback.audit(self.path, 7, datetime(2026, 12, 26, tzinfo=timezone.utc))
+
+    def test_window_bounds_deleted_threads_and_later_reports(self):
+        def fail(thread, day):
+            self.item(thread, "command_execution", {"input": "x"}, "failed", day)
+
+        def failures():
+            metrics = {m["label"]: m["value"] for m in self.build()["metrics"]}
+            current = metrics["Tool failures"]
+            return current, current - metrics["Tool failures vs prior period"]
+
+        fail("private-thread-current", "2026-12-19T00:00:00.000Z")  # current start
+        fail("private-thread-current", "2026-12-26T00:00:00.000Z")  # end, excluded
+        fail("private-thread-current", "2026-12-12T00:00:00.000Z")  # prior start
+        fail("private-thread-current", "2026-12-11T23:59:59.999Z")  # too old
+        fail("deleted-thread", "2026-12-22T00:00:00.000Z")
+        self.assertEqual(failures(), (1, 1))
+        # A second report on the same connection must not reuse the first window.
+        fail("private-thread-current", "2026-12-22T00:00:00.000Z")
+        self.assertEqual(failures(), (2, 1))
 
     def test_worker_metrics_aggregate_delegations_without_exporting_briefs(self):
         private_brief = "Review private project implementation at /secret/path"

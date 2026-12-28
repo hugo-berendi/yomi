@@ -72,21 +72,44 @@ def has_table(db, name):
     )
 
 
+def index_window(db, start, end):
+    """Copy the window's item metadata, no payloads, into a temporary table.
+
+    The projection has no index on updated_at, so every query by time reads the
+    whole table, gigabytes on a used installation. Scan it once per report and
+    fetch payloads by rowid. The table keeps scan order, which bounds the LIMITs.
+    """
+    db.execute("DROP TABLE IF EXISTS temp.feedback_window")
+    db.execute(
+        f"""
+        CREATE TEMP TABLE feedback_window AS
+        SELECT i.rowid AS item, i.thread_id, i.ordinal, i.type, i.status, i.updated_at
+        FROM {PROJECTION}turn_items i
+        CROSS JOIN {PROJECTION}threads t ON t.thread_id = i.thread_id
+        WHERE t.deleted_at IS NULL AND i.updated_at >= ? AND i.updated_at < ?
+          AND i.type IN ('dynamic_tool', 'command_execution', 'approval_request', 'error')
+        """,
+        (start, end),
+    )
+    # Visit rows in report order without sorting their JSON payloads.
+    db.execute(
+        "CREATE INDEX temp.feedback_order ON feedback_window(thread_id, ordinal)"
+    )
+
+
 def period_failure_count(db, start, end):
     return db.execute(
         f"""
-        SELECT count(*)
-        FROM orchestration_v2_projection_turn_items i
-        JOIN orchestration_v2_projection_threads t ON t.thread_id = i.thread_id
-        WHERE t.deleted_at IS NULL AND i.updated_at >= ? AND i.updated_at < ?
-          AND i.type IN {TOOL_EVENTS} AND i.status = 'failed'
+        SELECT count(*) FROM temp.feedback_window
+        WHERE updated_at >= ? AND updated_at < ?
+          AND type IN {TOOL_EVENTS} AND status = 'failed'
         """,
         (start, end),
     ).fetchone()[0]
 
 
 def tool_calls(db, start, end):
-    rows = db.execute(
+    return db.execute(
         f"""
         SELECT i.thread_id, i.type, i.status, i.updated_at,
           CASE WHEN json_valid(i.payload_json) THEN
@@ -97,16 +120,15 @@ def tool_calls(db, start, end):
           CASE WHEN json_valid(i.payload_json) THEN
             substr(json_extract(i.payload_json, '$.input'), 1, 1024)
           END
-        FROM orchestration_v2_projection_turn_items i
-        JOIN orchestration_v2_projection_threads t ON t.thread_id = i.thread_id
-        WHERE t.deleted_at IS NULL AND i.updated_at >= ? AND i.updated_at < ?
-          AND i.type IN {TOOL_EVENTS} AND i.status IN ('completed', 'failed')
-        ORDER BY i.thread_id, i.ordinal
+        FROM temp.feedback_window w
+        CROSS JOIN orchestration_v2_projection_turn_items i ON i.rowid = w.item
+        WHERE w.updated_at >= ? AND w.updated_at < ?
+          AND w.type IN {TOOL_EVENTS} AND w.status IN ('completed', 'failed')
+        ORDER BY w.thread_id, w.ordinal
         LIMIT ?
         """,
         (start, end, MAX_TOOL_CALLS_PER_PERIOD),
     )
-    return rows.fetchall()
 
 
 def call_signature(kind, name, input_value):
@@ -161,21 +183,21 @@ def delegated_worker_metrics(db, start, end):
     rows = db.execute(
         """
         SELECT i.thread_id, i.payload_json
-        FROM orchestration_v2_projection_turn_items i
-        JOIN orchestration_v2_projection_threads t ON t.thread_id = i.thread_id
-        WHERE t.deleted_at IS NULL AND i.updated_at >= ? AND i.updated_at < ?
-          AND i.type = 'dynamic_tool' AND i.status = 'completed'
-        ORDER BY i.thread_id, i.ordinal
+        FROM temp.feedback_window w
+        CROSS JOIN orchestration_v2_projection_turn_items i ON i.rowid = w.item
+        WHERE w.updated_at >= ? AND w.updated_at < ?
+          AND w.type = 'dynamic_tool' AND w.status = 'completed'
+        ORDER BY w.thread_id, w.ordinal
         LIMIT ?
         """,
         (start, end, MAX_TOOL_CALLS_PER_PERIOD + 1),
-    ).fetchall()
-    if len(rows) > MAX_TOOL_CALLS_PER_PERIOD:
-        return None, None
+    )
 
     signatures = Counter()
     review_dispatches = Counter()
-    for thread_id, payload_json in rows:
+    for position, (thread_id, payload_json) in enumerate(rows):
+        if position >= MAX_TOOL_CALLS_PER_PERIOD:
+            return None, None
         try:
             payload = json.loads(payload_json)
         except (TypeError, ValueError):
@@ -217,10 +239,10 @@ def approval_durations(db, start, end):
           THEN json_extract(i.payload_json, '$.startedAt') END,
           CASE WHEN json_valid(i.payload_json)
           THEN json_extract(i.payload_json, '$.completedAt') END
-        FROM orchestration_v2_projection_turn_items i
-        JOIN orchestration_v2_projection_threads t ON t.thread_id = i.thread_id
-        WHERE t.deleted_at IS NULL AND i.updated_at >= ? AND i.updated_at < ?
-          AND i.type = 'approval_request' AND i.status = 'completed'
+        FROM temp.feedback_window w
+        CROSS JOIN orchestration_v2_projection_turn_items i ON i.rowid = w.item
+        WHERE w.updated_at >= ? AND w.updated_at < ?
+          AND w.type = 'approval_request' AND w.status = 'completed'
         LIMIT 20_000
         """,
         (start, end),
@@ -433,10 +455,10 @@ def historical_outcomes(db, start, end, nudges):
         f"""
         SELECT i.run_id, CASE WHEN json_valid(i.payload_json)
           THEN json_extract(i.payload_json, '$.failure.class') END
-        FROM {PROJECTION}turn_items i
-        JOIN {PROJECTION}threads t ON t.thread_id = i.thread_id
-        WHERE t.deleted_at IS NULL AND i.updated_at >= ? AND i.updated_at < ?
-          AND i.type = 'error' AND i.status IN ('failed', 'interrupted')
+        FROM temp.feedback_window w
+        CROSS JOIN {PROJECTION}turn_items i ON i.rowid = w.item
+        WHERE w.updated_at >= ? AND w.updated_at < ?
+          AND w.type = 'error' AND w.status IN ('failed', 'interrupted')
         """,
         (start, end),
     ):
@@ -705,6 +727,7 @@ def build_report(db, days, until, candidates=False):
     previous_start = current_start - timedelta(days=days)
     previous_from, current_from, to = map(iso, (previous_start, current_start, until))
 
+    index_window(db, previous_from, to)
     current_failures = period_failure_count(db, current_from, to)
     previous_failures = period_failure_count(db, previous_from, current_from)
     current_calls = repeated_call_counts(db, current_from, to)
@@ -881,6 +904,9 @@ def audit(database, days, until=None, candidates=False):
     until = until or datetime.now(timezone.utc)
     uri = database.expanduser().resolve().as_uri() + "?mode=ro"
     with closing(sqlite3.connect(uri, uri=True, timeout=10)) as db:
+        db.execute("PRAGMA temp_store = MEMORY")
+        # Row IDs must refer to the same snapshot throughout the report.
+        db.execute("BEGIN")
         return build_report(db, days, until, candidates)
 
 
