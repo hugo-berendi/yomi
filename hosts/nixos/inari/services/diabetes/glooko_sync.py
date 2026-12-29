@@ -27,6 +27,7 @@ SYNC_STAGES = {
     "browser_context": "opening the browser session",
     "navigation": "opening Glooko",
     "authentication": "signing in",
+    "login_result": "waiting for the page after signing in",
     "export_dialog": "opening the export dialog",
     "export_range_control": "loading the export range control",
     "export_range_option": "selecting the export period",
@@ -143,6 +144,12 @@ CODE_LABEL = re.compile(
 CODE_SELECTOR = 'input[autocomplete="one-time-code"], input[name*="otp" i], input[id*="otp" i], input[name*="verification_code" i], input[name*="authentication_code" i], input[name*="auth_code" i], input[name="code"], input[id="code"]'
 
 
+# Glooko's login bundle mounts its verification pages in these elements. Its
+# "Select 2FA Method" page has no code field, so CODE_SELECTOR misses it and the
+# wait would end as a timeout that repeats the login every six hours.
+CHALLENGE_SELECTOR = "#enter_2fa_container, #enter_2fa_patient_container"
+
+
 def glooko_host(host):
     return host == "my.glooko.com" or (host or "").endswith(".my.glooko.com")
 
@@ -195,7 +202,9 @@ def load_browser_state(root):
         raise AuthenticationRequired() from None
 
 
-def authenticate_page(page, credentials, allow_login=False, code_prompt=None):
+def authenticate_page(
+    page, credentials, allow_login=False, code_prompt=None, progress=None
+):
     """One login and at most one locally supplied code; never retry verification."""
     trusted_page(page)
     export = page.get_by_text(EXPORT_LABEL).filter(visible=True)
@@ -212,7 +221,8 @@ def authenticate_page(page, credentials, allow_login=False, code_prompt=None):
         'input[maxlength="1"]:is([type="text"], [type="tel"], [type="number"], :not([type]))'
     ).filter(visible=True)
     codes = named_codes.or_(single_digits).filter(visible=True)
-    ready = export.or_(password).or_(codes).filter(visible=True).first
+    challenge = page.locator(CHALLENGE_SELECTOR)
+    ready = export.or_(password).or_(codes).or_(challenge).filter(visible=True).first
     ready.wait_for(state="visible", timeout=30000)
     if export.count():
         return export.first
@@ -230,8 +240,10 @@ def authenticate_page(page, credentials, allow_login=False, code_prompt=None):
         page.locator('input[name="user[email]"]').fill(credentials["email"])
         password.fill(credentials["password"])
         page.locator("#sign-in-button").click()
+        if progress is not None:
+            progress("login_result")
         try:
-            export.or_(codes).filter(visible=True).first.wait_for(
+            export.or_(codes).or_(challenge).filter(visible=True).first.wait_for(
                 state="visible", timeout=30000
             )
         except Exception:
@@ -429,7 +441,11 @@ def download_export(
             page.goto("https://my.glooko.com/users/sign_in?locale=de")
             mark("authentication")
             export = authenticate_page(
-                page, credentials, allow_login=allow_login, code_prompt=code_prompt
+                page,
+                credentials,
+                allow_login=allow_login,
+                code_prompt=code_prompt,
+                progress=mark,
             )
             if root is not None:
                 save_browser_state(root, context.storage_state())

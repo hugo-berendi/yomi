@@ -6,7 +6,90 @@ import unittest
 from pathlib import Path
 
 from app import create_app, database, get_state, init_db
-from glooko_sync import AuthenticationRequired, save_credentials, sync
+from glooko_sync import (
+    CHALLENGE_SELECTOR,
+    SYNC_STAGES,
+    AuthenticationRequired,
+    authenticate_page,
+    save_credentials,
+    sync,
+)
+
+
+class FakeLocator:
+    """Just enough of Playwright to say which selectors match a visible element."""
+
+    def __init__(self, page, names):
+        self.page, self.names = page, names
+        self.first = self
+
+    def filter(self, **_):
+        return self
+
+    def or_(self, other):
+        return FakeLocator(self.page, self.names | other.names)
+
+    def count(self):
+        return len(self.names & self.page.visible)
+
+    def is_visible(self):
+        return bool(self.count())
+
+    def wait_for(self, **_):
+        if not self.count():
+            raise TimeoutError
+
+    def fill(self, _):
+        pass
+
+    def click(self):
+        self.page.visible = self.page.after_login
+
+
+class FakePage:
+    url = "https://my.glooko.com/users/sign_in"
+
+    def __init__(self, visible, after_login=()):
+        self.visible, self.after_login = set(visible), set(after_login)
+
+    def locator(self, selector):
+        return FakeLocator(self, {selector})
+
+    def get_by_text(self, _):
+        return FakeLocator(self, {"export"})
+
+    def get_by_label(self, _):
+        return FakeLocator(self, {"code label"})
+
+
+class LoginPageTests(unittest.TestCase):
+    password = 'input[name="user[password]"]'
+    credentials = {"email": "synthetic@example.invalid", "password": "synthetic"}
+
+    def login(self, page, stages=None):
+        return authenticate_page(
+            page,
+            self.credentials,
+            allow_login=True,
+            progress=None if stages is None else stages.append,
+        )
+
+    def test_method_choice_without_code_field_is_a_challenge_not_a_timeout(self):
+        with self.assertRaises(AuthenticationRequired):
+            self.login(FakePage({self.password}, {CHALLENGE_SELECTOR}))
+        with self.assertRaises(AuthenticationRequired):
+            self.login(FakePage({CHALLENGE_SELECTOR}))
+
+    def test_timeout_stage_tells_whether_the_login_was_submitted(self):
+        for page, expected in (
+            (FakePage(()), []),
+            (FakePage({self.password}), ["login_result"]),
+        ):
+            stages = []
+            with self.assertRaises(TimeoutError):
+                self.login(page, stages)
+            self.assertEqual(stages, expected)
+            self.assertLessEqual(set(stages), set(SYNC_STAGES))
 
 
 class SessionTests(unittest.TestCase):
