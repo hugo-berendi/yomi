@@ -205,7 +205,7 @@ in {
           StateDirectory = "diabetes";
           StateDirectoryMode = "0700";
           UMask = "0077";
-          ExecStart = "${python}/bin/python ${source}/app.py sync-glooko";
+          ExecStart = "${python}/bin/python ${source}/glooko_schedule.py";
           TimeoutStartSec = 300;
           MemoryMax = "1G";
           NoNewPrivileges = true;

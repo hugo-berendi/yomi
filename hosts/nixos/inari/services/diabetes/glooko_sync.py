@@ -12,6 +12,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from analysis import MAX_BYTES, parse_export
+from glooko_schedule import idle_status
 from quarantine import partition_records
 
 
@@ -490,22 +491,9 @@ def sync(
                 except ValueError:
                     # Corrupt stored state is a failure, not a concurrent run.
                     return "failed"
-                if (
-                    not interactive
-                    and now < state.get("next_attempt", 0)
-                    and not (
-                        refresh
-                        and state.get("success")
-                        and state.get("success") == state.get("attempt")
-                        and not state.get("error")
-                    )
-                ):
-                    return "not due"
-                if (
-                    not interactive
-                    and state.get("error_code") == "authentication_required"
-                ):
-                    return "authentication required"
+                idle = None if interactive else idle_status(state, now, refresh)
+                if idle:
+                    return idle
                 # Persist a backoff before network work, including crashes/timeouts.
                 state.update(attempt=now, next_attempt=now + 6 * 3600, error=None)
                 put_state(db, "glooko", state)
