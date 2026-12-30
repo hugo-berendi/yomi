@@ -487,11 +487,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798050469,
-        "narHash": "sha256-CWtX2nfQuT05AEEzK5XJ+6vnIGdtuBxQ+OLDjM/8Cfw=",
+        "lastModified": 1798624280,
+        "narHash": "sha256-F7m746tqX8Yd+vpIYqpfObfpZBuIYvkNtQiAFtXRoa0=",
         "ref": "refs/heads/main",
-        "rev": "c3e92b0a3f6195eb9632884231d60e2366892c20",
-        "revCount": 24,
+        "rev": "3ab40a5c77613b96112428a049065e63b52dd730",
+        "revCount": 69,
         "type": "git",
         "url": "ssh://forgejo@ssh.git.hugo-berendi.de/hugo-berendi/hakari.git"
       },
