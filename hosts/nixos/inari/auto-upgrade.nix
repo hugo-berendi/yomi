@@ -46,7 +46,22 @@
     }
     {
       name = "n8n readiness";
-      url = "http://127.0.0.1:${toString config.yomi.ports.n8n}/healthz";
+      url = "http://127.0.0.1:${toString config.yomi.ports.n8n}/healthz/readiness";
+      json.status = "ok";
+    }
+    {
+      name = "Forgejo database and cache";
+      url = "http://127.0.0.1:${toString config.yomi.ports.forgejo}/api/healthz";
+      json.status = "pass";
+    }
+    {
+      name = "AudioMuse API";
+      url = "http://127.0.0.1:${toString config.yomi.ports.audiomuse}/api/health";
+      json.status = "ok";
+    }
+    {
+      name = "AudioMuse worker";
+      command = ["${config.systemd.package}/bin/systemctl" "is-active" "docker-audiomuse-worker.service"];
     }
     {
       name = "Jellyfin readiness";
@@ -60,6 +75,95 @@
   checks = pkgs.writeText "inari-deployment-checks.json" (builtins.toJSON (hostChecks ++ t3Checks));
   readiness = pkgs.writeShellScript "inari-deployment-health" ''
     exec ${pkgs.python3}/bin/python3 ${../../../scripts/ops/deployment-health.py} ${checks}
+  '';
+
+  coreutils = "${pkgs.coreutils}/bin";
+  awk = "${lib.getExe pkgs.gawk}";
+  preflight = pkgs.writeShellScript "inari-upgrade-preflight" ''
+    set -euo pipefail
+    export LC_ALL=C
+    failed=0
+
+    reject() {
+      echo "Upgrade preflight: $*" >&2
+      failed=1
+    }
+
+    check_space() {
+      local path="$1" minimum="$2" available
+      if ! available=$(${coreutils}/df --block-size=1M --output=avail -- "$path" | ${awk} 'NR == 2 { print $1 }') ||
+        [[ ! "$available" =~ ^[0-9]+$ ]]; then
+        reject "cannot measure free space on $path"
+      elif (( available < minimum )); then
+        reject "$path has $available MiB free, requires $minimum MiB"
+      fi
+    }
+
+    # Leave room to write to zroot while Nix's own 50 GiB GC threshold
+    # remains reachable. The largest observed T3 build used 6 GiB of scratch.
+    check_space ${lib.escapeShellArg builtins.storeDir} 20480
+    check_space /var 10240
+    check_space ${lib.escapeShellArg config.nix.settings.build-dir} 8192
+    check_space ${lib.escapeShellArg config.boot.loader.efi.efiSysMountPoint} 128
+
+    # The 30 Dec upgrade job alone peaked at 5 GiB. Keep space for tmpfs
+    # build scratch and the running services without counting swap as RAM.
+    available_kib=$(${awk} '$1 == "MemAvailable:" { print $2 }' /proc/meminfo)
+    if [[ ! "$available_kib" =~ ^[0-9]+$ ]]; then
+      reject "cannot read MemAvailable"
+    elif (( available_kib < 12 * 1024 * 1024 )); then
+      reject "$((available_kib / 1024)) MiB RAM available, requires 12288 MiB"
+    fi
+
+    # The persisted Restic marker records completion after the backup checks.
+    # Require a state snapshot within two daily backup windows.
+    now=$(${coreutils}/date +%s)
+    if ! backup_at=$(${awk} '/^yomi_restic_last_success_timestamp_seconds\{/ { print $2 }' /var/lib/restic-metrics/state.prom) ||
+      [[ ! "$backup_at" =~ ^[1-9][0-9]{0,10}$ ]] ||
+      (( backup_at > now || now - backup_at > 48 * 3600 )); then
+      reject "no confirmed state backup in the last 48 hours"
+    fi
+
+    # A logged-in shell can be idle and T3 turns can run without one.
+    # Report sessions for diagnosis; switch-to-configuration honors inhibitors.
+    if interactive=$(${config.systemd.package}/bin/loginctl list-sessions --json=short |
+      ${lib.getExe pkgs.jq} '[.[] | select(.class == "user")] | length'); then
+      echo "Upgrade preflight: $interactive interactive login session(s)"
+    else
+      echo "Upgrade preflight: could not list login sessions" >&2
+    fi
+    exit "$failed"
+  '';
+
+  # Install the handler in the running script. A daemon reload during switch
+  # can replace the unit definition, and ExecStartPost skips failed rebuilds.
+  checkAfterRebuild = ''
+    system_before=$(${coreutils}/readlink -f /run/current-system || true)
+    check_running_system() {
+      local rebuild_status="$?" system_after health_status=0
+      system_after=$(${coreutils}/readlink -f /run/current-system || true)
+      if (( rebuild_status != 0 )); then
+        if [[ -n "$system_after" && "$system_before" != "$system_after" ]]; then
+          echo "Rebuild exited $rebuild_status after the running generation changed to $system_after" >&2
+        else
+          echo "Rebuild exited $rebuild_status; checking the running system" >&2
+        fi
+      fi
+
+      local health=/run/current-system/sw/bin/yomi-deployment-health
+      if [[ ! -x "$health" ]]; then
+        health=${readiness}
+      fi
+      ${coreutils}/timeout --kill-after=5s 150s "$health" || health_status=$?
+      if (( health_status != 0 )); then
+        echo "Running system health check exited $health_status" >&2
+      fi
+      if (( rebuild_status != 0 )); then
+        exit "$rebuild_status"
+      fi
+      exit "$health_status"
+    }
+    trap check_running_system EXIT
   '';
 
   # {{{ Signed release consumption
@@ -124,12 +228,12 @@ in {
     # A successful rebuild does not establish that the activated applications
     # work. Fail the upgrade job after a bounded warm-up if critical consumers
     # fail; reverting migrations automatically could destroy application data.
-    systemd.services.nixos-upgrade.serviceConfig = lib.mkIf config.system.autoUpgrade.enable {
-      ExecStartPost = [readiness];
+    systemd.services.nixos-upgrade = lib.mkIf config.system.autoUpgrade.enable {
       # Recovered hardware must not take main's generation: main lacks the
       # recovery-local.nix and generated.nix that yomi-recover wrote on this
       # disk. yomi-recover places the hold and a human clears it.
-      ExecStartPre = ["${release}/bin/yomi-release check-hold"];
+      serviceConfig.ExecStartPre = ["${release}/bin/yomi-release check-hold" preflight];
+      script = lib.mkBefore checkAfterRebuild;
     };
     environment.systemPackages = [
       (pkgs.writeShellScriptBin "yomi-deployment-health" ''
