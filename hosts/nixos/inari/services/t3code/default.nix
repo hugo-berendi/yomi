@@ -11,6 +11,20 @@
   forgeClis = [upkgs.forgejo-cli upkgs.tea];
   package = import ../../../../../pkgs/t3code-tools.nix {inherit pkgs inputs;};
   agentTools = import ../../../../../home/features/cli/ai/agent-tools.nix pkgs;
+  # T3 Code fetches every open repository each automaticGitFetchInterval
+  # (15s here), and each fetch over SSH was a full login: about 2700 an hour on
+  # 2026-12-30, each with its own session scope and journal lines. Share one
+  # connection to Forgejo instead. -F replaces the default config files, so
+  # include them for everything this block leaves unset.
+  gitSshConfig = pkgs.writeText "t3code-git-ssh-config" ''
+    Host ssh.${config.yomi.web.at.git.host}
+      ControlMaster auto
+      ControlPath /run/user/%i/t3code-git-%C
+      ControlPersist 60
+    Host *
+      Include ${config.users.users.${pilot}.home}/.ssh/config
+      Include /etc/ssh/ssh_config
+  '';
 in {
   # {{{ Ports
   yomi.ports = {
@@ -25,6 +39,8 @@ in {
     providerPackages = package.providers;
     extraPackages = [package] ++ forgeClis ++ agentTools;
     memory.enable = true;
+    # T3 Code keeps an inherited GIT_SSH_COMMAND, and agents inherit it too.
+    environment.GIT_SSH_COMMAND = "ssh -F ${gitSshConfig}";
     oidc = {
       enable = true;
       issuer = config.yomi.web.at.pocket-id.url;
