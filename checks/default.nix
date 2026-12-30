@@ -230,6 +230,10 @@ in
       inherit pkgs;
       rules = self.nixosConfigurations.inari.config.services.grafana.provision.alerting.rules.settings;
     };
+    host-alerts = import ../tests/host-alerts.nix {
+      inherit pkgs;
+      rules = self.nixosConfigurations.inari.config.services.grafana.provision.alerting.rules.settings;
+    };
     actual-bridge = import ../tests/actual-bridge.nix {
       inherit pkgs;
       config = self.nixosConfigurations.inari.config;

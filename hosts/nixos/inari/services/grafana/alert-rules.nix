@@ -201,6 +201,9 @@ in {
               annotations.summary = "{{ $labels.job }}/{{ $labels.instance }} has been down for 5 minutes.";
             }
             {
+              # ZFS is left out: ../zfs/capacity.nix warns at the same level
+              # once per pool. Here each of its mounts sent its own alert, 52
+              # on 2026-12-29, and ntfy refused the burst with 429.
               uid = "inari-disk-space-low";
               title = "Disk space low";
               condition = "C";
@@ -213,7 +216,7 @@ in {
                   };
                   datasourceUid = "prometheus";
                   model = {
-                    expr = ''min by (instance, mountpoint) (node_filesystem_avail_bytes{fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay"})'';
+                    expr = ''min by (instance, mountpoint) (node_filesystem_avail_bytes{fstype!~"tmpfs|ramfs|overlay|zfs"} / node_filesystem_size_bytes{fstype!~"tmpfs|ramfs|overlay|zfs"})'';
                     instant = true;
                     refId = "A";
                   };
@@ -244,7 +247,7 @@ in {
                 severity = "warning";
                 service = "storage";
               };
-              annotations.summary = "{{ $labels.mountpoint }} on {{ $labels.instance }} has less than 20% free space. Review ZFS snapshots as well as live data.";
+              annotations.summary = "{{ $labels.mountpoint }} on {{ $labels.instance }} has less than 20% free space.";
             }
             {
               uid = "inari-zfs-pool-degraded";
