@@ -3,11 +3,8 @@
   # TMPDIR and therefore to /tmp. On this host /tmp is not a tmpfs -- nothing
   # sets boot.tmp.useTmpfs -- so it is the ZFS root, on the NVMe.
   #
-  # That drive is the constraint here. It reported 100.4 TB written against a
-  # ~110 TBW rating at 15,277 hours, and build scratch is the one large write
-  # stream on the box that is never read back: it exists for the length of a
-  # build and is then deleted, so it leaves no trace in any dataset's `written`
-  # property and is invisible to per-service IO accounting.
+  # The NVMe saw 3.6 TB of writes in the week to 2026-12-30. Build
+  # scratch is disposable and competes with the databases on that drive.
   #
   # Scratch first moved to /raid5pool, which saved the NVMe but made the
   # node builds unusable. n8n (unfree, so never in cache.nixos.org) and the
@@ -56,6 +53,9 @@
     MemoryMax = "28G";
     MemorySwapMax = "2G";
   };
+  # Lix with Accept=yes runs one instance per connection. The singleton
+  # alone left 19.8 GiB of measured working set outside the build budget.
+  systemd.services."nix-daemon@".serviceConfig.Slice = "nix-builds.slice";
   systemd.services.nix-daemon.serviceConfig.Slice = "nix-builds.slice";
 
   # /raid5pool itself is 1777 on disk -- world-writable with a sticky bit,

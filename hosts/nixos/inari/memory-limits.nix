@@ -1,4 +1,15 @@
 {lib, ...}: {
+  # T3 resets the child agents slice to host RAM minus 4 GiB. Limit its
+  # parent so concurrent agents and their Hako VMs share one budget.
+  # Two QEMU processes died on a day with a 29.6 GiB peak on 2026-12-29.
+  systemd.user.slices.app-t3code.sliceConfig = {
+    MemoryHigh = "20G";
+    MemoryMax = "26G";
+    MemorySwapMax = "4G";
+    CPUWeight = 50;
+    IOWeight = 25;
+  };
+
   # {{{ Memory limits for heavy services
   systemd.services =
     lib.mapAttrs (_: sc: {
