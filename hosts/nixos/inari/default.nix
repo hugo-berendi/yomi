@@ -62,7 +62,14 @@
   # mounts below this directory.
   systemd.tmpfiles.rules = let
     pilot = config.users.users.${config.yomi.pilot.name};
-  in ["d ${pilot.home} ${pilot.homeMode} ${pilot.name} ${pilot.group} -"];
+  in [
+    "d ${pilot.home} ${pilot.homeMode} ${pilot.name} ${pilot.group} -"
+    # /tmp is on the root dataset of the nearly full zroot, not a tmpfs, and
+    # agents leave whole checkouts there. On 2026-12-29 it held 32 GB, 13 GB
+    # of it unused for five days or more, inside systemd's default of 10d.
+    # This file sorts before systemd's tmp.conf, so this line replaces its one.
+    "q /tmp 1777 root root 5d"
+  ];
 
   # {{{ Machine ids
   networking.hostName = "inari";
