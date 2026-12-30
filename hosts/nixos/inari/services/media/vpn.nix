@@ -54,9 +54,9 @@
       RestrictAddressFamilies = ["AF_INET" "AF_INET6"];
     };
     script = ''
-      answer=$(${lib.getExe pkgs.curl} -sf --max-time 20 https://am.i.mullvad.net/json)
-      if [ "$(${lib.getExe pkgs.jq} -r .mullvad_exit_ip <<<"$answer")" != true ]; then
-        echo "wg namespace does not exit through Mullvad: $answer" >&2
+      answer=$(${lib.getExe pkgs.curl} -fsS --max-time 20 https://am.i.mullvad.net/json)
+      if ! ${lib.getExe pkgs.jq} -e '.mullvad_exit_ip == true' >/dev/null <<<"$answer"; then
+        echo "Mullvad did not confirm VPN egress for the wg namespace" >&2
         exit 1
       fi
     '';
