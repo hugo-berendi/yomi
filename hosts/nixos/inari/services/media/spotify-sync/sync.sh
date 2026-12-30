@@ -4,7 +4,7 @@
 # Release Radar of what the library's artists released lately. Liked songs and
 # playlists also become .m3u files that Navidrome imports.
 #
-# Set by spotify-sync.nix: MUSIC_DIR, STATE_DIR, SOCKSEEK_CONFIG,
+# Set by spotify-sync.nix: MUSIC_DIR, STATE_DIR, SOCKSEEK_CONFIG, the on-complete hooks,
 # ALBUM_NAME_FORMAT, and the client-id, client-secret and refresh-token
 # credentials. Tagging happens afterwards in spotify-sync-tag.sh.
 set -euo pipefail
@@ -43,6 +43,13 @@ sync() {
 		"$1" --config "$SOCKSEEK_CONFIG" --output-dir "$MUSIC_DIR"
 		--index-path "$STATE_DIR/$2.index" "${skip_flags[@]}"
 	)
+	# Sockseek 4.1's file scope also includes album children. Queue saved
+	# albums once by folder, and pass the source URI for individual songs.
+	if [[ $2 == albums ]]; then
+		args+=(--on-complete "$SOCKSEEK_ALBUM_HOOK")
+	else
+		args+=(--on-complete "$SOCKSEEK_TRACK_HOOK")
+	fi
 	# sockseek keeps whatever a playlist file already holds and appends the
 	# whole playlist below it, so every run added each song once more:
 	# Lieblingssongs listed every song 8 times on 2026-11-16. It writes a new

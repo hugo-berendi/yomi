@@ -93,6 +93,25 @@
       ${lib.getExe' pkgs.util-linux "flock"} "$STATE_DIR/beets-queue.lock" \
         ${lib.getExe' pkgs.coreutils "tee"} -a "$STATE_DIR/beets-queue" >/dev/null
   '';
+  trackHook = ''when=success scope=file lock -- ${enqueue} track "{uri}" "{path}"'';
+  albumHook = ''when=success scope=folder lock -- ${enqueue} album - "{path}"'';
+  # Parse the deployed options with the packaged CLI and local input, without
+  # credentials or a Soulseek connection.
+  smokeConfig = pkgs.writeText "sockseek-smoke.conf" (
+    builtins.replaceStrings
+    (map (name: config.sops.placeholder.${name}) secretNames)
+    (map (_: "test") secretNames)
+    config.sops.templates."sockseek.conf".content
+  );
+  configTest = pkgs.runCommand "spotify-sync-config-test" {nativeBuildInputs = [pkgs.sockseek];} ''
+    export HOME="$PWD" XDG_CONFIG_HOME="$PWD/config" XDG_DATA_HOME="$PWD/data" XDG_CACHE_HOME="$PWD/cache"
+    printf 'Artist,Title\nTest Artist,Test Title\n' > songs.csv
+    for hook in ${lib.escapeShellArgs [trackHook albumHook]}; do
+      sockseek "$PWD/songs.csv" --config ${smokeConfig} --output-dir "$PWD/music" \
+        --index-path "$PWD/smoke.index" --on-complete "$hook" --print jobs
+    done
+    touch "$out"
+  '';
 
   beetsSettings = import ./beets.nix {inherit musicDir stateDir;};
 
@@ -130,6 +149,7 @@ in {
       warnings = lib.optional (!hasSecrets) "Spotify sync is off: ${lib.concatStringsSep ", " missingSecrets} not in inari's secrets.yaml.";
     }
     (lib.mkIf hasSecrets {
+      system.build.spotify-sync-config-test = configTest;
       # {{{ Secrets
       sops.secrets = lib.genAttrs secretNames (_: {sopsFile = ../../../secrets.yaml;});
       sops.templates."sockseek.conf" = {
@@ -151,21 +171,13 @@ in {
           # root. Saved albums override this in spotify-sync.sh. Navidrome
           # groups albums by tag, so the layout only matters on disk.
           name-format = {sartist( - )salbum|albumartist( - )album|sartist}/${fileFormat}
-          # Each source keeps its own index, so a song in two playlists would be
-          # fetched twice; matching against the library by tag catches that and
-          # still lists the existing file in the second .m3u.
-          skip-music-dir = ${musicDir}
-          skip-mode-music-dir = tag
+          # Sockseek 4.1 skips known downloads using its index. The old
+          # library scan options make it abort before logging in.
           # What an album download that never completes leaves behind goes out
           # of the library: sockseek's default, {output dir}/failed, put a
           # second Kato and Ski Aggu album into Navidrome. A later run fetches
           # the album again.
           incomplete-album-action = move:${stateDir}/incomplete
-          # Songs carry their Spotify URI, so beets can tag them from exactly
-          # that track; files of an album download do not, and are tagged with
-          # their album instead (scope=album, {path} is then the folder).
-          on-complete = when=success scope=track lock -- ${enqueue} track "{uri}" "{path}"
-          on-complete = + when=success scope=album lock -- ${enqueue} album - "{path}"
         '';
       };
       # Two configs over one library: Spotify only looks up songs whose exact
@@ -200,7 +212,11 @@ in {
         # file name and can differ per track; {item-name} is the album job's
         # "Artist - Album" straight from Spotify. Set here rather than in
         # serviceConfig.Environment, which would not quote the spaces.
-        environment.ALBUM_NAME_FORMAT = "{item-name}/${fileFormat}";
+        environment = {
+          ALBUM_NAME_FORMAT = "{item-name}/${fileFormat}";
+          SOCKSEEK_TRACK_HOOK = trackHook;
+          SOCKSEEK_ALBUM_HOOK = albumHook;
+        };
         # Through Mullvad, like the torrent client.
         vpnConfinement = {
           enable = true;
