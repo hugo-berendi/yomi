@@ -10,11 +10,11 @@ in {
   # A repository check cannot prove that a SQL dump can actually be imported.
   # Use the production extensions, but a disposable cluster with no TCP listener.
   systemd.services.restic-offsite-restore = lib.mkIf enabled {
-    description = "Restore a B2 document, an Immich original, Paperless SQLite, Suwayomi H2 and PostgreSQL dump";
+    description = "Restore samples from B2: files, application databases, Git repositories and PostgreSQL";
     wants = ["network-online.target"];
     after = ["network-online.target" "restic-backups-offsite.service" "restic-backups-offsite-check.service"];
     restartIfChanged = false;
-    path = [backup.package pkgs.jq pkgs.zstd pkgs.sqlite pkgs.file pkgs.coreutils pkgs.jdk21_headless config.services.postgresql.finalPackage];
+    path = [backup.package pkgs.jq pkgs.zstd pkgs.sqlite pkgs.file pkgs.coreutils pkgs.jdk21_headless pkgs.git config.services.postgresql.finalPackage];
     environment = {
       PGHOST = "/run/restic-offsite-restore";
       PGPORT = "55432";
@@ -88,6 +88,31 @@ in {
       count=$(sqlite3 -readonly "$work/paperless.sqlite3" 'SELECT count(*) FROM documents_document')
       test "$count" -gt 0
 
+      # Each database must open and still hold what the application is for.
+      apps=/persist/state/var/backup/app-state
+      check_sqlite() {
+        restic --retry-lock=30m dump "$snapshot" "$apps/$1" > "$work/app.sqlite3"
+        test "$(sqlite3 -readonly "$work/app.sqlite3" 'PRAGMA integrity_check')" = ok
+        for table in "''${@:2}"; do
+          test "$(sqlite3 -readonly "$work/app.sqlite3" "SELECT count(*) FROM \"$table\"")" -gt 0
+        done
+        rm "$work/app.sqlite3"
+      }
+      check_sqlite forgejo/data/forgejo.db user repository
+      check_sqlite pocket-id/data/pocket-id.db users oidc_clients
+      check_sqlite n8n/.n8n/database.sqlite user workflow_entity
+      # Without this key the restored n8n credentials cannot be decrypted.
+      restic --retry-lock=30m dump "$snapshot" "$apps/n8n/.n8n/config" \
+        | jq -e '.encryptionKey | length > 0' > /dev/null
+
+      restic --retry-lock=30m restore "$snapshot:$apps/forgejo/repositories" --target "$work/repositories"
+      repositories=0
+      for repository in "$work"/repositories/*/*.git; do
+        git -C "$repository" -c safe.directory='*' fsck --full --no-progress
+        repositories=$((repositories + 1))
+      done
+      test "$repositories" -gt 0
+
       # Open the restored Suwayomi library with the server's own H2 version.
       # COUNT(*) comes from table metadata, so SCRIPT TO /dev/null reads every
       # row; damaged pages raise an MVStore error. Its result set is schema
@@ -134,7 +159,7 @@ in {
       # An empty or truncated-but-valid SQL file must not count as recovery.
       count=$(psql -XAt --dbname=immich -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'")
       test "$count" -gt 0
-      echo "Restored one document and one Immich original, validated Paperless SQLite and Suwayomi H2 and imported the PostgreSQL dump successfully."
+      echo "Restore check passed: document, photo, Paperless, Forgejo, Pocket ID, n8n, Suwayomi and PostgreSQL."
     '';
   };
   systemd.timers.restic-offsite-restore = lib.mkIf enabled {
