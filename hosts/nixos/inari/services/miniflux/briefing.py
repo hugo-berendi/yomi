@@ -1,5 +1,6 @@
 import datetime as dt
 import fcntl
+import hashlib
 import json
 import os
 import socket
@@ -178,9 +179,38 @@ def load_state(path):
     return json.loads(path.read_text())
 
 
+def save_state(path, state):
+    encoded = json.dumps(state, ensure_ascii=False).encode()
+    if len(encoded) > MAX_STATE:
+        raise ValueError("Edition exceeds state size limit")
+    # A single atomic snapshot contains both RSS editions and dedup state.
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".edition-")
+    try:
+        with os.fdopen(fd, "wb") as output:
+            output.write(encoded)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(tmp, path)
+        directory = os.open(path.parent, os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
+
+
+def article_digest(article):
+    return hashlib.sha256(json.dumps(article, sort_keys=True).encode()).hexdigest()
+
+
+class BudgetSpent(Exception):
+    pass
+
+
 def select_batch(batch, deadline):
     if time.monotonic() >= deadline:
-        raise TimeoutError("Daily inference budget exceeded")
+        raise BudgetSpent
     return validate_selection(summarize(batch), batch)
 
 
@@ -203,21 +233,49 @@ def publish(path, now):
         )
         if len(articles) > 250:
             raise ValueError("Too many candidates for bounded daily run")
+        # Feeds change between hourly runs. Reuse decisions only for identical
+        # inputs, including articles the model explicitly skipped.
+        progress = path.with_suffix(".progress")
+        previous = load_state(progress)
+        cached = previous["choices"] if previous.get("day") == day else {}
+        choices = {}
+        pending = []
+        for article in articles:
+            key = article_digest(article)
+            if key in cached:
+                choices[key] = cached[key]
+            else:
+                pending.append(article)
         deadline = time.monotonic() + 900
-        stories = []
-        for offset in range(0, len(articles), 6):
-            batch = articles[offset : offset + 6]
+        for offset in range(0, len(pending), 6):
+            batch = pending[offset : offset + 6]
             try:
-                selected = select_batch(batch, deadline)
-            except ModelResponseError:
-                if len(batch) == 1:
-                    raise
-                # Give the model smaller batches once, with the same
-                # validation and daily time budget as the original request.
-                midpoint = len(batch) // 2
-                selected = select_batch(batch[:midpoint], deadline)
-                selected.extend(select_batch(batch[midpoint:], deadline))
-            stories.extend(selected)
+                try:
+                    selected = select_batch(batch, deadline)
+                except ModelResponseError:
+                    if len(batch) == 1:
+                        raise
+                    # Give the model smaller batches once, with the same
+                    # validation and daily time budget as the original request.
+                    midpoint = len(batch) // 2
+                    selected = select_batch(batch[:midpoint], deadline)
+                    selected.extend(select_batch(batch[midpoint:], deadline))
+            except BudgetSpent:
+                print(
+                    f"Briefing paused after {len(choices)} of {len(articles)} articles"
+                )
+                return False
+            by_id = {
+                a["id"]: [{k: a[k] for k in ("id", "what", "why")}] for a in selected
+            }
+            for article in batch:
+                choices[article_digest(article)] = by_id.get(article["id"], [])
+            save_state(progress, {"day": day, "choices": choices})
+        stories = [
+            story
+            for article in articles
+            for story in validate_selection(choices[article_digest(article)], [article])
+        ]
         state["editions"].append(
             {
                 "day": day,
@@ -227,24 +285,8 @@ def publish(path, now):
             }
         )
         state["editions"] = state["editions"][-30:]
-        encoded = json.dumps(state, ensure_ascii=False).encode()
-        if len(encoded) > MAX_STATE:
-            raise ValueError("Edition exceeds state size limit")
-        # A single atomic snapshot contains both RSS editions and dedup state.
-        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".edition-")
-        try:
-            with os.fdopen(fd, "wb") as output:
-                output.write(encoded)
-                output.flush()
-                os.fsync(output.fileno())
-            os.replace(tmp, path)
-            directory = os.open(path.parent, os.O_DIRECTORY)
-            try:
-                os.fsync(directory)
-            finally:
-                os.close(directory)
-        finally:
-            Path(tmp).unlink(missing_ok=True)
+        save_state(path, state)
+        progress.unlink(missing_ok=True)
         return True
 
 

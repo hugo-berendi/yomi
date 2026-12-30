@@ -37,6 +37,30 @@ def answer(articles):
 
 
 class BriefingTests(unittest.TestCase):
+    def test_hourly_retry_reuses_only_unchanged_decisions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "edition.json"
+            with (
+                patch.object(b, "fetch_feed", return_value=feed()),
+                patch.object(
+                    b, "summarize", side_effect=lambda batch: answer(batch[1:])
+                ),
+                patch.object(b.time, "monotonic", side_effect=[0, 0, 901]),
+            ):
+                self.assertFalse(b.publish(path, NOW))
+            self.assertFalse(path.exists())
+            changed = feed().replace(b"Release 1", b"Updated")
+            with (
+                patch.object(b, "fetch_feed", return_value=changed),
+                patch.object(b, "summarize", side_effect=answer) as model,
+            ):
+                self.assertTrue(b.publish(path, NOW + dt.timedelta(hours=1)))
+            self.assertEqual(
+                [a["title"] for a in model.call_args.args[0]], ["Updated", "Release 6"]
+            )
+            self.assertEqual(len(b.load_state(path)["editions"][0]["seen"]), 6)
+            self.assertFalse(path.with_suffix(".progress").exists())
+
     def test_rejected_model_batch_is_retried_as_two_smaller_batches(self):
         def summarize(articles):
             selection = answer(articles)
