@@ -108,11 +108,11 @@
       };
 
       # Snapshots for system state on zroot (includes databases like Immich).
-      # Short-term rollback only: restic keeps the longer history of this
-      # dataset on raid5pool. On 2026-12-11 snapshots held 130 GB of state's
-      # 279 GB, 27% of the 500 GB NVMe, with zroot at 93%. Each day of
-      # retention pins about 5.5 GB (Dec 1-11), so a week is what fits a
-      # pool kept at half full.
+      # Short-term rollback only: restic keeps three daily, one weekly and one
+      # monthly copy on raid5pool. On 2026-12-29 state grew by 45 GB in a day,
+      # 31 GB of it one agent's scratch directory, and the pool filled up.
+      # Snapshots keep such data allocated after it is deleted, so this is how
+      # many days a cleanup takes to free anything.
       datasets."${config.yomi.inari.rootDataset}/root/persist/state" = {
         autosnap = true;
         autoprune = true;
@@ -120,7 +120,7 @@
         yearly = 0;
         monthly = 0;
         weekly = 0;
-        daily = 7;
+        daily = 3;
         hourly = 24;
       };
     };
