@@ -37,8 +37,7 @@
       if lib.hasPrefix "/" p
       then p
       else "${home.home.homeDirectory}/${p}") (
-      [home.xdg.userDirs.extraConfig.PROJECTS]
-      ++ lib.concatMap (app: home.yomi.persistence.at.state.apps.${app}.directories or []) ["steam" "discord"]
+      lib.concatMap (app: home.yomi.persistence.at.state.apps.${app}.directories or []) ["steam" "discord"]
     );
   in
     lib.filter (d: lib.elem d.dirPath paths) (directories home);
@@ -120,6 +119,16 @@
         assertion = c.environment.persistence != {} && home.home.persistence != {};
       }
       {
+        name = "${host} includes project sources and local git history";
+        assertion =
+          lib.any (d:
+            d.dirPath
+            == home.xdg.userDirs.extraConfig.PROJECTS
+            && !(lib.elem (d.persistentStoragePath + d.dirPath) excludes))
+          (directories home)
+          && !(lib.elem ".git" excludes);
+      }
+      {
         name = "${host} exclusions select the actual mount sources";
         assertion = lib.all (d: lib.elem (d.persistentStoragePath + d.dirPath) excludes) (excludedDirectories home);
       }
@@ -139,6 +148,9 @@ in
       mkdir -p "$TMPDIR/persist/data/fixture" "$TMPDIR/persist/state/fixture"
       echo 'included data' > "$TMPDIR/persist/data/fixture/included-data"
       echo 'included state' > "$TMPDIR/persist/state/fixture/included-state"
+      project="$TMPDIR/persist/data/main${(homeOf desktop).xdg.userDirs.extraConfig.PROJECTS}/sample"
+      mkdir -p "$project/.git" "$project/node_modules"
+      touch "$project/.git/HEAD" "$project/untracked" "$project/node_modules/rebuilt"
       for file in ${lib.escapeShellArgs excludedFiles}; do
         path="$TMPDIR$file"
         mkdir -p "$(dirname "$path")"
@@ -149,7 +161,7 @@ in
       restic ls --json latest > "$TMPDIR/files.jsonl"
       jq -s -e '
         [ .[] | select(.type == "file") | .path | split("/") | last ] | sort
-        == ["included-data", "included-state"]
+        == ["HEAD", "included-data", "included-state", "untracked"]
       ' "$TMPDIR/files.jsonl" >/dev/null
       echo 'WSL mounts and real Restic exclusion checks passed' > "$out"
     ''
