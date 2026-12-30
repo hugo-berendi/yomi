@@ -14,6 +14,17 @@
         target_label  = "unit"
       }
 
+      // Every SSH login and Nix client gets its own unit, and Loki stores each
+      // label value as a separate stream. T3 Code polls its Git remotes over
+      // SSH, which made 495,000 streams in the week to 2026-12-30, stored in
+      // chunks of about 1 KB. The journal itself keeps the full unit name.
+      rule {
+        source_labels = ["unit"]
+        regex         = "(session-|nix-daemon@).+(\\.scope|\\.service)"
+        target_label  = "unit"
+        replacement   = "$1$2"
+      }
+
       rule {
         source_labels = ["__journal_priority_keyword"]
         target_label  = "level"
