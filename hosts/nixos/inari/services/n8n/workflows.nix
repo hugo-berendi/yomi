@@ -189,6 +189,8 @@ in {
     yomi.n8n.workflows.forgejo-releases.source = ./workflows/forgejo-releases.json;
     yomi.n8n.workflows.alert-router.source = ./workflows/alert-router.json;
     yomi.n8n.workflows.disk-health.source = ./workflows/disk-health.json;
+    # Retired: Grafana posts to the alert router directly. Registered with
+    # active = false so the import unpublishes it, as above.
     yomi.n8n.workflows.grafana-bridge.source = ./workflows/grafana-bridge.json;
     yomi.n8n.workflows.service-status.source = ./workflows/service-status.json;
     yomi.n8n.workflows.automation-failures.source = ./workflows/automation-failures.json;

@@ -62,7 +62,7 @@ async function harness(start) {
   ctx.at(21);
   await ctx.router.submit([down({resolved: true})]);
   assert.equal(ctx.pushes.length, 2, 'repeated all-clear is silent');
-  assert.deepEqual(Object.keys(await ctx.router.status()).sort(), ['ntfy', 'open'], 'status reports ntfy only');
+  assert.deepEqual(Object.keys(await ctx.router.status()).sort(), ['ntfy', 'open', 'storage'], 'status reports ntfy and storage only');
   // }}}
 
   // {{{ Quiet-hour flap: never pushed, nothing to clear
@@ -85,7 +85,8 @@ async function harness(start) {
   ctx.at(10);
   await ctx.router.submit([down({service: 'prometheus', title: 'prometheus is down', fingerprint: 'service:prometheus', resolved: true})]);
   assert.equal(ctx.pushes.length, 3, 'primary clears and only the most severe still-firing related alert pages');
-  assert.match(ctx.pushes[2].title, /^\[CRIT\] inari\/prometheus · Prometheus target down$/);
+  assert.match(ctx.pushes[1].title, /^\[CRIT\] inari\/prometheus · Prometheus target down$/, 'before the all-clear');
+  assert.match(ctx.pushes[2].title, /^\[OK\]/);
   ctx = await harness('2026-01-05T10:00:00Z');
   await ctx.router.submit([{source: 'automation', service: 'n8n', title: 'A failed', fingerprint: 'workflow:a'}]);
   await ctx.router.submit([{source: 'automation', service: 'n8n', title: 'B failed', fingerprint: 'workflow:b'}]);

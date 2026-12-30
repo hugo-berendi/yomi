@@ -3,7 +3,10 @@
 // One local process owns every notification decision on inari. Producers
 // (Grafana, Gatus via n8n, n8n workflows, the watchdog) post loosely shaped
 // alerts; this normalizes them, decides per target whether to deliver, and
-// keeps a delivery ledger in one state file that survives restarts. ntfy is
+// keeps a delivery ledger in one state file that survives restarts. A full
+// disk must not stop alerts: on 2026-12-29 every receipt was refused with
+// ENOSPC for as long as zroot was full. Then the ledger moves to /run, or
+// stays in memory, until the state file can be written again. ntfy is
 // the only target. A receipt is persisted and acknowledged at once; ntfy is
 // published by one background drain, so a slow ntfy (15 s timeout) never
 // holds up producers or the watchdog's /status check (8 s timeout).
@@ -101,6 +104,44 @@ function normalize(raw, received) {
     labels,
   };
 }
+
+// Grafana posts here directly. This used to pass through an n8n workflow, but
+// n8n answers webhooks with an error while its database cannot be written.
+const GRAFANA_SEVERITY = {critical: 'critical', error: 'critical', warning: 'warning', info: 'info', none: 'info'};
+function fromGrafana(payload) {
+  const alerts = Array.isArray(payload?.alerts) ? payload.alerts : [];
+  // A webhook without alerts is Grafana misconfigured, not silence.
+  if (alerts.length === 0) {
+    return [{source: 'grafana', severity: 'warning', title: 'alert webhook carried no alerts',
+      message: 'Grafana posted a payload with an empty or missing `alerts` array.', fingerprint: 'grafana:empty-payload'}];
+  }
+  return alerts.map((alert) => {
+    const labels = alert.labels ?? {};
+    const annotations = alert.annotations ?? {};
+    const resolved = (alert.status ?? payload.status) === 'resolved';
+    const title = labels.alertname ?? payload.title ?? 'unnamed Grafana alert';
+    const time = resolved ? alert.endsAt : alert.startsAt;
+    const kept = {};
+    for (const key of ['instance', 'job', 'mountpoint', 'device', 'pool', 'unit', 'name', 'backup']) {
+      if (labels[key] !== undefined) kept[key] = labels[key];
+    }
+    if (alert.valueString) kept.value = alert.valueString;
+    return {
+      source: 'grafana', title, resolved, labels: kept,
+      host: labels.host || 'inari',
+      // The scrape job is the fallback for the target-down rule.
+      service: labels.service || labels.job || 'grafana',
+      // An unknown label should not invent a critical page.
+      severity: GRAFANA_SEVERITY[String(labels.severity ?? '').toLowerCase()] ?? 'warning',
+      message: annotations.summary || annotations.description || alert.valueString || 'Grafana gave no summary for this rule.',
+      // Stable for the same rule and label set.
+      fingerprint: `grafana:${alert.fingerprint || title}`,
+      // Grafana sends year 1 for "not ended".
+      ...(time && !String(time).startsWith('0001-') ? {occurredAt: time} : {}),
+      url: alert.silenceURL || alert.dashboardURL || alert.generatorURL || payload.externalURL || null,
+    };
+  });
+}
 // }}}
 
 // {{{ State
@@ -136,13 +177,18 @@ function migrate(loaded) {
 // }}}
 
 function createRouter({
-  statePath, env = process.env, httpRequest = defaultPublish, now = () => new Date(),
+  statePath, runtimeStatePath = null, env = process.env, httpRequest = defaultPublish, now = () => new Date(),
 } = {}) {
   if (!statePath) throw new TypeError('statePath is required');
   let state = migrate(null);
   let queue = Promise.resolve();
   // What is on disk, so an idle drain writes nothing.
   let saved = null;
+  let mirrored = null;
+  // Error code while the state file cannot be written.
+  let storageError = null;
+  // ntfy's request limit applies to every message, not to the one refused.
+  let pausedUntil = 0;
   // Fingerprints whose publish is in flight: a resolution arriving meanwhile
   // must keep the entry so its all-clear follows.
   const inflight = new Set();
@@ -154,29 +200,63 @@ function createRouter({
     return instant instanceof Date ? instant.getTime() : Number(instant);
   };
 
+  async function newestState() {
+    const found = await Promise.all([statePath, runtimeStatePath].filter(Boolean).map(async (file) => {
+      try {
+        return {file, time: (await fs.stat(file)).mtimeMs};
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+        return null;
+      }
+    }));
+    return found.filter(Boolean).sort((a, b) => b.time - a.time)[0]?.file;
+  }
+
   const ready = (async () => {
-    try {
-      state = migrate(JSON.parse(await fs.readFile(statePath, 'utf8')));
-      saved = JSON.stringify({version: 2, ...state});
-    } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
-    }
+    const file = await newestState();
+    if (!file) return;
+    state = migrate(JSON.parse(await fs.readFile(file, 'utf8')));
+    // State from /run is still owed to the disk.
+    if (file === statePath) saved = JSON.stringify({version: 2, ...state});
   })();
 
-  async function save() {
-    const content = JSON.stringify({version: 2, ...state});
-    if (content === saved) return;
-    const directory = path.dirname(statePath);
-    await fs.mkdir(directory, {recursive: true, mode: 0o700});
-    const temporary = `${statePath}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+  async function writeState(file, content) {
+    await fs.mkdir(path.dirname(file), {recursive: true, mode: 0o700});
+    const temporary = `${file}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
     try {
       await fs.writeFile(temporary, content, {mode: 0o600, flag: 'wx'});
-      await fs.rename(temporary, statePath);
-      await fs.chmod(statePath, 0o600);
-      saved = content;
+      await fs.rename(temporary, file);
+      await fs.chmod(file, 0o600);
     } catch (error) {
       await fs.rm(temporary, {force: true}).catch(() => {});
       throw error;
+    }
+  }
+
+  // Never throws: an alert that cannot be stored must still be delivered.
+  // Every drain tries the disk again.
+  async function save() {
+    const content = JSON.stringify({version: 2, ...state});
+    if (content === saved && !storageError) return;
+    try {
+      await writeState(statePath, content);
+      saved = content;
+      if (storageError) console.error('alert-router: state file is writable again');
+      storageError = null;
+      if (runtimeStatePath) await fs.rm(runtimeStatePath, {force: true}).catch(() => {});
+      mirrored = null;
+      return;
+    } catch (error) {
+      const code = error?.code ?? String(error);
+      if (code !== storageError) console.error(`alert-router: cannot write state, delivering without it: ${error?.message ?? error}`);
+      storageError = code;
+    }
+    if (!runtimeStatePath || content === mirrored) return;
+    try {
+      await writeState(runtimeStatePath, content);
+      mirrored = content;
+    } catch (error) {
+      console.error(`alert-router: cannot write runtime state either: ${error?.message ?? error}`);
     }
   }
 
@@ -287,9 +367,9 @@ function createRouter({
     const alert = entry.alert;
     const spec = SPEC[alert.severity];
     const resolved = alert.status === 'resolved';
-    const response = await httpRequest({
+    const send = (headers = {}) => httpRequest({
       method: 'POST', url: env.NTFY_URL,
-      headers: {Authorization: `Bearer ${env.NTFY_TOKEN}`},
+      headers: {Authorization: `Bearer ${env.NTFY_TOKEN}`, ...headers},
       body: {topic: env.NTFY_TOPIC,
         title: `${resolved ? '[OK]' : spec.prefix} ${alert.host}/${alert.service} · ${alert.title}`,
         message: ntfyMessage(entry, timestamp),
@@ -298,7 +378,16 @@ function createRouter({
         ...(alert.url ? {click: alert.url} : {})},
       json: true, timeout: 15000,
     });
-    if (response?.status >= 400 || response?.ok === false) throw new Error(`Publish failed with status ${response.status}`);
+    // ntfy answers 500 when it cannot write its message cache, after it has
+    // passed the message to connected phones. Without the cache it succeeds,
+    // instead of ringing them again on every retry. Its cache is on the same
+    // pool as our state, so do not ask for it while that is full.
+    const diskFull = storageError === 'ENOSPC';
+    let response = await send(diskFull ? {Cache: 'no'} : {});
+    if (response?.status >= 500 && !diskFull) response = await send({Cache: 'no'});
+    if (response?.status >= 400 || response?.ok === false) {
+      throw Object.assign(new Error(`Publish failed with status ${response.status}`), {status: response.status});
+    }
   }
 
   // Picks what is due under the lock; the publishes run outside it so
@@ -330,7 +419,9 @@ function createRouter({
       if (ntfy.retryAt && timestamp < ntfy.retryAt) continue;
       due.push(fingerprint);
     }
-    return due;
+    // ntfy may accept only the first few of a burst.
+    const urgency = (fingerprint) => (alerts[fingerprint].alert.status === 'resolved' ? -1 : rank(alerts[fingerprint].alert.severity));
+    return due.sort((a, b) => urgency(b) - urgency(a));
   }
 
   // Applies one publish result to the entry as it is now: a receipt may have
@@ -344,7 +435,7 @@ function createRouter({
     if (error) {
       ntfy.failures = (ntfy.failures ?? 0) + 1;
       ntfy.lastError = clean(error?.message ?? error, 300);
-      if (ntfy.failures >= MAX_ATTEMPTS) ntfy.retryAt = timestamp + HOUR;
+      if (ntfy.failures >= MAX_ATTEMPTS && error?.status !== 429) ntfy.retryAt = timestamp + HOUR;
       recordTarget('ntfy', timestamp, ntfy.lastError);
       console.error(`alert-router: ntfy ${JSON.stringify(fingerprint)} failed (attempt ${ntfy.failures}${ntfy.retryAt ? ', deferred one hour' : ''}): ${ntfy.lastError}`);
       // Resolved before its first push ever reached ntfy: nothing to clear.
@@ -361,7 +452,7 @@ function createRouter({
   async function drainOnce() {
     const timestamp = clock();
     const due = await serialized(async () => {
-      const picked = dueEntries(state.alerts, timestamp);
+      const picked = timestamp < pausedUntil ? [] : dueEntries(state.alerts, timestamp);
       await save();
       return picked;
     });
@@ -390,7 +481,11 @@ function createRouter({
       await serialized(async () => {
         settle(fingerprint, entry, timestamp, error);
         await save();
-      }).catch((saveError) => console.error(`alert-router: saving ntfy result failed: ${saveError?.message ?? saveError}`));
+      });
+      if (error?.status === 429) {
+        pausedUntil = timestamp + MINUTE;
+        break;
+      }
     }
     await serialized(async () => {
       prune(state.alerts);
@@ -439,23 +534,15 @@ function createRouter({
 
   const queued = () => Object.values(state.alerts).filter((entry) => entry.ntfy.pending).length;
 
-  // Persists receipts and returns; delivery happens in the drain.
+  // Persists receipts where possible and returns; delivery happens in the drain.
   function receiveAll(alertArray) {
     if (!Array.isArray(alertArray)) return Promise.reject(new TypeError('Alerts must be an array'));
     return serialized(async () => {
       const timestamp = clock();
       const alerts = Object.assign(Object.create(null), structuredClone({...state.alerts}));
       for (const raw of alertArray) receive(alerts, raw, timestamp);
-      // A failed write leaves the previous state in place, so the caller's
-      // retry is not half-applied.
-      const before = state.alerts;
       state.alerts = alerts;
-      try {
-        await save();
-      } catch (error) {
-        state.alerts = before;
-        throw error;
-      }
+      await save();
       return {queued: queued()};
     });
   }
@@ -472,6 +559,7 @@ function createRouter({
     const entries = Object.values(state.alerts);
     return {
       open: entries.filter((entry) => entry.alert.status === 'firing').length,
+      storage: {failing: storageError !== null, lastError: storageError},
       ntfy: {pending: entries.filter((entry) => entry.ntfy.pending).length,
         failing: entries.filter((entry) => entry.ntfy.failures > 0).length, ...state.targets.ntfy},
     };
@@ -485,14 +573,14 @@ async function defaultPublish({url, headers, body, timeout}) {
     method: 'POST', headers: {...headers, 'content-type': 'application/json'},
     body: JSON.stringify(body), signal: AbortSignal.timeout(timeout),
   });
-  if (!response.ok) throw new Error(`Publish failed with status ${response.status}`);
-  return response;
+  await response.body?.cancel();
+  return {status: response.status, ok: response.ok};
 }
 
 async function startServer() {
   const statePath = process.env.ALERT_ROUTER_STATE || '/var/lib/n8n-alert-router/state.json';
   const port = Number(process.env.PORT || 8508);
-  const router = createRouter({statePath});
+  const router = createRouter({statePath, runtimeStatePath: process.env.ALERT_ROUTER_RUNTIME_STATE || null});
   const server = http.createServer(async (request, response) => {
     if (request.method === 'GET' && request.url === '/status') {
       try {
@@ -502,7 +590,8 @@ async function startServer() {
       }
       return;
     }
-    if (request.method !== 'POST' || request.url !== '/alert') {
+    const grafana = request.url === '/grafana';
+    if (request.method !== 'POST' || !(grafana || request.url === '/alert')) {
       response.writeHead(404).end();
       return;
     }
@@ -510,13 +599,14 @@ async function startServer() {
     try {
       for await (const chunk of request) {
         body += chunk;
-        if (Buffer.byteLength(body) > 64 * 1024) {
+        // Grafana puts every alert of a group into one request.
+        if (Buffer.byteLength(body) > (grafana ? 1024 : 64) * 1024) {
           response.writeHead(413).end();
           return;
         }
       }
-      const parsed = JSON.parse(body || '[]');
-      const alerts = Array.isArray(parsed) ? parsed : [parsed];
+      const parsed = JSON.parse(body || (grafana ? '{}' : '[]'));
+      const alerts = grafana ? fromGrafana(parsed) : [parsed].flat();
       const result = await router.receive(alerts);
       response.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify(result));
       router.drain().catch((error) => console.error(`alert-router: drain failed: ${error?.message ?? error}`));
@@ -540,4 +630,4 @@ if (require.main === module) {
     process.exitCode = 1;
   });
 }
-module.exports = {createRouter, normalize};
+module.exports = {createRouter, normalize, fromGrafana};

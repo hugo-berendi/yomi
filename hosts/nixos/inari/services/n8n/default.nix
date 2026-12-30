@@ -164,6 +164,8 @@ in {
       environment = {
         inherit (config.services.n8n.environment) NTFY_URL NTFY_TOPIC;
         PORT = toString config.yomi.ports.n8n-alert-router;
+        # Holds the ledger while the disk is full.
+        ALERT_ROUTER_RUNTIME_STATE = "/run/n8n-alert-router/state.json";
       };
       serviceConfig = {
         ExecStart = "${pkgs.nodejs}/bin/node ${./alert-router.cjs}";
@@ -171,12 +173,16 @@ in {
         DynamicUser = true;
         StateDirectory = "n8n-alert-router";
         StateDirectoryMode = "0700";
+        RuntimeDirectory = "n8n-alert-router";
+        RuntimeDirectoryMode = "0700";
+        RuntimeDirectoryPreserve = true;
         UMask = "0077";
         Restart = "on-failure";
         RestartSec = 5;
         ProtectSystem = "strict";
         ProtectHome = true;
-        PrivateTmp = true;
+        # A tmpfs, so starting needs no space on the disk.
+        PrivateTmp = "disconnected";
         PrivateDevices = true;
         NoNewPrivileges = true;
         RestrictAddressFamilies = ["AF_UNIX" "AF_INET" "AF_INET6"];

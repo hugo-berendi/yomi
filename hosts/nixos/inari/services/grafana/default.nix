@@ -111,15 +111,14 @@ in {
           {
             name = "main";
             receivers = [
-              # The spine turns alerts into a push. It posts to the
-              # translating workflow, not to the spine directly -- Grafana
-              # sends its own payload shape, and the spine deliberately
-              # understands only one.
+              # The alert router turns alerts into a push. It takes Grafana's
+              # own payload, so this path works while n8n is down or cannot
+              # write its database.
               {
                 uid = "main_ntfy";
                 type = "webhook";
                 settings = {
-                  url = "http://127.0.0.1:${toString config.yomi.ports.n8n}/webhook/grafana-alert";
+                  url = "http://127.0.0.1:${toString config.yomi.ports.n8n-alert-router}/grafana";
                   httpMethod = "POST";
                 };
               }

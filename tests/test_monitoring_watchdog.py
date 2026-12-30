@@ -1,9 +1,11 @@
 """Monitoring watchdog: component faults, hysteresis, router fallback and heartbeat."""
 
+import errno
 import importlib.util
 import io
 import json
 import os
+import shutil
 import tempfile
 import threading
 import time
@@ -91,6 +93,8 @@ class Fake(BaseHTTPRequestHandler):
             if Fake.world.get("router_down"):
                 return self.reply(503, b"")
             return self.reply(200, {"sent": 0})
+        if self.path.startswith("/ntfy/") and self.headers.get("Cache") != "no":
+            return self.reply(Fake.world.get("ntfy_publish", 200), b"")
         return self.reply(200, b"OK")
 
 
@@ -123,10 +127,20 @@ class WatchdogTests(unittest.TestCase):
         Fake.calls = []
         self.temp = tempfile.TemporaryDirectory()
         self.state = Path(self.temp.name) / "state.json"
+        self.runtime = Path(self.temp.name) / "run" / "state.json"
         self.heartbeat = Path(self.temp.name) / "heartbeat-url"
         self.heartbeat.write_text(f"{self.base}/ping\n")
         self.saved = dict(os.environ)
         os.environ.update(self.env, HEARTBEAT_URL_FILE=str(self.heartbeat))
+        self.free = 100 * 1024**3
+        usage = shutil.disk_usage(self.temp.name)
+        patcher = patch.object(
+            watchdog.shutil,
+            "disk_usage",
+            side_effect=lambda _path: usage._replace(free=self.free),
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def tearDown(self):
         os.environ.clear()
@@ -135,7 +149,9 @@ class WatchdogTests(unittest.TestCase):
 
     def run_once(self):
         Fake.calls = []
-        watchdog.main(["--state", str(self.state)])
+        self.status = watchdog.main(
+            ["--state", str(self.state), "--runtime-state", str(self.runtime)]
+        )
         posted = [
             json.loads(c[2])
             for c in Fake.calls
@@ -229,6 +245,59 @@ class WatchdogTests(unittest.TestCase):
         Fake.world["ntfy_healthy"] = False
         self.run_once()
         self.assertTrue([c for c in Fake.calls if c[1] == "/ping/fail"])
+
+    def full_disk(self, *directories):
+        """Refuse writes below these directories, as a full pool does."""
+        real = Path.write_text
+
+        def write_text(path, *args, **kwargs):
+            if path.parent in directories:
+                raise OSError(errno.ENOSPC, "No space left on device", str(path))
+            return real(path, *args, **kwargs)
+
+        patcher = patch.object(Path, "write_text", write_text)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_full_disk_is_reported_and_streaks_survive(self):
+        self.run_once()
+        self.free = 5 * 1024**2
+        self.full_disk(self.state.parent)
+        self.assertEqual(self.firing(self.run_once()), {})
+        firing = self.firing(self.run_once())
+        self.assertEqual(firing["disk-full"]["severity"], "critical")
+        self.assertIn("5 MiB", firing["disk-full"]["message"])
+        self.assertEqual(self.status, 0, "the job itself did its work")
+        self.assertIn(("GET", "/ping", b""), Fake.calls, "pushes still go out")
+        self.free = 100 * 1024**3
+        resolved = [a for a in self.run_once() if a["service"] == "disk-full"]
+        self.assertTrue(resolved[0]["resolved"])
+
+    def test_no_writable_state_still_checks_and_pings(self):
+        self.full_disk(self.state.parent, self.runtime.parent)
+        self.assertIsNotNone(self.run_once())
+        self.assertIn(("GET", "/ping", b""), Fake.calls)
+        self.assertEqual(self.status, 1, "systemd learns that state was lost")
+
+    def test_router_that_cannot_save_is_reported(self):
+        Fake.world["router_status"] = (
+            200,
+            {"ntfy": {"failing": 0}, "storage": {"failing": True, "lastError": "EIO"}},
+        )
+        self.run_once()
+        firing = self.firing(self.run_once())
+        self.assertEqual(set(firing), {"disk-full"}, "delivery itself is not at fault")
+        self.assertIn("EIO", firing["disk-full"]["message"])
+
+    def test_direct_push_when_router_and_ntfy_cache_fail(self):
+        Fake.world.update(router_down=True, ntfy_publish=500)
+        self.full_disk(self.state.parent)
+        self.run_once()
+        self.run_once()
+        direct = [c for c in Fake.calls if c[1] == "/ntfy/inari-alerts"]
+        self.assertEqual([c[3].get("Cache") for c in direct], [None, "no"])
+        self.run_once()
+        self.assertFalse([c for c in Fake.calls if c[1] == "/ntfy/inari-alerts"])
 
     def test_no_heartbeat_configured(self):
         os.environ["HEARTBEAT_URL_FILE"] = ""

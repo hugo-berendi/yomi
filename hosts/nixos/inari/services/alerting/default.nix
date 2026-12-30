@@ -60,13 +60,18 @@ in {
         DynamicUser = true;
         StateDirectory = "monitoring-watchdog";
         StateDirectoryMode = "0700";
+        # Keeps the failure streaks between runs while the disk is full.
+        RuntimeDirectory = "monitoring-watchdog";
+        RuntimeDirectoryMode = "0700";
+        RuntimeDirectoryPreserve = true;
         EnvironmentFile = lib.optional hasNtfyToken config.sops.templates."n8n-alert-router.env".path;
         LoadCredential = lib.optional hasHeartbeat "heartbeat-url:${config.sops.secrets.alert_heartbeat_url.path}";
-        ExecStart = "${pkgs.python3}/bin/python3 ${./watchdog.py} --state /var/lib/monitoring-watchdog/state.json";
+        ExecStart = "${pkgs.python3}/bin/python3 ${./watchdog.py} --state /var/lib/monitoring-watchdog/state.json --runtime-state /run/monitoring-watchdog/state.json";
         TimeoutStartSec = "2m";
         ProtectSystem = "strict";
         ProtectHome = true;
-        PrivateTmp = true;
+        # A tmpfs, so starting needs no space on the disk.
+        PrivateTmp = "disconnected";
         PrivateDevices = true;
         NoNewPrivileges = true;
         ProtectKernelTunables = true;
@@ -100,7 +105,7 @@ in {
               uid = "main_ntfy";
               type = "webhook";
               settings = {
-                url = "http://127.0.0.1:${toString ports.n8n}/webhook/grafana-alert";
+                url = "http://127.0.0.1:${toString ports.n8n-alert-router}/grafana";
                 httpMethod = "POST";
               };
             }

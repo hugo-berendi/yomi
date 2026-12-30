@@ -11,16 +11,21 @@ the thing that is down.
 The heartbeat goes to a check hosted outside inari. It reports success only
 when the router and ntfy work, so a dead box, a dead uplink and a broken push
 path all end in the same mail from the outside service.
+
+A full disk is a fault to report, not a reason to stop: state is also kept in
+/run, so the failure streaks still count when /var/lib cannot be written.
 """
 
 import argparse
+import contextlib
 import json
 import os
+import shutil
 import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
@@ -28,6 +33,8 @@ from zoneinfo import ZoneInfo
 TIMEOUT = 8
 # Two runs two minutes apart: a service restart during a switch is not an outage.
 FAILURES_BEFORE_ALERT = 2
+# Grafana warns long before this. Here services are about to fail their writes.
+MIN_FREE_BYTES = 1024**3
 
 
 def fetch(url, *, data=None, headers=None, method=None, timeout=TIMEOUT):
@@ -59,6 +66,19 @@ def check_router(env, _now):
     ntfy = status.get("ntfy") or {}
     if ntfy.get("failing"):
         return f"Alarmrouter erreicht ntfy nicht: {ntfy.get('failing')} Meldung(en) hängen ({ntfy.get('lastError') or 'unbekannter Fehler'})."
+    return None
+
+
+def check_disk(env, _now):
+    free = shutil.disk_usage(env["STATE_DIR"]).free
+    if free < MIN_FREE_BYTES:
+        return f"Nur noch {free // 1024**2} MiB frei auf der Systemplatte; Dienste können nicht mehr schreiben. Große Verzeichnisse und ZFS-Snapshots prüfen (zfs list -o space -r zroot)."
+    # An unreachable router is check_router's fault to report.
+    with contextlib.suppress(OSError, RuntimeError, ValueError):
+        status = fetch_json(f"{env['ALERT_ROUTER_URL'].rsplit('/', 1)[0]}/status")
+        storage = status.get("storage") or {}
+        if storage.get("failing"):
+            return f"Der Alarmrouter kann seinen Zustand nicht speichern ({storage.get('lastError')}). Er stellt weiter zu, vergisst offene Alarme aber bei einem Neustart des Rechners."
     return None
 
 
@@ -136,6 +156,9 @@ def check_n8n(env, _now):
 CHECKS = {
     # service: (check, severity, title)
     "alert-router": (check_router, "critical", "Alarmzustellung gestört"),
+    # Its own service name: under "storage" the router would fold it into
+    # Grafana's capacity alert, which has been open for hours by then.
+    "disk-full": (check_disk, "critical", "Systemplatte voll"),
     "ntfy": (check_ntfy, "critical", "ntfy nicht gesund"),
     "prometheus": (check_prometheus, "critical", "Prometheus-Messdaten fehlen"),
     "grafana": (check_grafana, "critical", "Grafana wertet keine Alarme aus"),
@@ -166,19 +189,31 @@ def run_checks(env, now, checks=CHECKS):
     return faults
 
 
-def read_state(path):
-    try:
-        return json.loads(Path(path).read_text())
-    except (FileNotFoundError, ValueError):
-        return {}
+def read_state(*paths):
+    """The newest readable copy."""
+    copies = []
+    for path in filter(None, paths):
+        with contextlib.suppress(OSError, ValueError):
+            state = json.loads(Path(path).read_text())
+            copies.append((Path(path).stat().st_mtime, state))
+    return max(copies, key=lambda copy: copy[0])[1] if copies else {}
 
 
-def write_state(path, value):
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(json.dumps(value))
-    os.replace(temporary, path)
+def write_state(value, *paths):
+    """Write every copy; False when none could be written."""
+    written = False
+    for path in map(Path, filter(None, paths)):
+        temporary = path.with_name(path.name + ".tmp")
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temporary.write_text(json.dumps(value))
+            os.replace(temporary, path)
+            written = True
+        except OSError as error:
+            print(f"watchdog: cannot write {path}: {error.strerror}", file=sys.stderr)
+            with contextlib.suppress(OSError):
+                temporary.unlink()
+    return written
 
 
 def events(faults, state, checks=CHECKS):
@@ -230,16 +265,26 @@ def post_router(env, alerts):
 
 
 def post_ntfy(env, title, message, priority):
-    fetch(
-        f"{env['NTFY_URL']}/{quote(env['NTFY_TOPIC'], safe='')}",
-        data=message.encode(),
-        method="POST",
-        headers={
-            "Title": title,
-            "Priority": str(priority),
-            "Authorization": f"Bearer {env.get('NTFY_TOKEN', '')}",
-        },
-    )
+    def send(**extra):
+        fetch(
+            f"{env['NTFY_URL']}/{quote(env['NTFY_TOPIC'], safe='')}",
+            data=message.encode(),
+            method="POST",
+            headers={
+                "Title": title,
+                "Priority": str(priority),
+                "Authorization": f"Bearer {env.get('NTFY_TOKEN', '')}",
+                **extra,
+            },
+        )
+
+    try:
+        send()
+    except HTTPError as error:
+        # ntfy fails like this when it cannot write its message cache.
+        if error.code < 500:
+            raise
+        send(Cache="no")
 
 
 def direct_fallback(env, state, router_down, now):
@@ -302,10 +347,11 @@ def heartbeat(env, faults):
 def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--state", required=True)
+    parser.add_argument("--runtime-state", help="copy on a tmpfs, for a full disk")
     args = parser.parse_args(argv)
-    env = dict(os.environ)
+    env = {**os.environ, "STATE_DIR": str(Path(args.state).parent)}
     now = time.time()
-    state = read_state(args.state)
+    state = read_state(args.state, args.runtime_state)
     faults = run_checks(env, now)
     alerts, streaks = events(faults, state)
     router_down = False
@@ -339,7 +385,10 @@ def main(argv=None):
         print(f"watchdog: heartbeat failed ({type(error).__name__})", file=sys.stderr)
         beat = "error"
         status = 1
-    write_state(args.state, {"streaks": streaks, "fallback": fallback})
+    if not write_state(
+        {"streaks": streaks, "fallback": fallback}, args.state, args.runtime_state
+    ):
+        status = 1
     for service, fault in faults.items():
         print(f"watchdog: {service}: {fault}", file=sys.stderr)
     print(f"watchdog: {len(faults)} fault(s), heartbeat {beat or 'not configured'}")

@@ -48,7 +48,13 @@ const modulePath = process.argv[2] || path.join(__dirname, '../hosts/nixos/inari
     assert.equal((await post('{')).status, 503);
     assert.equal((await post('x'.repeat(65537))).status, 413);
     assert.equal((await fetch(url)).status, 404);
-    console.log('router HTTP: concurrent requests, persistence, permissions and failure responses passed');
+    // Grafana sends a whole group at once, well above the limit for /alert.
+    const grafana = await fetch(url.replace('/alert', '/grafana'), {method: 'POST', body: JSON.stringify({status: 'firing',
+      alerts: Array.from({length: 60}, (_, i) => ({status: 'firing', fingerprint: `g${i}`, labels: {alertname: 'Dataset', severity: 'info'},
+        annotations: {summary: 'x'.repeat(1500)}}))})});
+    assert.equal(grafana.status, 200);
+    assert.equal((await grafana.json()).queued, 60, 'a large Grafana group is accepted');
+    console.log('router HTTP: concurrent requests, persistence, permissions, Grafana groups and failure responses passed');
   } finally {
     const stopped = once(child, 'exit'); child.kill(); await stopped;
     await new Promise(resolve => ntfy.close(resolve));
