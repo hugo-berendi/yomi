@@ -21,13 +21,10 @@
     config.xdg.userDirs.music
     config.xdg.userDirs.videos
     config.xdg.userDirs.extraConfig.BOOKS
+    # Backed up including .git: unpushed commits, stashes and untracked files
+    # exist nowhere else. Build caches are excluded by the restic sets.
+    config.xdg.userDirs.extraConfig.PROJECTS
   ];
-  yomi.persistence.at.data.apps.projects = {
-    # Keep the existing backing path while giving projects its own backup policy.
-    name = "main";
-    directories = [config.xdg.userDirs.extraConfig.PROJECTS];
-    excludeFromLocalBackups = true;
-  };
   # }}}
   # {{{ yubikey
   yomi.persistence.at.state.apps.yubico.directories = ["${config.home.homeDirectory}/.yubico"];

@@ -67,6 +67,10 @@ in {
     # }}}
   };
 
+  # Downloads of the custom-ai experiment (llama.cpp, the upstream Gemma GGUF)
+  # and the venv its install-env.sh recreates. Its training runs stay in.
+  yomi.restic.sets.state.exclude = map (path: "/persist/state/t3code/home/*/.t3/scratch/custom-ai/${path}") ["dl" "env/v"];
+
   # {{{ Receiving amaterasu's own backups over sftp
   # amaterasu is a single-disk laptop, so it has no equivalent of a second
   # pool to be "local but redundant" against. This user stands in for that:
