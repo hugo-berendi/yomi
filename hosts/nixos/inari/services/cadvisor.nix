@@ -2,6 +2,11 @@
 # every systemd service and every Docker container, which node-exporter only
 # sees as the host total. This is what shows which service draws the power or
 # grows its memory.
+#
+# Its disk I/O does not show SSD writes per service: ZFS writes from kernel
+# threads, so they land in the root cgroup. On 2026-12-30 all .service cgroups
+# together had 6 MB of the NVMe's 451 GB of the last day. Writes are therefore
+# recorded per disk and per ZFS dataset below.
 {
   config,
   pkgs,
@@ -70,6 +75,28 @@
                 yomi:service_cpu_cores
                 / scalar(sum(rate(node_cpu_seconds_total{mode!~"idle|iowait|steal"}[5m])))
                 * scalar(yomi:ups_power_watts - min_over_time(yomi:ups_power_watts[7d]))'';
+            }
+          ];
+        }
+        {
+          name = "disk-writes";
+          interval = "5m";
+          rules = [
+            {
+              # What reached each disk in the last day; graph it for the trend.
+              record = "yomi:disk_written_bytes:increase1d";
+              expr = ''sum by (device) (increase(node_disk_written_bytes_total{device=~"nvme.+|sd.+"}[1d]))'';
+            }
+            {
+              # Logical bytes before compression and RAIDZ parity, so these do
+              # not add up to the disk totals. Shows which dataset to look at.
+              record = "yomi:zfs_dataset_written_bytes:increase1d";
+              expr = "sum by (dataset) (increase(node_zfs_zpool_dataset_nwritten[1d]))";
+            }
+            {
+              # The drive's own wear counter, averaged over a week.
+              record = "yomi:ssd_written_bytes_per_day:avg7d";
+              expr = "sum by (device) (increase(smartctl_device_bytes_written[7d])) / 7";
             }
           ];
         }
