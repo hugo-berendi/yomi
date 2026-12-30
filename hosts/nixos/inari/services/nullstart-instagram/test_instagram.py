@@ -32,6 +32,7 @@ class Meta(ThreadingHTTPServer):
         self.url = f"http://127.0.0.1:{self.server_port}"
         self.containers, self.media, self.paths = {}, {}, []
         self.account, self.losses = ACCOUNT, 0
+        self.rejections = 0
         self.silent = self.lose = self.refuse = False
 
     def handle_error(self, *args):
@@ -91,6 +92,9 @@ class Handler(BaseHTTPRequestHandler):
             name = f"c{len(server.containers) + 1}"
             server.containers[name] = {**form, "state": "IN_PROGRESS"}
             return self.answer(200, {"id": name})
+        if server.rejections:
+            server.rejections -= 1
+            return self.answer(400, {"error": {"code": -1, "error_subcode": 2207032}})
         if server.refuse:
             return self.answer(400, {"error": {"code": 9, "message": "private"}})
         container = server.containers[form["creation_id"]]
@@ -186,6 +190,30 @@ class InstagramTest(unittest.TestCase):
         self.meta.refuse = False
         self.assertIn("posted airbag", self.run_once())
         self.assertEqual(len(self.meta.containers), 1)
+
+    def test_rejected_container_is_replaced_once(self):
+        self.add("airbag")
+        self.meta.rejections = 1
+        self.assertIn("posted airbag", self.run_once())
+        self.assertEqual((len(self.meta.media), len(self.meta.containers)), (1, 2))
+
+    def test_second_rejection_stops_and_keeps_latest_container(self):
+        self.add("airbag")
+        self.meta.rejections = 2
+        with self.assertRaisesRegex(publish.Refused, "2207032"):
+            self.run_once()
+        self.assertEqual(len(self.meta.containers), 2)
+        self.assertIn("posted airbag", self.run_once())
+        self.assertEqual(self.meta.containers["c2"]["state"], "PUBLISHED")
+
+    def test_rejection_with_visible_post_does_not_repeat_it(self):
+        self.add("airbag")
+        self.meta.rejections = 1
+        self.meta.media["m1"] = {
+            "caption": instagram.caption({**POST, "title": "airbag"})
+        }
+        self.assertIn("posted airbag", self.run_once())
+        self.assertEqual((len(self.meta.media), len(self.meta.containers)), (1, 1))
 
     def test_expired_container_is_replaced(self):
         self.add("airbag")

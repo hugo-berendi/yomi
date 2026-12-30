@@ -45,6 +45,10 @@ def caption(post):
     return f"{text[: MAX_CAPTION - len(tags) - 2].rstrip()}\n\n{tags}".strip()
 
 
+class ContainerRejected(Refused):
+    """Meta explicitly requested a new media container."""
+
+
 class Instagram:
     def __init__(self, credentials, graph=GRAPH, upload=UPLOAD, sleep=time.sleep):
         self.graph, self.upload, self.sleep = graph, upload, sleep
@@ -132,6 +136,8 @@ class Instagram:
         )
         if status == 200:
             return answer["id"]
+        if status == 400 and answer == "code -1/2207032":
+            raise ContainerRejected(f"publishing refused: {status} {answer}")
         if status in RETRY | {0}:
             raise Refused(
                 "no answer to the publishing; the next run looks what happened"
@@ -200,19 +206,31 @@ def run(config, credentials, now=None, instagram=Instagram):
             "the token belongs to other accounts than the one it was stored for"
         )
     media, entry = None, ledger.get(slug)
-    before = client.status(entry["container"]) if entry else None
-    if before == "PUBLISHED":
-        media = client.newest(text)
-        if not media:
-            raise Refused(f"{slug} was posted, but is not on the account; edit {path}")
-    elif before not in (None, "FINISHED", "ERROR", "EXPIRED"):
-        raise Refused(f"{slug}: publishing is still going on; the next run looks again")
-    if not media:
-        if before != "FINISHED":
+    for attempt in range(2):
+        before = client.status(entry["container"]) if entry else None
+        if entry and before not in ("PUBLISHED", "FINISHED", "ERROR", "EXPIRED"):
+            raise Refused(
+                f"{slug}: publishing is still going on; the next run looks again"
+            )
+        if before == "PUBLISHED" or attempt:
+            media = client.newest(text)
+            if media:
+                break
+            if before == "PUBLISHED":
+                raise Refused(
+                    f"{slug} was posted, but is not on the account; edit {path}"
+                )
+        if before != "FINISHED" or attempt:
             entry = {"state": "publishing", "container": client.prepare(text, film)}
             ledger[slug] = entry
             save()
-        media = client.publish(entry["container"])
+        try:
+            media = client.publish(entry["container"])
+            break
+        except ContainerRejected:
+            # Reconcile before replacing a rejected upload, at most once per run.
+            if attempt:
+                raise
     entry.update(state="published", media=media, at=now.isoformat(timespec="seconds"))
     entry.pop("container")
     save()
