@@ -169,7 +169,17 @@ in
       mkdir -p tests hosts/nixos/inari/services/zfs
       cp ${../tests/test_zfs_capacity.py} tests/test_zfs_capacity.py
       cp ${../hosts/nixos/inari/services/zfs/capacity.py} hosts/nixos/inari/services/zfs/capacity.py
+      cp ${../hosts/nixos/inari/services/zfs/reserve.sh} hosts/nixos/inari/services/zfs/reserve.sh
+      cp ${../tests/zfs-reserve.sh} tests/zfs-reserve.sh
+      bash tests/zfs-reserve.sh
       python3 tests/test_zfs_capacity.py
+      touch $out
+    '';
+    hako-run = pkgs.runCommand "hako-run-tests" {} ''
+      mkdir -p tests hosts/nixos/inari/services
+      cp ${../hosts/nixos/inari/services/_hako-run.sh} hosts/nixos/inari/services/_hako-run.sh
+      cp ${../tests/hako-run.sh} tests/hako-run.sh
+      bash tests/hako-run.sh
       touch $out
     '';
     agent-report = pkgs.runCommand "agent-report-tests" {nativeBuildInputs = [pkgs.nodejs];} ''

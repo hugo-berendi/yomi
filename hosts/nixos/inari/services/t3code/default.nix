@@ -39,8 +39,15 @@ in {
     providerPackages = package.providers;
     extraPackages = [package] ++ forgeClis ++ agentTools;
     memory.enable = true;
-    # T3 Code keeps an inherited GIT_SSH_COMMAND, and agents inherit it too.
-    environment.GIT_SSH_COMMAND = "ssh -F ${gitSshConfig}";
+    # A single training environment added 31 GiB under scratch. Keep new
+    # downloads outside the snapshotted workspace, preserving local work.
+    environment = {
+      GIT_SSH_COMMAND = "ssh -F ${gitSshConfig}";
+      UV_CACHE_DIR = "/persist/local/cache/agents/uv";
+      HF_HUB_CACHE = "/persist/local/cache/agents/huggingface";
+      TORCH_HOME = "/persist/local/cache/agents/torch";
+    };
+
     oidc = {
       enable = true;
       issuer = config.yomi.web.at.pocket-id.url;
