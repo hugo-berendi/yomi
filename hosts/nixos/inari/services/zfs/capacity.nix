@@ -150,9 +150,9 @@ in {
         {
           uid = "inari-dataset-space-critical";
           title = "Dataset free space critical";
-          expr = ''min by (instance, mountpoint) (node_filesystem_avail_bytes{fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay"}) < bool 0.1'';
+          expr = ''min by (instance, device) (node_filesystem_avail_bytes{fstype!~"tmpfs|ramfs|overlay"} / node_filesystem_size_bytes{fstype!~"tmpfs|ramfs|overlay"}) < bool 0.1'';
           severity = "critical";
-          summary = "{{ $labels.mountpoint }} has less than 10% available space. Check pool capacity, quotas and snapshots before writes fail.";
+          summary = "{{ $labels.device }} has less than 10% available space. Check pool capacity, quotas and snapshots before writes fail.";
         }
         {
           uid = "inari-zfs-capacity-stale";
