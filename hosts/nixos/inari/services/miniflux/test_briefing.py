@@ -37,6 +37,40 @@ def answer(articles):
 
 
 class BriefingTests(unittest.TestCase):
+    def test_rejected_model_batch_is_retried_as_two_smaller_batches(self):
+        def summarize(articles):
+            selection = answer(articles)
+            return selection if len(articles) < 6 else selection[:-1] + selection[:1]
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(b, "fetch_feed", return_value=feed()),
+            patch.object(b, "summarize", side_effect=summarize) as model,
+        ):
+            path = Path(tmp) / "edition.json"
+            self.assertTrue(b.publish(path, NOW))
+            self.assertEqual(len(b.load_state(path)["editions"][0]["seen"]), 7)
+            self.assertEqual(
+                [len(c.args[0]) for c in model.call_args_list], [6, 3, 3, 1]
+            )
+
+    def test_invalid_smaller_batch_preserves_previous_edition(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(b, "fetch_feed", return_value=feed()),
+            patch.object(b, "summarize", side_effect=answer),
+        ):
+            path = Path(tmp) / "edition.json"
+            b.publish(path, NOW - dt.timedelta(days=1))
+            original = path.read_bytes()
+            with (
+                patch.object(b, "summarize", side_effect=[[None], [None]]) as model,
+                self.assertRaisesRegex(b.ModelResponseError, "invalid story fields"),
+            ):
+                b.publish(path, NOW)
+            self.assertEqual(model.call_count, 2)
+            self.assertEqual(path.read_bytes(), original)
+
     def test_publishes_more_than_five_and_repeats_without_network(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "edition.json"
@@ -183,6 +217,8 @@ class BriefingTests(unittest.TestCase):
         ):
             self.assertEqual(len(b.summarize(articles)), 1)
         self.assertEqual(read.call_args.args[2], 180)
+        payload = json.loads(read.call_args.args[3])
+        self.assertEqual(payload["chat_template_kwargs"], {"enable_thinking": False})
 
     def test_summarize_refuses_external_endpoint_and_sleeping_model(self):
         with (

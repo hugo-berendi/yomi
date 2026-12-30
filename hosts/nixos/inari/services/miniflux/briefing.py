@@ -38,33 +38,41 @@ def day_key(now):
     return now.astimezone(ZoneInfo("Europe/Berlin")).date().isoformat()
 
 
+class ModelResponseError(ValueError):
+    """A rejected completion, described without including its contents."""
+
+
 def completion_content(response):
-    message = response["choices"][0]["message"]
-    if message.get("tool_calls") or message.get("function_call"):
-        raise ValueError("Model attempted a tool call")
-    if response["choices"][0].get("finish_reason") != "stop":
-        raise ValueError("Incomplete model response")
-    return json.loads(message["content"])
+    try:
+        choice = response["choices"][0]
+        message = choice["message"]
+        if message.get("tool_calls") or message.get("function_call"):
+            raise ModelResponseError("model attempted a tool call")
+        if choice.get("finish_reason") != "stop":
+            raise ModelResponseError("model did not finish its response")
+        return json.loads(message["content"])
+    except (AttributeError, IndexError, KeyError, TypeError, json.JSONDecodeError):
+        raise ModelResponseError("invalid completion format") from None
 
 
 def validate_selection(selection, articles):
     if not isinstance(selection, list) or len(selection) > len(articles):
-        raise ValueError("Invalid selection")
+        raise ModelResponseError("invalid selection")
     by_id = {a["id"]: a for a in articles}
     selected = {}
     for item in selection:
         if not isinstance(item, dict) or set(item) != {"id", "what", "why"}:
-            raise ValueError("Invalid story fields")
+            raise ModelResponseError("invalid story fields")
         key = item["id"]
         if not isinstance(key, str) or key not in by_id or key in selected:
-            raise ValueError("Unknown or repeated story")
+            raise ModelResponseError("unknown or repeated story ID")
         for field in ("what", "why"):
             if (
                 not isinstance(item[field], str)
                 or not item[field].strip()
                 or len(item[field]) > 700
             ):
-                raise ValueError("Invalid story text")
+                raise ModelResponseError("invalid story text")
         selected[key] = {**by_id[key], "what": item["what"], "why": item["why"]}
     return [selected[a["id"]] for a in articles if a["id"] in selected]
 
@@ -90,6 +98,9 @@ def summarize(articles):
         "model": MODEL,
         "temperature": 0,
         "max_tokens": 2200,
+        # This extraction task needs only the validated JSON. Generating
+        # reasoning for every batch consumed the daily inference budget.
+        "chat_template_kwargs": {"enable_thinking": False},
         "response_format": {
             "type": "json_schema",
             "json_schema": {
@@ -167,6 +178,12 @@ def load_state(path):
     return json.loads(path.read_text())
 
 
+def select_batch(batch, deadline):
+    if time.monotonic() >= deadline:
+        raise TimeoutError("Daily inference budget exceeded")
+    return validate_selection(summarize(batch), batch)
+
+
 def publish(path, now):
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.with_suffix(".lock").open("w") as lock:
@@ -189,10 +206,18 @@ def publish(path, now):
         deadline = time.monotonic() + 900
         stories = []
         for offset in range(0, len(articles), 6):
-            if time.monotonic() > deadline:
-                raise TimeoutError("Daily inference budget exceeded")
             batch = articles[offset : offset + 6]
-            stories.extend(validate_selection(summarize(batch), batch))
+            try:
+                selected = select_batch(batch, deadline)
+            except ModelResponseError:
+                if len(batch) == 1:
+                    raise
+                # Give the model smaller batches once, with the same
+                # validation and daily time budget as the original request.
+                midpoint = len(batch) // 2
+                selected = select_batch(batch[:midpoint], deadline)
+                selected.extend(select_batch(batch[midpoint:], deadline))
+            stories.extend(selected)
         state["editions"].append(
             {
                 "day": day,
@@ -286,6 +311,10 @@ if __name__ == "__main__":
             publish(args.state, dt.datetime.now(dt.timezone.utc))
         else:
             serve(args.state, args.port)
+    except ModelResponseError as error:
+        raise SystemExit(
+            f"Briefing failed ({error}); previous edition preserved"
+        ) from None
     except (
         ValueError,
         TypeError,
