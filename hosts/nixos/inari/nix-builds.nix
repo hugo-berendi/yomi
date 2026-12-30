@@ -28,13 +28,11 @@
   };
 
   nix.settings = {
-    # The store shares zroot (~465 GiB) with snapshotted state, and CI builds
-    # every host here: on 2026-12-11 one morning of builds left 65 GB of dead
-    # paths that the weekly nh clean would not reach for days. The profile's
-    # 10 GiB floor only collects at ~98% full, past the 90% alert. Collect at
-    # ~89% instead and stop at ~78%.
-    min-free = lib.mkForce (50 * 1024 * 1024 * 1024);
-    max-free = lib.mkForce (100 * 1024 * 1024 * 1024);
+    # At 50 GiB available, concurrent Lix clients repeatedly waited on
+    # auto-GC. Allow the 8 GiB emergency reservation and 6 GiB of churn
+    # before collecting. Aim above the reserve's 48 GiB rearm threshold.
+    min-free = lib.mkForce (36 * 1024 * 1024 * 1024);
+    max-free = lib.mkForce (64 * 1024 * 1024 * 1024);
     build-dir = "/nix/build";
     max-jobs = 2;
     cores = 2;

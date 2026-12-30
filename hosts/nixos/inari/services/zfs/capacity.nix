@@ -52,6 +52,28 @@
   };
 in {
   systemd.tmpfiles.rules = ["d /var/lib/restic-metrics 0755 root root -"];
+  # Keep the capacity exporter read-only even when the reserve needs a write.
+  systemd.services.zfs-emergency-reserve = {
+    description = "Release zroot emergency space before writes fail";
+    path = [pkgs.zfs];
+    script = builtins.readFile ./reserve.sh;
+    serviceConfig = {
+      Type = "oneshot";
+      TimeoutStartSec = "30s";
+      ProtectSystem = "strict";
+      ProtectHome = true;
+      NoNewPrivileges = true;
+    };
+  };
+  systemd.timers.zfs-emergency-reserve = {
+    wantedBy = ["timers.target"];
+    timerConfig = {
+      OnBootSec = "90s";
+      OnUnitInactiveSec = "1min";
+      AccuracySec = "10s";
+    };
+  };
+
   systemd.services.zfs-capacity = {
     description = "Export ZFS capacity and forgotten migration snapshots (read-only)";
     path = [pkgs.zfs];

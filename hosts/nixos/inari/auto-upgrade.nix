@@ -99,7 +99,7 @@
       fi
     }
 
-    # Leave room to write to zroot while Nix's own 50 GiB GC threshold
+    # Leave room to write to zroot while Nix's own 36 GiB GC threshold
     # remains reachable. The largest observed T3 build used 6 GiB of scratch.
     check_space ${lib.escapeShellArg builtins.storeDir} 20480
     check_space /var 10240
