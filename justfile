@@ -2,12 +2,15 @@
 default:
   @just --list
 
-hostname := `hostname`
+# Resolve the Linux hostname without a backtick subprocess, which would
+# inherit the caller's environment before just applies recipe exports.
+hostname := trim(read("/proc/sys/kernel/hostname"))
 
 # The caches live in flake.nix nixConfig; without this nix ignores them with an
 # "untrusted flake configuration" warning, for every recipe that calls nix.
-# Appends to a NIX_CONFIG you already have instead of replacing it.
-export NIX_CONFIG := env("NIX_CONFIG", "") + "\naccept-flake-config = true"
+# Drop old credential exports even when just starts from an existing shell.
+unexport GH_TOKEN
+export NIX_CONFIG := replace_regex(env("NIX_CONFIG", ""), '(?m)^[^\S\n]*(extra-)?access-tokens[^\S\n]*=[^\n]*(\n|$)', "") + "\naccept-flake-config = true"
 
 # {{{ Nixos rebuilds
 [doc("Build or deploy NixOS with nh; dry-build evaluates without building")]

@@ -6,13 +6,6 @@
   ...
 }: let
   enrolled = osConfig.yomi.fleetSecrets.enable;
-  ghTokenInit = ''
-        export GH_TOKEN="$(cat ${config.sops.secrets.GITHUB_TOKEN.path} 2>/dev/null)"
-        if [ -n "$GH_TOKEN" ]; then
-          export NIX_CONFIG="$NIX_CONFIG
-    access-tokens = github.com=$GH_TOKEN"
-        fi
-  '';
 in {
   home.packages = [pkgs.josh]; # Just One Single History
 
@@ -90,11 +83,8 @@ in {
     settings.git_protocol = "ssh";
   };
 
-  # GH_TOKEN below is only exported from *interactive* shell init, so anything
-  # started outside a terminal -- the t3code desktop app, systemd user units,
-  # and every agent they spawn -- ran gh unauthenticated. Render gh's own
-  # credential file from the same sops secret so gh is logged in for any
-  # process running as the pilot, however it was launched.
+  # Rendering gh's credential file authenticates the pilot's CLI in terminal,
+  # desktop, and systemd sessions.
   # The rendered file is read-only on purpose: the login is declarative, so
   # `gh auth login`/`logout` are meant to fail rather than silently diverge.
   sops.templates."gh-hosts.yml" = lib.mkIf enrolled {
@@ -118,19 +108,38 @@ in {
     enableGitIntegration = true;
   }; # }}}
 
-  # {{{ GitHub token from sops
   sops.secrets.GITHUB_TOKEN = lib.mkIf enrolled {sopsFile = ./ai/secrets.yaml;};
 
-  programs.bash.initExtra = lib.mkIf enrolled ghTokenInit;
-  programs.fish.interactiveShellInit = lib.mkIf enrolled ''
-        set -gx GH_TOKEN (cat ${config.sops.secrets.GITHUB_TOKEN.path} 2>/dev/null)
-        if test -n "$GH_TOKEN"
-          set -gx NIX_CONFIG "$NIX_CONFIG
-    access-tokens = github.com=$GH_TOKEN"
-        end
-  '';
-  # }}}
+  # Nix reads this at runtime. The Home Manager file in the store holds only
+  # the path to the SOPS template, which may be absent before secrets load.
+  sops.templates."nix-github.conf" = lib.mkIf enrolled {
+    content = "extra-access-tokens = github.com=${config.sops.placeholder.GITHUB_TOKEN}\n";
+    mode = "0600";
+  };
+  xdg.configFile."nix/nix.conf" = lib.mkIf enrolled {
+    text = "!include ${config.sops.templates."nix-github.conf".path}\n";
+  };
 
-  # Keep alias as fallback for explicit token usage
-  home.shellAliases.ghub = lib.mkIf enrolled "GH_TOKEN=$(cat ${config.sops.secrets.GITHUB_TOKEN.path}) gh";
+  # New shells can still inherit the old exports from a running session.
+  programs.bash.initExtra = lib.mkIf enrolled ''
+    unset GH_TOKEN
+    if [[ -v NIX_CONFIG ]]; then
+      clean_nix_config=
+      while IFS= read -r nix_config_line; do
+        if [[ ! $nix_config_line =~ ^[[:space:]]*(extra-)?access-tokens[[:space:]]*= ]]; then
+          clean_nix_config+="$nix_config_line"$'\n'
+        fi
+      done <<< "$NIX_CONFIG"
+      export NIX_CONFIG="$clean_nix_config"
+      unset clean_nix_config nix_config_line
+    fi
+  '';
+  programs.fish.interactiveShellInit = lib.mkIf enrolled ''
+    set -e GH_TOKEN
+    if set -q NIX_CONFIG
+      set -gx NIX_CONFIG "$(string replace -ra '(?m)^[^\S\n]*(extra-)?access-tokens[^\S\n]*=[^\n]*(\n|$)' "" -- "$NIX_CONFIG")"
+    end
+  '';
+
+  home.shellAliases.ghub = lib.mkIf enrolled "gh";
 }
