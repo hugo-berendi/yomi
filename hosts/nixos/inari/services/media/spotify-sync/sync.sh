@@ -91,7 +91,7 @@ sync() {
 	# (Spotify unreachable, crash) fails the unit. A source with nothing new
 	# exits 0 without a summary.
 	if ((status != 0)); then
-		if ! grep -q '^\[cli\] Completed:' "$log"; then
+		if ((status != 1)) || ! grep -Eq '^(\[cli\] )?Completed: [0-9]+ succeeded, [1-9][0-9]* failed\.$' "$log"; then
 			echo "sync of $label failed" >&2
 			[[ -z $part ]] || rm -f -- "$part"
 			failed=1

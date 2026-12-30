@@ -47,6 +47,7 @@
     ../tests/test_service_jobs.py
     ../hosts/nixos/inari/services/daily-report/report.py
     ../hosts/nixos/inari/services/media/jellyfin-port.sh
+    ../hosts/nixos/inari/services/media/spotify-sync/sync.sh
     ../hosts/nixos/inari/services/media/spotify-sync/tag.sh
     ../hosts/nixos/inari/services/nextcloud/paperless-handoff.sh
   ];

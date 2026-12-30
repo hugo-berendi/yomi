@@ -28,6 +28,53 @@ def old(path: Path) -> None:
     os.utime(path, (then, then))
 
 
+class SpotifySyncTests(unittest.TestCase):
+    def test_only_completed_searches_advance_the_fingerprint(self):
+        script = (SERVICES / "media/spotify-sync/sync.sh").read_text()
+        setup, marker, _ = script.partition("# {{{ Spotify API")
+        self.assertTrue(marker)
+        summary = "Completed: 9 succeeded, 11 failed."
+        for status, log, success in [
+            (0, "", True),
+            (1, summary, True),
+            (1, "[cli] " + summary, True),
+            (1, "connection failed", False),
+            (2, summary, False),
+        ]:
+            with (
+                self.subTest(status=status, log=log),
+                tempfile.TemporaryDirectory() as tmp,
+            ):
+                result = subprocess.run(
+                    [
+                        "bash",
+                        "-c",
+                        setup
+                        + """
+                    sockseek() { echo "$LOG"; return "$STATUS"; }
+                    sleep() { command sleep 0.01; }
+                    tail() { :; }
+                    sync input tracks snapshot
+                    exit "$failed"
+                    """,
+                    ],
+                    check=False,
+                    env=dict(
+                        os.environ,
+                        STATE_DIR=tmp,
+                        MUSIC_DIR=tmp,
+                        CREDENTIALS_DIRECTORY=tmp,
+                        SOCKSEEK_CONFIG="",
+                        SOCKSEEK_TRACK_HOOK="",
+                        LOG=log,
+                        STATUS=str(status),
+                    ),
+                    capture_output=True,
+                )
+                self.assertEqual(result.returncode, int(not success), result.stderr)
+                self.assertEqual((Path(tmp) / "fingerprints/tracks").exists(), success)
+
+
 class JellyfinPortTests(unittest.TestCase):
     script = SERVICES / "media/jellyfin-port.sh"
 
