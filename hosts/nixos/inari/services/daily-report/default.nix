@@ -1,7 +1,8 @@
-# Every morning a push with today's calendar and the last 24 hours of inari:
-# the Lagebild's lights, the open alerts, then a few lines in which a small model connects what the metrics
-# and logs show (report.py). It goes to the alert topic at low priority, so it
-# does not ring; the alerts stay the urgent channel.
+# Every morning a push with today's calendar, the tasks due and the last 24
+# hours of inari: the Lagebild's lights, the open alerts, then a few lines in
+# which a small model connects what the metrics and logs show (report.py). It
+# goes to the alert topic at low priority, so it does not ring; the alerts stay
+# the urgent channel.
 #
 # It runs as its own service rather than as a Hermes job: Hermes cannot read
 # Prometheus or Loki, and its scheduled jobs are runtime state, not
@@ -15,7 +16,7 @@
   ports = config.yomi.ports;
   source = lib.fileset.toSource {
     root = ./.;
-    fileset = lib.fileset.unions [./report.py ./agenda.py];
+    fileset = lib.fileset.unions [./report.py ./agenda.py ./todoist.py];
   };
   hasNtfyToken = import ../../lib/has-secret.nix "n8n_ntfy_token";
 in {
@@ -33,6 +34,7 @@ in {
       CALDAV_URL = "http://127.0.0.1:${toString ports.radicale}";
       CALDAV_USER = config.yomi.pilot.name;
       CALDAV_PASSWORD_FILE = "%d/caldav-password";
+      TODOIST_TOKEN_FILE = "%d/todoist-token";
     };
     serviceConfig = {
       Type = "oneshot";
@@ -41,6 +43,7 @@ in {
       LoadCredential = [
         "proxy-key:${config.sops.secrets.cliproxyapi_api_key.path}"
         "caldav-password:${config.sops.secrets.vdirsyncer_radicale_password.path}"
+        "todoist-token:${config.sops.secrets.hermes_todoist_token.path}"
       ];
       # NTFY_TOKEN, shared with the alert router and the watchdog.
       EnvironmentFile = lib.optional hasNtfyToken config.sops.templates."n8n-alert-router.env".path;
@@ -58,9 +61,9 @@ in {
       CapabilityBoundingSet = "";
       SystemCallArchitectures = "native";
       RestrictAddressFamilies = ["AF_INET" "AF_INET6"];
-      # Everything it talks to listens on loopback.
+      # Loopback and Todoist on the internet; nothing on the private networks.
       IPAddressAllow = "localhost";
-      IPAddressDeny = "any";
+      IPAddressDeny = ["10.0.0.0/8" "100.64.0.0/10" "169.254.0.0/16" "172.16.0.0/12" "192.168.0.0/16" "fc00::/7" "fe80::/10"];
     };
   };
   systemd.timers.daily-report = {

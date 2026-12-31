@@ -399,6 +399,33 @@ class MorningReportTests(unittest.TestCase):
         self.assertEqual(self.report.open_alerts({"open_alert_hours": {}}), [])
         self.assertEqual(self.report.open_alerts({"open_alert_hours": "Fehler"}), [])
 
+    def test_tasks_show_urgent_and_overdue_first(self):
+        def task(content, date, priority=1):
+            return {"content": content, "due": {"date": date}, "priority": priority}
+
+        now = self.now
+        day = now.date().isoformat()
+        found = [
+            task("Heute", f"{day}T18:00:00"),
+            task("Alt", "2020-01-01"),
+            task("Dringend", day, 4),
+        ]
+        lines = sys.modules["todoist"].lines
+        self.assertEqual(
+            lines(found, now),
+            ["☐ Dringend", "☐ Alt (überfällig)", "☐ Heute"],
+        )
+        self.assertEqual(lines(found * 3, now)[-1], "☐ und 4 weitere")
+        self.assertEqual(lines([], now), [])
+
+    def test_unreadable_todoist_does_not_stop_the_report(self):
+        deadline = self.report.Deadline(60)
+        self.assertEqual(
+            self.report.due_tasks({"TODOIST_TOKEN_FILE": "/nonexistent"}, deadline),
+            ["Aufgaben: Todoist nicht lesbar"],
+        )
+        self.assertEqual(self.report.due_tasks({}, deadline), [])
+
     def test_unreadable_calendar_does_not_stop_the_report(self):
         env = {"CALDAV_URL": "http://127.0.0.1:9", "CALDAV_PASSWORD_FILE": "/missing"}
         deadline = self.report.Deadline(60)

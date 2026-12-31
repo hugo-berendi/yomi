@@ -47,6 +47,7 @@
     ../tests/test_service_jobs.py
     ../hosts/nixos/inari/services/daily-report/agenda.py
     ../hosts/nixos/inari/services/daily-report/report.py
+    ../hosts/nixos/inari/services/daily-report/todoist.py
     ../hosts/nixos/inari/services/media/jellyfin-port.sh
     ../hosts/nixos/inari/services/media/spotify-sync/sync.sh
     ../hosts/nixos/inari/services/media/spotify-sync/tag.sh

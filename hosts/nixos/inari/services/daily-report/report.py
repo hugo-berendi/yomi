@@ -1,13 +1,13 @@
 """Send the morning report: today's calendar, then the last 24 hours of inari.
 
 Collects facts from Prometheus and Loki, lets a language model connect them,
-and publishes the result to ntfy. The calendar, the lights and the open alerts
+and publishes the result to ntfy. The calendar, the tasks, the lights and the open alerts
 come from the data itself, so the report still says something when the model
 fails.
 
 Environment: PROMETHEUS_URL, LOKI_URL, PROXY_URL, MODEL, NTFY_URL,
 NTFY_TOPIC, optional NTFY_TOKEN, and PROXY_KEY_FILE. CALDAV_URL, CALDAV_USER
-and CALDAV_PASSWORD_FILE add the calendar.
+and CALDAV_PASSWORD_FILE add the calendar, TODOIST_TOKEN_FILE the tasks due.
 With --print the report goes to stdout instead of ntfy.
 """
 
@@ -23,6 +23,7 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from agenda import agenda  # noqa: E402
+from todoist import tasks  # noqa: E402
 
 AREAS = {
     "power": "Strom",
@@ -244,6 +245,20 @@ def today(env: dict, deadline: Deadline) -> list[str]:
         return ["Heute: Kalender nicht lesbar"]
 
 
+def due_tasks(env: dict, deadline: Deadline) -> list[str]:
+    if not env.get("TODOIST_TOKEN_FILE"):
+        return []
+    try:
+        with open(env["TODOIST_TOKEN_FILE"], encoding="utf-8") as handle:
+            token = handle.read().strip()
+        now = datetime.now(ZoneInfo("Europe/Berlin"))
+        seconds = max(1, min(20, deadline.left(DELIVERY_SECONDS)))
+        return bounded(seconds, tasks, token, now)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        print(f"todoist: {type(error).__name__}", file=sys.stderr)
+        return ["Aufgaben: Todoist nicht lesbar"]
+
+
 def summarize(facts: dict, env: dict, timeout: float) -> str:
     with open(env["PROXY_KEY_FILE"], encoding="utf-8") as handle:
         key = handle.read().strip()
@@ -281,7 +296,7 @@ def publish(env: dict, title: str, message: str, priority: int, timeout: float) 
 def main(deadline: Deadline | None = None) -> None:
     env = os.environ
     deadline = deadline or Deadline(TIME_LIMIT)
-    head = today(env, deadline)
+    head = today(env, deadline) + due_tasks(env, deadline)
     facts = collect(f"{env['PROMETHEUS_URL']}/api/v1", PROMETHEUS, deadline)
     facts |= collect(f"{env['LOKI_URL']}/loki/api/v1", LOKI, deadline)
     seconds = min(180, deadline.left(DELIVERY_SECONDS))
