@@ -48,9 +48,12 @@
 in {
   yomi.ports.play = 8598;
   yomi.web.at.play = {
-    transport = "nginx";
+    transport = "pangolin";
     proxyAddress = "127.0.0.1";
-    authentication = "none";
+    # Friends get a Pangolin account with this role and nothing else. Pangolin
+    # creates the role from the blueprint; the Admin role is always let in.
+    authentication = "gateway";
+    pangolin.roles = ["Spielserver"];
     homepage = {
       group = "Entertainment";
       name = "Spielserver";

@@ -1,4 +1,4 @@
-"""A small same-origin control page, served behind the LAN nginx endpoint."""
+"""A small same-origin control page, served behind Pangolin's sign-in."""
 
 import asyncio
 import html
@@ -86,9 +86,11 @@ class Web:
         ).encode()
 
     async def route(self, reader):
-        request = (await reader.readuntil(b"\r\n\r\n")).decode("ascii")
+        # Not ASCII: Pangolin passes on the visitor's name, umlauts included.
+        request = (await reader.readuntil(b"\r\n\r\n")).decode("latin-1")
         request_line, *lines = request.strip("\r\n").split("\r\n")
-        method, path, _version = request_line.split()
+        method, target, _version = request_line.split()
+        path = target.partition("?")[0]  # the sign-in may leave a query behind
         headers = {}
         for line in lines:
             key, value = line.split(":", 1)

@@ -157,7 +157,7 @@ class TestGames(unittest.IsolatedAsyncioTestCase):
             port = server.sockets[0].getsockname()[1]
             reader, writer = await asyncio.open_connection("127.0.0.1", port)
             body = f"token={token}" if token else ""
-            message = f"{method} {path} HTTP/1.1\r\nHost: play.example.org\r\n"
+            message = f"{method} {path} HTTP/1.1\r\nHost: play.example.org\r\nRemote-Name: Jürgen\r\n"
             if origin:
                 message += f"Origin: {origin}\r\nContent-Type: application/x-www-form-urlencoded\r\n"
             message += f"Content-Length: {len(body)}\r\n\r\n{body}"
@@ -172,6 +172,7 @@ class TestGames(unittest.IsolatedAsyncioTestCase):
 
         async with server:
             self.assertIn(b"Valheim starten", await request("GET", "/"))
+            self.assertIn(b"Valheim starten", await request("GET", "/?session=1"))
             self.assertIn(b"405", await request("GET", "/start/valheim"))
             self.assertIn(
                 b"403",
