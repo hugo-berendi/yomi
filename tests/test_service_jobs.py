@@ -9,10 +9,13 @@ import os
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 SERVICES = Path(__file__).resolve().parents[1] / "hosts/nixos/inari/services"
 
@@ -339,6 +342,70 @@ class DailyReportDeadlineTests(unittest.TestCase):
         with self.assertRaises(TimeoutError):
             self.report.bounded(0.2, lambda timeout: time.sleep(5))
         self.assertLess(time.monotonic() - start, 2)
+
+
+class MorningReportTests(unittest.TestCase):
+    def setUp(self):
+        self.report = load_report()
+        self.agenda = sys.modules["agenda"]
+        self.now = datetime(2027, 1, 5, 7, 30, tzinfo=ZoneInfo("Europe/Berlin"))
+
+    def test_events_are_local_sorted_and_free_of_alarm_titles(self):
+        ics = "\r\n".join(
+            [
+                "BEGIN:VCALENDAR",
+                "BEGIN:VEVENT",
+                "DTSTART:20270105T163000Z",
+                "SUMMARY:Gruppe\\, Halle",
+                "  2",
+                "BEGIN:VALARM",
+                "SUMMARY:Alarm",
+                "END:VALARM",
+                "END:VEVENT",
+                "BEGIN:VEVENT",
+                "DTSTART;TZID=Europe/Berlin:20270105T080000",
+                "SUMMARY:Mathe",
+                "END:VEVENT",
+                "BEGIN:VEVENT",
+                "DTSTART;VALUE=DATE:20261224",
+                "SUMMARY:Ferien",
+                "END:VEVENT",
+                "BEGIN:VEVENT",
+                "DTSTART:20270105T100000Z",
+                "STATUS:CANCELLED",
+                "SUMMARY:Abgesagt",
+                "END:VEVENT",
+                "END:VCALENDAR",
+            ]
+        )
+        self.assertEqual(
+            sorted(self.agenda.parse_events(ics, self.now)),
+            [("", "Ferien"), ("08:00", "Mathe"), ("17:30", "Gruppe, Halle 2")],
+        )
+
+    def test_a_day_with_a_clock_change_ends_at_midnight(self):
+        now = datetime(2027, 3, 28, 7, 30, tzinfo=ZoneInfo("Europe/Berlin"))
+        start, end = self.agenda.day_bounds(now)
+        self.assertEqual((start.hour, end.hour, end.day), (0, 0, 29))
+        self.assertEqual(end.timestamp() - start.timestamp(), 23 * 3600)
+
+    def test_open_alerts_are_listed_newest_first_and_capped(self):
+        alerts = {f"svc{i}/Titel {i}": 10.0 * i for i in range(1, 8)}
+        lines = self.report.open_alerts({"open_alert_hours": alerts})
+        self.assertEqual(lines[0], "Offen: 7")
+        self.assertEqual(lines[1], "• svc1: Titel 1 (seit 10 h)")
+        self.assertEqual(lines[5], "• svc5: Titel 5 (seit 2 T.)")
+        self.assertEqual(lines[-1], "• und 2 weitere im Lagebild")
+        self.assertEqual(self.report.open_alerts({"open_alert_hours": {}}), [])
+        self.assertEqual(self.report.open_alerts({"open_alert_hours": "Fehler"}), [])
+
+    def test_unreadable_calendar_does_not_stop_the_report(self):
+        env = {"CALDAV_URL": "http://127.0.0.1:9", "CALDAV_PASSWORD_FILE": "/missing"}
+        deadline = self.report.Deadline(60)
+        self.assertEqual(
+            self.report.today(env, deadline), ["Heute: Kalender nicht lesbar"]
+        )
+        self.assertEqual(self.report.today({}, deadline), [])
 
 
 class SpotifyTagQueueTests(unittest.TestCase):

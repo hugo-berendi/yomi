@@ -1,5 +1,5 @@
-# Every morning a push with the last 24 hours of inari: the Lagebild's
-# lights, then a few lines in which a small model connects what the metrics
+# Every morning a push with today's calendar and the last 24 hours of inari:
+# the Lagebild's lights, the open alerts, then a few lines in which a small model connects what the metrics
 # and logs show (report.py). It goes to the alert topic at low priority, so it
 # does not ring; the alerts stay the urgent channel.
 #
@@ -13,6 +13,10 @@
   ...
 }: let
   ports = config.yomi.ports;
+  source = lib.fileset.toSource {
+    root = ./.;
+    fileset = lib.fileset.unions [./report.py ./agenda.py];
+  };
   hasNtfyToken = import ../../lib/has-secret.nix "n8n_ntfy_token";
 in {
   systemd.services.daily-report = {
@@ -26,12 +30,18 @@ in {
       # The cheapest model; one report takes a few thousand tokens.
       MODEL = "gpt-6-luna";
       PROXY_KEY_FILE = "%d/proxy-key";
+      CALDAV_URL = "http://127.0.0.1:${toString ports.radicale}";
+      CALDAV_USER = config.yomi.pilot.name;
+      CALDAV_PASSWORD_FILE = "%d/caldav-password";
     };
     serviceConfig = {
       Type = "oneshot";
-      ExecStart = "${lib.getExe pkgs.python3} ${./report.py}";
+      ExecStart = "${lib.getExe pkgs.python3} ${source}/report.py";
       DynamicUser = true;
-      LoadCredential = ["proxy-key:${config.sops.secrets.cliproxyapi_api_key.path}"];
+      LoadCredential = [
+        "proxy-key:${config.sops.secrets.cliproxyapi_api_key.path}"
+        "caldav-password:${config.sops.secrets.vdirsyncer_radicale_password.path}"
+      ];
       # NTFY_TOKEN, shared with the alert router and the watchdog.
       EnvironmentFile = lib.optional hasNtfyToken config.sops.templates."n8n-alert-router.env".path;
       TimeoutStartSec = "5m";
@@ -48,7 +58,7 @@ in {
       CapabilityBoundingSet = "";
       SystemCallArchitectures = "native";
       RestrictAddressFamilies = ["AF_INET" "AF_INET6"];
-      # Prometheus, Loki, CLIProxyAPI and ntfy all listen on loopback.
+      # Everything it talks to listens on loopback.
       IPAddressAllow = "localhost";
       IPAddressDeny = "any";
     };

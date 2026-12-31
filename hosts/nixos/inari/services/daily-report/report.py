@@ -1,11 +1,13 @@
-"""Send the morning report: the last 24 hours of inari in a few lines.
+"""Send the morning report: today's calendar, then the last 24 hours of inari.
 
 Collects facts from Prometheus and Loki, lets a language model connect them,
-and publishes the result to ntfy. The first line, the lights, comes from the
-data itself, so the report still says something when the model fails.
+and publishes the result to ntfy. The calendar, the lights and the open alerts
+come from the data itself, so the report still says something when the model
+fails.
 
 Environment: PROMETHEUS_URL, LOKI_URL, PROXY_URL, MODEL, NTFY_URL,
-NTFY_TOPIC, optional NTFY_TOKEN, and PROXY_KEY_FILE.
+NTFY_TOPIC, optional NTFY_TOKEN, and PROXY_KEY_FILE. CALDAV_URL, CALDAV_USER
+and CALDAV_PASSWORD_FILE add the calendar.
 With --print the report goes to stdout instead of ntfy.
 """
 
@@ -14,8 +16,13 @@ import os
 import signal
 import sys
 import time
+from datetime import datetime
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
+from zoneinfo import ZoneInfo
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from agenda import agenda  # noqa: E402
 
 AREAS = {
     "power": "Strom",
@@ -35,10 +42,16 @@ MARKS = {0: "✓", 1: "!", 2: "✗"}
 TIME_LIMIT = 280
 DELIVERY_SECONDS = 30
 MIN_SUMMARY_SECONDS = 15
+MAX_OPEN_ALERTS = 5
 
 # name -> (query, label that names each series, or None for a single value)
 PROMETHEUS = {
     "area_status": ("yomi:area_status", "area"),
+    # Open warnings are pushed once; after that they are listed here.
+    "open_alert_hours": (
+        "(time() - yomi_alert_open_since_seconds) / 3600",
+        "service,title",
+    ),
     "power_watts_now": ("yomi:ups_power_watts", None),
     "power_watts_avg_24h": ("avg_over_time(yomi:ups_power_watts[24h])", None),
     "power_watts_max_24h": ("max_over_time(yomi:ups_power_watts[24h])", None),
@@ -121,6 +134,8 @@ wachsenden RAM eines Dienstes mit seinen Fehlerzeilen. Nenne konkrete Zahlen
 und, wenn etwas zu tun ist, den nächsten Schritt. Behaupte nichts, was nicht
 in den Daten steht; fehlende Werte heißen nur, dass es keine Daten gibt. Ist
 alles in Ordnung, sag das in einem Satz und nenne Verbrauch und Kosten.
+open_alert_hours steht schon über deinem Text: zähle die Meldungen nicht auf,
+nenne nur Ursache oder nächsten Schritt.
 Ping-Verlust allein belegt keinen Ausfall von ebisu. Beachte den TCP-Test.
 Bei ausgefallenem amaterasu-backup-metrics sind die Backup-Zeitstempel veraltet."""
 
@@ -191,6 +206,44 @@ def lights(facts: dict) -> str:
     )
 
 
+def open_alerts(facts: dict) -> list[str]:
+    alerts = facts.get("open_alert_hours")
+    if not isinstance(alerts, dict) or not alerts:
+        return []
+    # Newest first: the old ones have been seen.
+    ordered = sorted(alerts.items(), key=lambda alert: alert[1])
+    lines = [
+        f"• {name.replace('/', ': ', 1)} (seit {age(hours)})"
+        for name, hours in ordered[:MAX_OPEN_ALERTS]
+    ]
+    if len(ordered) > MAX_OPEN_ALERTS:
+        lines.append(f"• und {len(ordered) - MAX_OPEN_ALERTS} weitere im Lagebild")
+    return [f"Offen: {len(ordered)}", *lines]
+
+
+def age(hours: float) -> str:
+    return f"{hours / 24:.0f} T." if hours >= 48 else f"{hours:.0f} h"
+
+
+def today(env: dict, deadline: Deadline) -> list[str]:
+    if not env.get("CALDAV_URL"):
+        return []
+    try:
+        with open(env["CALDAV_PASSWORD_FILE"], encoding="utf-8") as handle:
+            password = handle.read().strip()
+        now = datetime.now(ZoneInfo("Europe/Berlin"))
+        seconds = max(1, min(20, deadline.left(DELIVERY_SECONDS)))
+        return [
+            bounded(
+                seconds, agenda, env["CALDAV_URL"], env["CALDAV_USER"], password, now
+            )
+        ]
+    # ParseError is a SyntaxError. The report must go out in any case.
+    except (OSError, ValueError, KeyError, SyntaxError) as error:
+        print(f"calendar: {type(error).__name__}", file=sys.stderr)
+        return ["Heute: Kalender nicht lesbar"]
+
+
 def summarize(facts: dict, env: dict, timeout: float) -> str:
     with open(env["PROXY_KEY_FILE"], encoding="utf-8") as handle:
         key = handle.read().strip()
@@ -228,6 +281,7 @@ def publish(env: dict, title: str, message: str, priority: int, timeout: float) 
 def main(deadline: Deadline | None = None) -> None:
     env = os.environ
     deadline = deadline or Deadline(TIME_LIMIT)
+    head = today(env, deadline)
     facts = collect(f"{env['PROMETHEUS_URL']}/api/v1", PROMETHEUS, deadline)
     facts |= collect(f"{env['LOKI_URL']}/loki/api/v1", LOKI, deadline)
     seconds = min(180, deadline.left(DELIVERY_SECONDS))
@@ -238,7 +292,7 @@ def main(deadline: Deadline | None = None) -> None:
             summary = bounded(seconds, summarize, facts, env)
         except (OSError, ValueError, KeyError, IndexError) as error:
             summary = f"Keine KI-Zusammenfassung ({error}). Details im Lagebild."
-    message = f"{lights(facts)}\n{summary}"
+    message = "\n".join([*head, lights(facts), *open_alerts(facts), summary])
     status = facts.get("area_status")
     worst = max(status.values(), default=0) if isinstance(status, dict) else 0
     if "--print" in sys.argv:
@@ -247,7 +301,7 @@ def main(deadline: Deadline | None = None) -> None:
     # Low priority unless something is red; alerts carry the urgent news.
     seconds = max(1, min(DELIVERY_SECONDS, deadline.left()))
     priority = 3 if worst >= 2 else 2
-    bounded(seconds, publish, env, "Lagebericht inari", message, priority)
+    bounded(seconds, publish, env, "Guten Morgen", message, priority)
 
 
 if __name__ == "__main__":
