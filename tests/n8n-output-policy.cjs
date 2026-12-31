@@ -22,23 +22,6 @@ async function run(code, {input = [], state = {}, env = {}, http = async () => (
 }
 
 (async () => {
-  const healthyProm = { data: { result: [
-    ['memory_pct', '45'], ['load1', '1'], ['cpu_count', '8'], ['failed_units', '0'],
-    ['disk_pct', '30'], ['zfs_health', '0'], ['smart_status', '1'],
-  ].map(([metric, value]) => ({ metric: { metric, mountpoint: '/', pool: 'tank', device: 'sda' }, value: [0, value] })) } };
-  const healthy = await run(nodeCode('health-monitor', 'Gesundheitsdaten sammeln'), { http: async ({url}) => url.includes('prometheus') || url.includes(':8451') ? healthyProm : [] });
-  assert.equal(healthy.length, 0, 'healthy host produces no email item');
-  const serviceProblem = await run(nodeCode('health-monitor', 'Gesundheitsdaten sammeln'), {
-    http: async ({url}) => url.includes(':8451') ? healthyProm : [{name: 'immich', results: [{success: false}]}],
-  });
-  assert.equal(serviceProblem.length, 1, 'failed service makes the health email actionable');
-
-  const problemProm = structuredClone(healthyProm);
-  problemProm.data.result.find((s) => s.metric.metric === 'failed_units').value[1] = '1';
-  const problem = await run(nodeCode('health-monitor', 'Gesundheitsdaten sammeln'), { http: async ({url}) => url.includes(':8451') ? problemProm : [] });
-  assert.equal(problem.length, 1, 'problem host produces a digest email item');
-  assert.match(problem[0].json.subject, /ACTION REQUIRED/);
-
   let repairCalled = false;
   const immich = await run(nodeCode('immich-maintenance', 'Repair metadata and collect duplicates'), {
     env: { IMMICH_API_KEY: 'test' },
@@ -86,5 +69,6 @@ async function run(code, {input = [], state = {}, env = {}, http = async () => (
     if (wf.id === ERROR_WORKFLOW) assert.equal(wf.settings?.saveDataErrorExecution, 'all', `${label} must save failures for the execution monitor`);
   }
 
-  for (const name of ['media-arrivals', 'forgejo-releases']) assert.equal(workflow(name).active, false, `${name} is disabled`);
+  // Grafana and the morning report took these over; running both would report twice.
+  for (const name of ['media-arrivals', 'forgejo-releases', 'grafana-bridge', 'service-status', 'disk-health', 'health-monitor', 'backup-storage']) assert.equal(workflow(name).active, false, `${name} is disabled`);
 })().catch((error) => { console.error(error); process.exitCode = 1; });

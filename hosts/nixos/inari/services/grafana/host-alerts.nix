@@ -3,9 +3,7 @@
 # can attribute to a service in ../cadvisor.nix. Thresholds were checked
 # against 30 days of samples up to 2026-12-30.
 _: let
-  # The watchdog reports Prometheus itself; without this, each rule here would
-  # add its own alert to that outage.
-  alert = rule: import ../../lib/grafana-alert.nix rule // {execErrState = "KeepLast";};
+  alert = import ../../lib/grafana-alert.nix;
   # The unit without ".service" is what Gatus and the watchdog call a service,
   # so the alert router merges their reports. "$$" is Grafana's escape for "$"
   # in provisioned labels. "with" because an evaluation error has no name.

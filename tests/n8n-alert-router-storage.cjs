@@ -85,23 +85,24 @@ async function harness(answer = () => ({status: 200})) {
 
   // {{{ ntfy's request limit
   let limited = true;
-  ctx = await harness((_request, count) => ({status: limited && count > 2 ? 429 : 200}));
+  ctx = await harness((_request, count) => ({status: limited && count > 1 ? 429 : 200}));
   const burst = ['a', 'b', 'c', 'd'].map((service) => down(service));
   await ctx.router.submit([...burst, down('zfs', {severity: 'critical'})]);
   assert.match(ctx.titles()[0], /^\[CRIT\]/, 'the critical alert goes first');
-  assert.equal(ctx.requests.length, 3, 'the first refusal ends the pass');
+  assert.equal(ctx.requests.length, 2, 'the first refusal ends the pass');
   await ctx.router.submit([down('e')]);
-  assert.equal(ctx.requests.length, 3, 'new receipts do not hammer ntfy during the pause');
-  assert.equal((await ctx.router.status()).ntfy.pending, 4, 'nothing is lost');
+  assert.equal(ctx.requests.length, 2, 'new receipts do not hammer ntfy during the pause');
+  assert.equal((await ctx.router.status()).ntfy.pending, 5, 'nothing is lost');
   // Refused more often than the attempt limit: still no hour-long deferral.
   for (let minute = 1; minute <= 7; minute++) {
     ctx.time += MINUTE;
     await ctx.router.submit([]);
   }
-  assert.equal(ctx.requests.length, 10, 'one attempt a minute');
+  assert.equal(ctx.requests.length, 9, 'one attempt a minute');
   limited = false;
   ctx.time += MINUTE;
-  assert.equal((await ctx.router.submit([])).sent, 4, 'the backlog follows once ntfy accepts again');
+  assert.equal((await ctx.router.submit([])).sent, 1, 'the backlog follows as one push once ntfy accepts again');
+  assert.equal((await ctx.router.status()).ntfy.pending, 0);
   // }}}
 
   // {{{ Grafana's payload

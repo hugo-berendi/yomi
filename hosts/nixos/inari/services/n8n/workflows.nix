@@ -173,8 +173,6 @@ in {
       source = ./workflows/diabetes-weekly.json;
       enforce = true;
     };
-    yomi.n8n.workflows.health-monitor.source = ./workflows/health-monitor.json;
-    yomi.n8n.workflows.backup-storage.source = ./workflows/backup-storage.json;
     yomi.n8n.workflows.media-arrivals.source = ./workflows/media-arrivals.json;
     yomi.n8n.workflows.forgejo-ci.source = ./workflows/forgejo-ci.json;
     yomi.n8n.workflows.immich-location-albums.source = ./workflows/immich-location-albums.json;
@@ -188,11 +186,14 @@ in {
     yomi.n8n.workflows.paperless-dates.source = ./workflows/paperless-dates.json;
     yomi.n8n.workflows.forgejo-releases.source = ./workflows/forgejo-releases.json;
     yomi.n8n.workflows.alert-router.source = ./workflows/alert-router.json;
-    yomi.n8n.workflows.disk-health.source = ./workflows/disk-health.json;
-    # Retired: Grafana posts to the alert router directly. Registered with
-    # active = false so the import unpublishes it, as above.
+    # Retired, registered with active = false so the import unpublishes them, as
+    # above. Grafana posts to the alert router directly and watches services and
+    # drives itself; the morning report and the Lagebild replaced both digests.
     yomi.n8n.workflows.grafana-bridge.source = ./workflows/grafana-bridge.json;
     yomi.n8n.workflows.service-status.source = ./workflows/service-status.json;
+    yomi.n8n.workflows.disk-health.source = ./workflows/disk-health.json;
+    yomi.n8n.workflows.health-monitor.source = ./workflows/health-monitor.json;
+    yomi.n8n.workflows.backup-storage.source = ./workflows/backup-storage.json;
     yomi.n8n.workflows.automation-failures.source = ./workflows/automation-failures.json;
     # }}}
   };

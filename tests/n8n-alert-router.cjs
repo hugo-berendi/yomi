@@ -35,10 +35,15 @@ async function setup(now, options = {}) {
   assert.equal((await ctx.router.submit([])).sent, 1, '07:00 flushes without another producer event');
   assert.equal((await ctx.router.submit([alert()])).sent, 0, 'repeat suppressed');
   ctx.router = createRouter({statePath:ctx.statePath,env:{NTFY_TOPIC:'test',NTFY_URL:'http://ntfy',NTFY_TOKEN:'fixture'},now:instant('2026-01-07T06:00:00Z'),httpRequest:async req=>{ctx.sent.push(req.body);return {};}});
-  assert.equal((await ctx.router.submit([])).sent, 1, 'open problem gets daily reminder');
+  assert.equal((await ctx.router.submit([alert()])).sent, 0, 'open warning is not repeated');
   ctx.router = createRouter({statePath:ctx.statePath,env:{NTFY_TOPIC:'test',NTFY_URL:'http://ntfy',NTFY_TOKEN:'fixture'},now:instant('2026-01-07T07:00:00Z'),httpRequest:async req=>{ctx.sent.push(req.body);return {};}});
   assert.equal((await ctx.router.submit([alert({resolved:true})])).sent, 1, 'recovery delivered');
-  assert.equal((await ctx.router.submit([])).sent, 0, 'recovered problem stops reminders');
+  assert.equal((await ctx.router.submit([])).sent, 0, 'recovered problem stays silent');
+
+  ctx = await setup('2026-01-05T10:00:00Z');
+  await ctx.router.submit([alert({severity:'critical'})]);
+  ctx.router = createRouter({statePath:ctx.statePath,env:{NTFY_TOPIC:'test',NTFY_URL:'http://ntfy',NTFY_TOKEN:'fixture'},now:instant('2026-01-06T10:00:00Z'),httpRequest:async req=>{ctx.sent.push(req.body);return {};}});
+  assert.equal((await ctx.router.submit([alert({severity:'critical'})])).sent, 1, 'open critical problem gets a daily reminder');
 
   ctx = await setup('2026-01-05T22:00:00Z');
   assert.equal((await ctx.router.submit([alert({severity:'critical'})])).sent, 1, 'urgent bypasses quiet hours');
@@ -85,7 +90,8 @@ async function setup(now, options = {}) {
     ctx.router.submit([alert({fingerprint:'__proto__',title:'Prototype key'})]),
   ]);
   assert.deepEqual([disk.queued, backup.queued, proto.queued], [0, 0, 0], 'concurrent submits share one drain');
-  assert.equal(ctx.sent.length, 3, 'concurrent submits all publish, once each');
+  const announced = ctx.sent.map((body) => `${body.title}\n${body.message}`).join('\n');
+  for (const title of ['Disk', 'Backup', 'Prototype key']) assert.equal(announced.split(`· ${title}`).length, 2, `${title} is announced once`);
   const persisted = JSON.parse(await fs.readFile(ctx.statePath, 'utf8'));
   assert.deepEqual(Object.keys(persisted.alerts).sort(), ['__proto__', 'backup', 'disk'], 'concurrent submits persist all independent alerts');
   assert.equal(Object.hasOwn(persisted.alerts, '__proto__'), true, 'prototype-like fingerprints remain ordinary keys');

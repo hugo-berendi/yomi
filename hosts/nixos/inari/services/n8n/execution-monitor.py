@@ -10,9 +10,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.error import URLError
-from urllib.parse import quote
 from urllib.request import Request, urlopen
-from zoneinfo import ZoneInfo
 
 FAILED = {"error", "crashed"}
 # How long a failed run of a workflow that keeps no successful runs is
@@ -130,33 +128,6 @@ def atomic_json(path, value):
     os.replace(temp, path)
 
 
-def post_ntfy(base_url, topic, token, title, message, priority):
-    request = Request(
-        f"{base_url.rstrip('/')}/{quote(topic, safe='')}",
-        data=message.encode(),
-        headers={
-            "Title": title,
-            "Priority": str(priority),
-            "Authorization": f"Bearer {token}",
-        },
-        method="POST",
-    )
-    with urlopen(request, timeout=10) as response:
-        if response.status >= 300:
-            raise RuntimeError("ntfy rejected alert")
-
-
-def send_ntfy(title, message, priority):
-    post_ntfy(
-        os.environ["NTFY_URL"],
-        os.environ["NTFY_TOPIC"],
-        os.environ["NTFY_TOKEN"],
-        title,
-        message,
-        priority,
-    )
-
-
 def read_state(path):
     try:
         with open(path) as handle:
@@ -180,55 +151,20 @@ UNAVAILABLE = {
 }
 
 
-def handle_unavailable(path, now, webhook):
+def handle_unavailable(path, webhook):
+    """Tell the router after three failed runs. The watchdog reports a dead router."""
     state = read_state(path)
-    failures = state.get("failures", 0) + 1
-    last = state.get("last_failure_sent", 0)
-    state = {
-        "failures": failures,
-        "unavailable": state.get("unavailable", False),
-        "last_failure_sent": last,
-    }
-    # Persist the count first so a failing ntfy send does not reset the streak.
+    state["failures"] = state.get("failures", 0) + 1
+    # Persist the count first so a failing post does not reset the streak.
     atomic_json(path, state)
-    # The monitoring watchdog publishes straight to ntfy when the router is
-    # down. Once the legacy paths are retired, this one only tells the router,
-    # which covers a database failure the watchdog cannot see; if the router
-    # is down too, the watchdog reports that.
-    if os.environ.get("DIRECT_NTFY_FALLBACK", "true") == "false":
-        if failures >= FAILURES_BEFORE_ALERT:
-            post_event(webhook, {**UNAVAILABLE, "resolved": False})
-            state["routed"] = True
-            atomic_json(path, state)
-        return
-    if failures >= FAILURES_BEFORE_ALERT and now.timestamp() - last >= 86400:
-        send_ntfy(
-            "[CRIT] n8n monitoring unavailable",
-            "The n8n execution monitor could not reach its database or alert router.",
-            5,
-        )
-        state["unavailable"] = True
-        state["last_failure_sent"] = now.timestamp()
-        atomic_json(path, state)
+    if state["failures"] >= FAILURES_BEFORE_ALERT:
+        post_event(webhook, {**UNAVAILABLE, "resolved": False})
+        atomic_json(path, {**state, "routed": True})
 
 
-def handle_recovery(path, now, webhook):
-    state = read_state(path)
-    if state.get("routed"):
+def handle_recovery(path, webhook):
+    if read_state(path).get("routed"):
         post_event(webhook, {**UNAVAILABLE, "resolved": True})
-    if not state.get("unavailable"):
-        # Outage never reached a notification, so there is nothing to retract.
-        if state:
-            Path(path).unlink(missing_ok=True)
-        return
-    local = now.astimezone(ZoneInfo("Europe/Berlin"))
-    if local.hour < 7 or local.hour >= 22:
-        return
-    send_ntfy(
-        "n8n monitoring recovered",
-        "The n8n execution monitor can reach its database and alert router again.",
-        3,
-    )
     Path(path).unlink(missing_ok=True)
 
 
@@ -259,10 +195,10 @@ def main(argv=None):
         )
         for event in events:
             post_event(args.webhook, event)
-        handle_recovery(args.state, now, args.webhook)
+        handle_recovery(args.state, args.webhook)
     except (OSError, sqlite3.Error, URLError, RuntimeError, KeyError, ValueError):
         with contextlib.suppress(OSError, URLError, RuntimeError, KeyError, ValueError):
-            handle_unavailable(args.state, now, args.webhook)
+            handle_unavailable(args.state, args.webhook)
         print("n8n execution monitor failed", file=sys.stderr)
         return 1
     return 0

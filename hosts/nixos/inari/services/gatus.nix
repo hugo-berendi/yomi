@@ -1,3 +1,4 @@
+# Gatus only measures. Outages become alerts in grafana/service-alerts.nix.
 {
   config,
   lib,
@@ -13,22 +14,9 @@
     )
     ++ exposed;
   monitored = lib.filter (e: e.enable && e.monitor.enable) endpoints;
-  # Gatus mails every outage itself, and the service-status workflow pushes
-  # the same outage through the alert router. Once the router path has been
-  # checked (yomi.alerting.retireLegacyChannels), the mail goes.
-  mail = !config.yomi.alerting.retireLegacyChannels;
-  mailAlert = name:
-    lib.optional mail {
-      type = "email";
-      failure-threshold = 3;
-      success-threshold = 2;
-      send-on-resolved = true;
-      description = "${name} is down";
-    };
   mkEndpoint = e: {
     inherit (e.monitor) name group interval conditions;
     url = e.url + e.monitor.path;
-    alerts = mailAlert e.monitor.name;
   };
   mkInternalHttp = name: realPort: path: {
     inherit name;
@@ -36,7 +24,6 @@
     url = "http://127.0.0.1:${toString realPort}${path}";
     interval = "30s";
     conditions = ["[STATUS] == 200"];
-    alerts = mailAlert name;
   };
 in {
   # {{{ Ports
@@ -53,11 +40,6 @@ in {
     authentication = "none";
   };
   # }}}
-  # The probes that leave the house. While the way to the Fritzbox is bad they
-  # fail together, and the service-status workflow holds them back.
-  services.n8n.environment.GATUS_REMOTE_ENDPOINTS =
-    lib.concatStringsSep "," (["Infrastructure/ebisu"]
-      ++ map (e: "${e.monitor.group}/${e.monitor.name}") (lib.filter (e: e.enable && e.monitor.enable) exposed));
   services.nginx.virtualHosts.${config.yomi.web.at.status.host}.locations."= /metrics".return = "404";
   services.prometheus.scrapeConfigs = [
     {
@@ -65,14 +47,7 @@ in {
       static_configs = [{targets = ["127.0.0.1:${toString port}"];}];
     }
   ];
-  # {{{ Secrets
-  sops.secrets.gatus_env = {
-    sopsFile = ../secrets.yaml;
-    owner = "gatus";
-    group = "gatus";
-  };
-  # }}}
-  # {{{ User/Group - upstream uses DynamicUser; we want a stable UID for persistence + sops chown
+  # {{{ User/Group - upstream uses DynamicUser; we want a stable UID for persistence
   users.groups.gatus = {};
   users.users.gatus = {
     isSystemUser = true;
@@ -82,7 +57,6 @@ in {
   # {{{ Service
   services.gatus = {
     enable = true;
-    environmentFile = config.sops.secrets.gatus_env.path;
     settings = {
       web.port = port;
       metrics = true;
@@ -96,24 +70,6 @@ in {
         title = "Yomi Status";
         headerStyle = "clean";
       };
-
-      # {{{ Email alerting via no-reply migadu SMTP
-      alerting.email = lib.mkIf mail {
-        from = "no-reply@tengu.hugo-berendi.de";
-        username = "no-reply@tengu.hugo-berendi.de";
-        host = "smtp.migadu.com";
-        port = 465;
-        to = "status@hugo-berendi.de";
-        client-type = "ssl";
-        password = "\${GATUS_SMTP_PASSWORD}";
-        default-alert = {
-          enabled = true;
-          failure-threshold = 3;
-          success-threshold = 2;
-          send-on-resolved = true;
-        };
-      };
-      # }}}
 
       endpoints =
         (map mkEndpoint monitored)

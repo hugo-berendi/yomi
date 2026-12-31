@@ -48,12 +48,13 @@ lib: let
     {
       area = "services";
       title = "Dienste";
-      description = "Störung: drei oder mehr Endpunkte in Gatus nicht erreichbar. Achtung: ein Endpunkt aus, eine systemd-Unit fehlgeschlagen oder ein Exporter nicht erreichbar.";
+      description = "Störung: drei oder mehr Endpunkte in Gatus nicht erreichbar. Achtung: ein Endpunkt aus oder seit einer Stunde langsam, eine systemd-Unit fehlgeschlagen oder ein Exporter nicht erreichbar.";
       checks = [
         "(count(gatus_results_endpoint_success == 0) >= bool 3) * 2"
         "count(gatus_results_endpoint_success == 0) >= bool 1"
         ''count(systemd_unit_state{state="failed"} == 1) >= bool 1''
         "max(up == bool 0)"
+        "count(avg_over_time(gatus_results_duration_seconds[1h]) > 2) >= bool 1"
       ];
     }
     {

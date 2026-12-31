@@ -6,7 +6,6 @@ import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
-from unittest.mock import patch
 
 SCRIPT = Path(
     os.environ.get(
@@ -224,157 +223,42 @@ class ExecutionMonitorTests(unittest.TestCase):
             str(state),
         ]
 
-    NTFY_ENV = {
-        "NTFY_URL": "https://ntfy.example",
-        "NTFY_TOPIC": "ops",
-        "NTFY_TOKEN": "secret-token",
-    }
-
-    def test_router_failure_alerts_on_third_consecutive_failure_once_per_24_hours(
-        self,
-    ):
-        state = self.path.with_name("receipt.json")
-        sent = []
-        monitor.post_ntfy = lambda *args: sent.append(args)
+    def good_args(self, state):
         args = self.failing_args(state)
-        with (
-            patch.dict("os.environ", self.NTFY_ENV),
-            patch.object(
-                monitor,
-                "utcnow",
-                return_value=datetime(2026, 10, 26, 10, tzinfo=timezone.utc),
-            ),
-        ):
-            self.assertEqual(monitor.main(args), 1)
-            self.assertEqual(monitor.main(args), 1)
-            self.assertEqual(
-                sent, [], "one or two failures (an n8n restart) stay quiet"
-            )
-            self.assertEqual(monitor.main(args), 1)
-            self.assertEqual(len(sent), 1)
-            self.assertEqual(monitor.main(args), 1)
-        self.assertEqual(len(sent), 1)
-        self.assertEqual(sent[0][3], "[CRIT] n8n monitoring unavailable")
-        self.assertEqual(sent[0][5], 5)
-        self.assertEqual(sent[0][2], "secret-token")
-        self.assertTrue(state.exists())
+        args[1] = str(self.path)
+        return args
 
-    def test_retired_fallback_leaves_router_outages_to_the_watchdog(self):
-        state = self.path.with_name("receipt.json")
-        sent = []
-        monitor.post_ntfy = lambda *args: sent.append(args)
-        args = self.failing_args(state)
-        with patch.dict(
-            "os.environ", {**self.NTFY_ENV, "DIRECT_NTFY_FALLBACK": "false"}
-        ):
-            for _ in range(4):
-                self.assertEqual(monitor.main(args), 1)
-        self.assertEqual(sent, [], "the watchdog owns the direct push")
-        self.assertEqual(
-            json.loads(state.read_text())["failures"], 4, "streak still counted"
-        )
-
-    def test_retired_fallback_reports_database_failure_to_the_router(self):
+    def test_database_failure_reaches_the_router_on_the_third_run(self):
         state = self.path.with_name("receipt.json")
         posted = []
         monitor.post_event = lambda _url, event: posted.append(event)
-        monitor.post_ntfy = lambda *args: self.fail("no direct push")
-        with patch.dict(
-            "os.environ", {**self.NTFY_ENV, "DIRECT_NTFY_FALLBACK": "false"}
-        ):
-            for _ in range(3):
-                self.assertEqual(monitor.main(self.failing_args(state)), 1)
-            self.db.commit()
-            good = self.failing_args(state)
-            good[1] = str(self.path)
-            self.assertEqual(monitor.main(good), 0)
+        self.db.commit()
+        for run in range(3):
+            self.assertEqual(posted, [], f"{run} failures (an n8n restart) stay quiet")
+            self.assertEqual(monitor.main(self.failing_args(state)), 1)
+        self.assertEqual(monitor.main(self.good_args(state)), 0)
         outages = [e for e in posted if e["fingerprint"] == "monitor:unavailable"]
         self.assertEqual([e["resolved"] for e in outages], [False, True])
-        self.assertEqual(
-            sum(e["fingerprint"] == "monitor:heartbeat" for e in posted), 1
-        )
-
-    def test_recovery_after_unnotified_outage_sends_nothing_and_resets_count(self):
-        state = self.path.with_name("receipt.json")
-        self.workflow("healthy", "Healthy workflow")
-        self.execution(1, "healthy", "success")
-        self.db.commit()
-        sent = []
-        monitor.post_event = lambda *_args: None
-        monitor.post_ntfy = lambda *args: sent.append(args)
-        now = patch.object(
-            monitor,
-            "utcnow",
-            return_value=datetime(2026, 10, 26, 10, tzinfo=timezone.utc),
-        )
-        good = [
-            "--database",
-            str(self.path),
-            "--webhook",
-            "http://router",
-            "--editor-url",
-            "https://n8n.example/",
-            "--state",
-            str(state),
-        ]
-        with patch.dict("os.environ", self.NTFY_ENV), now:
-            for _ in range(2):
-                self.assertEqual(monitor.main(self.failing_args(state)), 1)
-            self.assertEqual(monitor.main(good), 0)
-            self.assertFalse(state.exists())
-            self.assertEqual(monitor.main(self.failing_args(state)), 1)
-            self.assertEqual(monitor.main(self.failing_args(state)), 1)
-        self.assertEqual(
-            sent, [], "a recovered blip never notifies, and the streak restarts"
-        )
-
-    def test_recovery_is_held_at_night_then_sent_and_receipt_cleared(self):
-        state = self.path.with_name("receipt.json")
-        state.write_text(json.dumps({"unavailable": True, "last_failure_sent": 0}))
-        self.workflow("healthy", "Healthy workflow")
-        self.execution(1, "healthy", "success")
-        self.db.commit()
-        sent = []
-        monitor.post_event = lambda *_args: None
-        monitor.post_ntfy = lambda *args: sent.append(args)
-        args = [
-            "--database",
-            str(self.path),
-            "--webhook",
-            "http://router",
-            "--editor-url",
-            "https://n8n.example/",
-            "--state",
-            str(state),
-        ]
-        env = {
-            "NTFY_URL": "https://ntfy.example",
-            "NTFY_TOPIC": "ops",
-            "NTFY_TOKEN": "secret-token",
-        }
-        with (
-            patch.dict("os.environ", env),
-            patch.object(
-                monitor,
-                "utcnow",
-                return_value=datetime(2026, 10, 26, 2, tzinfo=timezone.utc),
-            ),
-        ):
-            self.assertEqual(monitor.main(args), 0)
-        self.assertEqual(sent, [])
-        with (
-            patch.dict("os.environ", env),
-            patch.object(
-                monitor,
-                "utcnow",
-                return_value=datetime(2026, 10, 26, 10, tzinfo=timezone.utc),
-            ),
-        ):
-            self.assertEqual(monitor.main(args), 0)
-        self.assertEqual(len(sent), 1)
-        self.assertEqual(sent[0][3], "n8n monitoring recovered")
-        self.assertEqual(sent[0][5], 3)
         self.assertFalse(state.exists())
+
+    def test_blip_never_notifies_and_the_streak_restarts(self):
+        state = self.path.with_name("receipt.json")
+        posted = []
+        monitor.post_event = lambda _url, event: posted.append(event)
+        self.db.commit()
+        for _ in range(2):
+            self.assertEqual(monitor.main(self.failing_args(state)), 1)
+        self.assertEqual(monitor.main(self.good_args(state)), 0)
+        for _ in range(2):
+            self.assertEqual(monitor.main(self.failing_args(state)), 1)
+        self.assertEqual({e["fingerprint"] for e in posted}, {"monitor:heartbeat"})
+
+    def test_dead_router_keeps_the_streak(self):
+        state = self.path.with_name("receipt.json")
+        monitor.post_event = lambda *_args: (_ for _ in ()).throw(OSError("refused"))
+        for _ in range(4):
+            self.assertEqual(monitor.main(self.failing_args(state)), 1)
+        self.assertEqual(json.loads(state.read_text())["failures"], 4)
 
     def test_query_is_read_only(self):
         self.workflow("ro", "Readonly")

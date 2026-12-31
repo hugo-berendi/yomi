@@ -82,8 +82,13 @@
       };
       conditions = lib.mkOption {
         type = lib.types.listOf lib.types.str;
-        default = ["[STATUS] == 200" "[RESPONSE_TIME] < 2000"];
-        description = "Expected Gatus responses; configure authentication and redirects explicitly.";
+        default = ["[STATUS] == 200"];
+        description = ''
+          What counts as up; configure authentication and redirects explicitly.
+          Do not add a response time: a slow answer is not an outage, and
+          counting it as one produced 718 false changes for Nextcloud in a
+          week. Grafana shows response times instead.
+        '';
       };
     };
   };

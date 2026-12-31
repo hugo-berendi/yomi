@@ -47,26 +47,6 @@ absolute path
 *Declared by:*
  - [modules/nixos/acme\.nix](../modules/nixos/acme.nix)
 
-## yomi\.alerting\.retireLegacyChannels
-
-Remove the notification paths that duplicate the alert router: Grafana’s
-mail receivers, Gatus’ per-endpoint mail and the n8n
-execution monitor’s own direct ntfy fallback (the watchdog owns that
-now)\. Leave this off until the router and the outside heartbeat have
-been checked on the running system\.
-
-*Type:*
-boolean
-
-*Default:*
-
-```nix
-false
-```
-
-*Declared by:*
- - [hosts/nixos/inari/services/alerting](../hosts/nixos/inari/services/alerting)
-
 ## yomi\.anubis\.enable
 
 Whether to enable yomi’s anubis integration\.
@@ -787,7 +767,10 @@ true
 
 ## yomi\.expose\.at\.\<name>\.monitor\.conditions
 
-Expected Gatus responses; configure authentication and redirects explicitly\.
+What counts as up; configure authentication and redirects explicitly\.
+Do not add a response time: a slow answer is not an outage, and
+counting it as one produced 718 false changes for Nextcloud in a
+week\. Grafana shows response times instead\.
 
 *Type:*
 list of string
@@ -797,7 +780,6 @@ list of string
 ```nix
 [
   "[STATUS] == 200"
-  "[RESPONSE_TIME] < 2000"
 ]
 ```
 
@@ -2975,7 +2957,10 @@ true
 
 ## yomi\.nginx\.at\.\<name>\.monitor\.conditions
 
-Expected Gatus responses; configure authentication and redirects explicitly\.
+What counts as up; configure authentication and redirects explicitly\.
+Do not add a response time: a slow answer is not an outage, and
+counting it as one produced 718 false changes for Nextcloud in a
+week\. Grafana shows response times instead\.
 
 *Type:*
 list of string
@@ -2985,7 +2970,6 @@ list of string
 ```nix
 [
   "[STATUS] == 200"
-  "[RESPONSE_TIME] < 2000"
 ]
 ```
 
@@ -5041,7 +5025,10 @@ true
 
 ## yomi\.web\.at\.\<name>\.monitor\.conditions
 
-Expected Gatus responses; configure authentication and redirects explicitly\.
+What counts as up; configure authentication and redirects explicitly\.
+Do not add a response time: a slow answer is not an outage, and
+counting it as one produced 718 false changes for Nextcloud in a
+week\. Grafana shows response times instead\.
 
 *Type:*
 list of string
@@ -5051,7 +5038,6 @@ list of string
 ```nix
 [
   "[STATUS] == 200"
-  "[RESPONSE_TIME] < 2000"
 ]
 ```
 

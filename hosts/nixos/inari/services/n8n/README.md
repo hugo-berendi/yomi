@@ -142,10 +142,10 @@ so n8n does not get all twenty.
 The rule that follows:
 
 - **Mail is for scheduled digests**, at most one per workflow per day.
-  Today that is health-monitor, paperless reminders and the 05:10 webuntis
-  ledger daily, plus backup-storage, forgejo-ci and immich-maintenance
-  weekly: three a day, six on a Monday. `inbox-organizer` is retired and
-  `media-arrivals` is inactive, so neither counts.
+  Today that is paperless reminders and the 05:10 webuntis ledger daily, plus
+  immich-maintenance weekly. The state of the host is not a mail: it is the
+  Lagebild and the morning push (`daily-report`), which replaced
+  health-monitor and backup-storage.
 - **Events go to the alert spine** (`$env.ALERT_WEBHOOK_URL`, see
   `alert-router.json`), which pushes to ntfy and suppresses repeats. A
   workflow that polls every few minutes and mails "on change" is a mail per

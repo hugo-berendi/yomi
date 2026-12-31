@@ -6,12 +6,6 @@
   ...
 }: let
   port = config.yomi.ports.grafana;
-  secret = name: "$__file{${config.sops.secrets.${name}.path}}";
-  sopsSettings = {
-    sopsFile = ../../secrets.yaml;
-    owner = "grafana";
-  };
-
   # {{{ Dashboards provisioned as code
   nodeExporterFullDashboard = pkgs.fetchurl {
     url = "https://grafana.com/api/dashboards/1860/revisions/45/download";
@@ -62,7 +56,7 @@
   ];
   # }}}
 in {
-  imports = [./alert-rules.nix ./host-alerts.nix ./sso.nix ./theme.nix];
+  imports = [./alert-rules.nix ./host-alerts.nix ./service-alerts.nix ./sso.nix ./theme.nix];
 
   # The Lagebild's lights, recorded so the daily report reads the same.
   services.prometheus.ruleFiles = [((pkgs.formats.json {}).generate "situation-rules.json" situationChecks.rules)];
@@ -71,9 +65,6 @@ in {
   yomi.ports = {
     grafana = 8412;
   };
-  # }}}
-  # {{{ Secrets
-  sops.secrets.grafana_smtp_pass = sopsSettings;
   # }}}
   # {{{ Service
   services.grafana = {
@@ -88,18 +79,6 @@ in {
 
       security.secret_key = "$__file{${config.services.grafana.dataDir}/.secret_key}";
       dashboards.default_home_dashboard_path = "${situation}";
-
-      smtp = rec {
-        enabled = true;
-
-        user = "grafana@tengu.hugo-berendi.de";
-        from_name = "Grafana";
-        from_address = user;
-
-        host = "smtp.migadu.com:465";
-        password = secret "grafana_smtp_pass";
-        startTLS_policy = "NoStartTLS";
-      };
     };
 
     provision = {
@@ -124,29 +103,9 @@ in {
               }
             ];
           }
-          # Mail lives in its own contact point so only critical alerts reach
-          # it. It used to sit in "main" beside Discord, which meant every
-          # warning mailed too, and re-mailed at Grafana's default four-hour
-          # repeat for as long as it fired. A laptop that is off for a week
-          # keeps its backup alerts firing for that week, so that alone was
-          # six mails a day. The Migadu plan allows twenty outgoing mails a
-          # day for the whole account, and each of these also counted
-          # inbound.
-          {
-            name = "mail";
-            receivers = [
-              {
-                uid = "mail_email";
-                type = "email";
-                settings.addresses = "colimit@hugo-berendi.de";
-              }
-            ];
-          }
         ];
         # Provisioning never removes an integration on its own; without this
-        # an old receiver stays attached to "main" and keeps sending. Discord
-        # went because its webhook was deleted: Discord answered every alert
-        # with 404 "Unknown Webhook" (error code 10015).
+        # an old receiver stays attached and keeps sending.
         deleteContactPoints = [
           {
             orgId = 1;
@@ -155,6 +114,10 @@ in {
           {
             orgId = 1;
             uid = "main_discord";
+          }
+          {
+            orgId = 1;
+            uid = "mail_email";
           }
         ];
       };
@@ -165,18 +128,9 @@ in {
           {
             orgId = 1;
             receiver = "main";
-            routes = [
-              # continue so a critical alert still reaches the spine through
-              # the catch-all below; a matched route otherwise
-              # stops routing there.
-              {
-                receiver = "mail";
-                object_matchers = [["severity" "=" "critical"]];
-                continue = true;
-                repeat_interval = "24h";
-              }
-              {receiver = "main";}
-            ];
+            # The router owns repeats. This only tells it the alert is still
+            # there; it forgets a state nobody has reported for two days.
+            repeat_interval = "24h";
           }
         ];
       };

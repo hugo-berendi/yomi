@@ -1,5 +1,5 @@
 # The start page: one light per area, worked out from many metrics at once,
-# the alerts that explain a yellow or red light, and below them the combined
+# what the alert router holds open, and below them the combined
 # views (power against CPU, cost, forecasts, network, services). Grafana
 # stacks the panels full width on a phone.
 #
@@ -34,6 +34,17 @@
     targets = [(instant ''yomi:area_status{area="${a.area}"}'')];
     fieldConfig.defaults = {
       noValue = "Keine Daten";
+      # Grafana's default base color is green, which made a light without data
+      # look fine. The mapped values below bring their own color.
+      thresholds = {
+        mode = "absolute";
+        steps = [
+          {
+            color = "#6e6a86";
+            value = null;
+          }
+        ];
+      };
       mappings = [
         {
           type = "value";
@@ -128,29 +139,101 @@
     lights
     ++ [
       {
-        title = "Was gerade los ist";
-        description = "Aktive und anstehende Alerts. Sie nennen den Grund für eine gelbe oder rote Ampel.";
-        type = "alertlist";
-        gridPos = pos 0 4 24 7;
-        options = {
-          viewMode = "list";
-          groupMode = "default";
-          groupBy = [];
-          maxItems = 20;
-          sortOrder = 1;
-          dashboardAlerts = false;
-          alertName = "";
-          alertInstanceLabelFilter = "";
-          showInstances = true;
-          stateFilter = {
-            firing = true;
-            pending = true;
-            error = true;
-            noData = false;
-            normal = false;
-          };
+        title = "Was gerade offen ist";
+        description = "Alles, was der Alarmrouter als offen führt: Grafana-Regeln, n8n und der Watchdog. Nur Kritisches klingelt; Warnungen kommen einmal leise und stehen dann hier und im Morgenbericht.";
+        type = "table";
+        datasource = prometheus;
+        gridPos = pos 0 4 18 7;
+        targets = [
+          (instant "sort(time() - yomi_alert_open_since_seconds)"
+            // {format = "table";})
+        ];
+        transformations = [
+          {
+            id = "organize";
+            options = {
+              excludeByName = {
+                Time = true;
+                instance = true;
+                job = true;
+                host = true;
+              };
+              indexByName = {
+                severity = 0;
+                service = 1;
+                title = 2;
+                Value = 3;
+              };
+              renameByName = {
+                severity = "Stufe";
+                service = "Dienst";
+                title = "Meldung";
+                Value = "Offen seit";
+              };
+            };
+          }
+        ];
+        fieldConfig = {
+          defaults.noValue = "Nichts offen";
+          overrides = [
+            {
+              matcher = {
+                id = "byName";
+                options = "Offen seit";
+              };
+              properties = [
+                {
+                  id = "unit";
+                  value = "dtdurations";
+                }
+                {
+                  id = "decimals";
+                  value = 0;
+                }
+              ];
+            }
+            {
+              matcher = {
+                id = "byName";
+                options = "Stufe";
+              };
+              properties = [
+                {
+                  id = "mappings";
+                  value = [
+                    {
+                      type = "value";
+                      options = {
+                        critical = {
+                          text = "Kritisch";
+                          color = "red";
+                        };
+                        warning = {
+                          text = "Warnung";
+                          color = "orange";
+                        };
+                        info = {
+                          text = "Info";
+                          color = "blue";
+                        };
+                      };
+                    }
+                  ];
+                }
+                {
+                  id = "custom.cellOptions";
+                  value.type = "color-text";
+                }
+                {
+                  id = "custom.width";
+                  value = 110;
+                }
+              ];
+            }
+          ];
         };
       }
+      (stat "Pushes aufs Handy · 7 Tage" "sum(increase(yomi_alert_pushes_total[7d]))" {decimals = 0;} (pos 18 4 6 7))
       (row "Energie und Kosten · 39 ct/kWh" 11)
       (stat "Leistung" "yomi:ups_power_watts" {
         unit = "watt";

@@ -22,10 +22,17 @@ const DAY = 24 * HOUR;
 // After this many failed publishes in a row an entry waits an hour between
 // attempts, so one message ntfy keeps rejecting does not retry every minute.
 const MAX_ATTEMPTS = 5;
+// Every producer repeats an open state at least daily (Grafana through its
+// repeat_interval), so silence for longer means its rule or check is gone.
+const ORPHAN_AFTER = 2 * DAY;
+// This many quiet messages at once, as at 07:00, become a single push.
+const BUNDLE_FROM = 3;
+const BUNDLE_LINES = 15;
+// Only critical rings through and repeats. ntfy plays no sound at 2.
 const SPEC = {
-  critical: {priority: 5, tag: 'rotating_light', rank: 2, prefix: '[CRIT]'},
-  warning: {priority: 4, tag: 'warning', rank: 1, prefix: '[WARN]'},
-  info: {priority: 3, tag: 'information_source', rank: 0, prefix: '[INFO]'},
+  critical: {priority: 5, tag: 'rotating_light', rank: 2, prefix: '[CRIT]', okPriority: 3},
+  warning: {priority: 3, tag: 'warning', rank: 1, prefix: '[WARN]', okPriority: 2},
+  info: {priority: 2, tag: 'information_source', rank: 0, prefix: '[INFO]', okPriority: 2},
 };
 
 const rank = (severity) => SPEC[severity]?.rank ?? -1;
@@ -194,6 +201,7 @@ function createRouter({
   const inflight = new Set();
   let draining = null;
   let again = false;
+  const pushes = {critical: 0, warning: 0, info: 0, resolved: 0, bundle: 0};
 
   const clock = () => {
     const instant = now();
@@ -363,19 +371,40 @@ function createRouter({
     return lines.join('\n');
   }
 
-  async function publish(entry, timestamp) {
+  const headline = ({alert}) =>
+    `${alert.status === 'resolved' ? '[OK]' : SPEC[alert.severity].prefix} ${alert.host}/${alert.service} · ${alert.title}`;
+
+  function single(entry, timestamp) {
     const alert = entry.alert;
     const spec = SPEC[alert.severity];
     const resolved = alert.status === 'resolved';
+    return {
+      title: headline(entry),
+      message: ntfyMessage(entry, timestamp),
+      priority: resolved ? spec.okPriority : spec.priority,
+      tags: resolved ? ['white_check_mark'] : [spec.tag, ...alert.tags],
+      ...(alert.url ? {click: alert.url} : {}),
+    };
+  }
+
+  function bundle(entries) {
+    const open = entries.filter((entry) => entry.alert.status === 'firing');
+    const lines = entries.slice(0, BUNDLE_LINES).map((entry) => headline(entry).slice(0, 200));
+    if (entries.length > lines.length) lines.push(`… und ${entries.length - lines.length} weitere`);
+    return {
+      title: `${entries.length} Meldungen, ${open.length} offen`,
+      message: lines.join('\n'),
+      priority: Math.max(...entries.map((entry) => single(entry, 0).priority)),
+      tags: [open.length ? 'warning' : 'white_check_mark'],
+      ...(env.DASHBOARD_URL ? {click: env.DASHBOARD_URL} : {}),
+    };
+  }
+
+  async function publish(content) {
     const send = (headers = {}) => httpRequest({
       method: 'POST', url: env.NTFY_URL,
       headers: {Authorization: `Bearer ${env.NTFY_TOKEN}`, ...headers},
-      body: {topic: env.NTFY_TOPIC,
-        title: `${resolved ? '[OK]' : spec.prefix} ${alert.host}/${alert.service} · ${alert.title}`,
-        message: ntfyMessage(entry, timestamp),
-        priority: resolved ? 3 : spec.priority,
-        tags: resolved ? ['white_check_mark'] : [spec.tag, ...alert.tags],
-        ...(alert.url ? {click: alert.url} : {})},
+      body: {topic: env.NTFY_TOPIC, ...content},
       json: true, timeout: 15000,
     });
     // ntfy answers 500 when it cannot write its message cache, after it has
@@ -411,8 +440,8 @@ function createRouter({
       const alert = entry.alert;
       const ntfy = entry.ntfy;
       const resolved = alert.status === 'resolved';
-      // An info is worth one push; only problems are worth repeating.
-      const reminder = alert.kind !== 'event' && alert.severity !== 'info' && !resolved && !ntfy.absorbedBy
+      // Open warnings are listed in the morning report instead.
+      const reminder = alert.kind !== 'event' && alert.severity === 'critical' && !resolved && !ntfy.absorbedBy
         && ntfy.lastSent && timestamp - ntfy.lastSent >= DAY;
       if (!(ntfy.pending || reminder) || inflight.has(fingerprint)) continue;
       if (quiet && (resolved || alert.severity !== 'critical')) continue;
@@ -421,7 +450,13 @@ function createRouter({
     }
     // ntfy may accept only the first few of a burst.
     const urgency = (fingerprint) => (alerts[fingerprint].alert.status === 'resolved' ? -1 : rank(alerts[fingerprint].alert.severity));
-    return due.sort((a, b) => urgency(b) - urgency(a));
+    due.sort((a, b) => urgency(b) - urgency(a));
+    // One batch is one push. Critical alerts always get their own, and so does
+    // an entry whose batch ntfy rejected: the others must not wait for it.
+    const alone = (fingerprint) => urgency(fingerprint) === SPEC.critical.rank || alerts[fingerprint].ntfy.rejected;
+    const calm = due.filter((fingerprint) => !alone(fingerprint));
+    if (calm.length < BUNDLE_FROM) return due.map((fingerprint) => [fingerprint]);
+    return [...due.filter(alone).map((fingerprint) => [fingerprint]), calm];
   }
 
   // Applies one publish result to the entry as it is now: a receipt may have
@@ -435,6 +470,7 @@ function createRouter({
     if (error) {
       ntfy.failures = (ntfy.failures ?? 0) + 1;
       ntfy.lastError = clean(error?.message ?? error, 300);
+      ntfy.rejected = error?.status >= 400 && error.status < 500 && error.status !== 429;
       if (ntfy.failures >= MAX_ATTEMPTS && error?.status !== 429) ntfy.retryAt = timestamp + HOUR;
       recordTarget('ntfy', timestamp, ntfy.lastError);
       console.error(`alert-router: ntfy ${JSON.stringify(fingerprint)} failed (attempt ${ntfy.failures}${ntfy.retryAt ? ', deferred one hour' : ''}): ${ntfy.lastError}`);
@@ -443,7 +479,7 @@ function createRouter({
       return;
     }
     recordTarget('ntfy', timestamp);
-    Object.assign(ntfy, {failures: 0, retryAt: null, lastError: null});
+    Object.assign(ntfy, {failures: 0, retryAt: null, lastError: null, rejected: false});
     if (published.alert.status === 'resolved') ntfy.lastResolvedSent = timestamp;
     else ntfy.lastSent = timestamp;
     ntfy.pending = entry.alert.status !== published.alert.status || entry.alert.severity !== published.alert.severity;
@@ -458,28 +494,28 @@ function createRouter({
     });
     let sent = 0;
     let failed = 0;
-    for (const fingerprint of due) {
+    for (const batch of due) {
       // Earlier publishes may have taken seconds. Skip alerts already cleared
       // and pick up any escalation before starting this particular request.
-      const entry = await serialized(() => {
-        const current = state.alerts[fingerprint];
-        if (!current) return null;
+      const entries = await serialized(() => batch.filter((fingerprint) => state.alerts[fingerprint]).map((fingerprint) => {
         inflight.add(fingerprint);
-        return structuredClone(current);
-      });
-      if (!entry) continue;
+        return [fingerprint, structuredClone(state.alerts[fingerprint])];
+      }));
+      if (!entries.length) continue;
       let error = null;
       try {
-        await publish(entry, timestamp);
+        await publish(entries.length === 1 ? single(entries[0][1], timestamp) : bundle(entries.map(([, entry]) => entry)));
         sent += 1;
+        const {alert} = entries[0][1];
+        pushes[entries.length > 1 ? 'bundle' : alert.status === 'resolved' ? 'resolved' : alert.severity] += 1;
       } catch (caught) {
         // One entry ntfy rejects must not hold back the others behind it.
         error = caught ?? new Error('publish failed');
         failed += 1;
       }
-      // Saved per entry, so a crash after this push does not repeat it.
+      // Saved per push, so a crash after it does not repeat it.
       await serialized(async () => {
-        settle(fingerprint, entry, timestamp, error);
+        for (const [fingerprint, entry] of entries) settle(fingerprint, entry, timestamp, error);
         await save();
       });
       if (error?.status === 429) {
@@ -529,6 +565,10 @@ function createRouter({
       else if (entry.alert.kind === 'event' && timestamp - Math.max(entry.ntfy.lastSent ?? 0, entry.lastSeen) > 7 * DAY) {
         delete alerts[fingerprint];
       }
+      else if (entry.alert.kind === 'state' && timestamp - entry.lastSeen > ORPHAN_AFTER) {
+        console.log(`alert-router: dropped ${JSON.stringify(fingerprint)}, not reported for two days`);
+        delete alerts[fingerprint];
+      }
     }
   }
 
@@ -565,7 +605,27 @@ function createRouter({
     };
   }
 
-  return {submit, receive: receiveAll, drain, status};
+  // Prometheus text format: what is open, for the Lagebild and the morning
+  // report, and how often the phone was used.
+  async function metrics() {
+    await ready;
+    const label = (value) => String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, ' ');
+    const open = new Map();
+    for (const {alert, firstSeen} of Object.values(state.alerts)) {
+      if (alert.status !== 'firing' || alert.kind === 'event') continue;
+      const labels = ['host', 'service', 'severity', 'title'].map((key) => `${key}="${label(alert[key])}"`).join(',');
+      open.set(labels, Math.min(open.get(labels) ?? Infinity, firstSeen));
+    }
+    return [
+      '# TYPE yomi_alert_open_since_seconds gauge',
+      ...[...open].map(([labels, since]) => `yomi_alert_open_since_seconds{${labels}} ${Math.round(since / 1000)}`),
+      '# TYPE yomi_alert_pushes_total counter',
+      ...Object.entries(pushes).map(([kind, count]) => `yomi_alert_pushes_total{kind="${kind}"} ${count}`),
+      '',
+    ].join('\n');
+  }
+
+  return {submit, receive: receiveAll, drain, status, metrics};
 }
 
 async function defaultPublish({url, headers, body, timeout}) {
@@ -582,9 +642,10 @@ async function startServer() {
   const port = Number(process.env.PORT || 8508);
   const router = createRouter({statePath, runtimeStatePath: process.env.ALERT_ROUTER_RUNTIME_STATE || null});
   const server = http.createServer(async (request, response) => {
-    if (request.method === 'GET' && request.url === '/status') {
+    if (request.method === 'GET' && (request.url === '/status' || request.url === '/metrics')) {
       try {
-        response.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify(await router.status()));
+        if (request.url === '/metrics') response.writeHead(200, {'content-type': 'text/plain; version=0.0.4'}).end(await router.metrics());
+        else response.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify(await router.status()));
       } catch {
         response.writeHead(503).end();
       }

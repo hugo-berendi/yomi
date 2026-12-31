@@ -58,8 +58,9 @@ in {
       ++ lib.optional hasNtfyToken "n8n_ntfy_token"
     ) (_: {sopsFile = ../../secrets.yaml;});
 
-    # No NTFY_TOKEN here: only the alert router and the execution monitor
-    # publish to ntfy, and both read n8n-alert-router.env. Every Code node can
+    # No NTFY_TOKEN here: only the alert router, the watchdog, the
+    # morning report and the game servers publish to ntfy; they read
+    # n8n-alert-router.env. Every Code node can
     # read this file's values (see N8N_BLOCK_ENV_ACCESS_IN_NODE).
     sops.templates."n8n-services.env".content = ''
       IMMICH_API_KEY=${config.sops.placeholder.n8n_immich_api_key}
@@ -157,6 +158,12 @@ in {
     # Static workflow data is saved as whole snapshots, so overlapping n8n
     # executions lose queued alerts. One local process serializes publication
     # and persists receipts before acknowledging a webhook.
+    services.prometheus.scrapeConfigs = [
+      {
+        job_name = "alert-router";
+        static_configs = [{targets = ["127.0.0.1:${toString config.yomi.ports.n8n-alert-router}"];}];
+      }
+    ];
     systemd.services.n8n-alert-router = {
       description = "Durable notification queue and quiet hours";
       wantedBy = ["multi-user.target"];
@@ -166,6 +173,8 @@ in {
         PORT = toString config.yomi.ports.n8n-alert-router;
         # Holds the ledger while the disk is full.
         ALERT_ROUTER_RUNTIME_STATE = "/run/n8n-alert-router/state.json";
+        # Grafana's start page, the Lagebild: where a bundled push leads.
+        DASHBOARD_URL = config.yomi.web.at.grafana.url;
       };
       serviceConfig = {
         ExecStart = "${pkgs.nodejs}/bin/node ${./alert-router.cjs}";
@@ -190,13 +199,14 @@ in {
     };
 
     # A workflow cannot report that n8n itself is down. Share its dynamic
-    # account to read execution metadata, and send directly to ntfy when the
-    # router heartbeat fails. Neither execution payloads nor credentials are read.
+    # account to read execution metadata. The watchdog reports a dead router.
+    # Neither execution payloads nor credentials are read.
     systemd.services.n8n-execution-monitor = {
       description = "Check n8n execution outcomes and notification delivery";
       after = ["n8n.service"];
       environment = {
-        inherit (config.services.n8n.environment) ALERT_WEBHOOK_URL NTFY_URL NTFY_TOPIC;
+        # Straight to the router: its reports must not depend on n8n itself.
+        ALERT_WEBHOOK_URL = config.services.n8n.environment.ALERT_ROUTER_URL;
       };
       serviceConfig = {
         Type = "oneshot";
@@ -204,7 +214,6 @@ in {
         DynamicUser = true;
         StateDirectory = ["n8n" "n8n-monitor"];
         StateDirectoryMode = "0700";
-        EnvironmentFile = config.sops.templates."n8n-alert-router.env".path;
         ExecStart = "${pkgs.python3}/bin/python ${./execution-monitor.py} --database /var/lib/n8n/.n8n/database.sqlite --editor-url ${lib.escapeShellArg config.services.n8n.environment.N8N_EDITOR_BASE_URL} --state /var/lib/n8n-monitor/notification-state.json";
         TimeoutStartSec = "2m";
         ProtectSystem = "strict";

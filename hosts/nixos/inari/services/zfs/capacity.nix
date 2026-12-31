@@ -1,55 +1,11 @@
 {pkgs, ...}: let
-  alert = {
-    uid,
-    title,
-    expr,
-    severity ? "warning",
-    noDataState ? "Alerting",
-    summary,
-  }: {
-    inherit uid title;
-    condition = "C";
-    data = [
-      {
-        refId = "A";
-        relativeTimeRange = {
-          from = 600;
-          to = 0;
-        };
-        datasourceUid = "prometheus";
-        model = {
-          inherit expr;
-          instant = true;
-          refId = "A";
-        };
+  alert = rule:
+    import ../../lib/grafana-alert.nix ({
+        for = "5m";
+        severity = "warning";
+        service = "storage";
       }
-      {
-        refId = "C";
-        datasourceUid = "__expr__";
-        model = {
-          type = "threshold";
-          expression = "A";
-          conditions = [
-            {
-              evaluator = {
-                type = "gt";
-                params = [0];
-              };
-            }
-          ];
-          refId = "C";
-        };
-      }
-    ];
-    inherit noDataState;
-    execErrState = "Alerting";
-    for = "5m";
-    labels = {
-      inherit severity;
-      service = "storage";
-    };
-    annotations.summary = summary;
-  };
+      // rule);
 in {
   systemd.tmpfiles.rules = ["d /var/lib/restic-metrics 0755 root root -"];
   # Keep the capacity exporter read-only even when the reserve needs a write.
@@ -103,7 +59,9 @@ in {
           rules = [
             {
               # Days until 100% at last week's rate. A pool that is not
-              # growing has no series; capped at ten years.
+              # growing has no series; capped at ten years. The Lagebild and
+              # the morning report show it; an alert on it fired whenever zroot
+              # was on the rising side of its usual swings.
               record = "yomi:zfs_pool_days_until_full";
               expr = "((100 - yomi_zfs_pool_capacity_percent) / (deriv(yomi_zfs_pool_capacity_percent[7d]) * 86400)) > 0 < 3650";
             }
@@ -112,6 +70,15 @@ in {
       ];
     })
   ];
+  # Grafana keeps a rule that disappears from its files and goes on alerting.
+  services.grafana.provision.alerting.rules.settings.deleteRules =
+    map (uid: {
+      orgId = 1;
+      inherit uid;
+    }) [
+      "inari-zfs-full-soon"
+      "inari-dataset-space-critical"
+    ];
   services.grafana.provision.alerting.rules.settings.groups = [
     {
       orgId = 1;
@@ -123,41 +90,34 @@ in {
           uid = "inari-zfs-capacity-warning";
           title = "ZFS pool above 80%";
           expr = "yomi_zfs_pool_capacity_percent >= bool 80";
+          noDataState = "Alerting";
+          for = "1h";
+          # zroot moved between 59% and 95% in December 2026, across 80% every
+          # few days. Until it stays below for a day, that is one incident.
+          keepFiringFor = "1d";
           summary = "{{ $labels.pool }} is at least 80% full. Check snapshot retention as well as live data; Nix GC cannot release blocks held by snapshots.";
         }
         {
           uid = "inari-zfs-capacity-critical";
           title = "ZFS pool above 90%";
           expr = "yomi_zfs_pool_capacity_percent >= bool 90";
+          noDataState = "Alerting";
+          keepFiringFor = "6h";
           severity = "critical";
           summary = "{{ $labels.pool }} is at least 90% full. Review snapshots now, before ZFS slop space blocks writes.";
         }
         {
-          uid = "inari-zfs-full-soon";
-          title = "ZFS pool full within 30 days";
-          noDataState = "OK";
-          expr = "yomi:zfs_pool_days_until_full < bool 30";
-          summary = "{{ $labels.pool }} grows fast enough to be full within 30 days at last week's rate. Check what is writing to it.";
-        }
-        {
           uid = "inari-zfs-migration-snapshot-old";
           title = "Migration snapshot needs review";
-          noDataState = "OK";
           expr = "yomi_zfs_migration_snapshot_age_seconds > bool (14 * 86400)";
           # A pool without migration snapshots is the desired state.
           summary = "{{ $labels.snapshot }} is older than 14 days. Verify recovery and explicitly retire the migration snapshot; it can pin garbage-collected Nix paths.";
         }
         {
-          uid = "inari-dataset-space-critical";
-          title = "Dataset free space critical";
-          expr = ''min by (instance, device) (node_filesystem_avail_bytes{fstype!~"tmpfs|ramfs|overlay"} / node_filesystem_size_bytes{fstype!~"tmpfs|ramfs|overlay"}) < bool 0.1'';
-          severity = "critical";
-          summary = "{{ $labels.device }} has less than 10% available space. Check pool capacity, quotas and snapshots before writes fail.";
-        }
-        {
           uid = "inari-zfs-capacity-stale";
           title = "ZFS capacity collector overdue";
           expr = "(time() - yomi_zfs_capacity_last_success_timestamp_seconds > bool 900) or absent(yomi_zfs_capacity_last_success_timestamp_seconds)";
+          noDataState = "Alerting";
           summary = "ZFS capacity collection has not succeeded for 15 minutes.";
         }
       ];

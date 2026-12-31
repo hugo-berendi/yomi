@@ -1,10 +1,19 @@
+# How a problem reaches the phone, end to end:
+#
+#   Gatus, exporters, Beszel, Loki   measure and never notify
+#   Grafana rules, n8n, watchdog     decide that something is wrong
+#   the alert router (../n8n)        the only sender; merges and mutes
+#   ntfy                             critical rings, the rest stays quiet
+#
+# What is open is on the Lagebild (Grafana's start page) and in the morning
+# report. The watchdog below checks this chain, and an outside heartbeat checks
+# the watchdog.
 {
   config,
   lib,
   pkgs,
   ...
 }: let
-  cfg = config.yomi.alerting;
   ports = config.yomi.ports;
   n8nEnv = config.services.n8n.environment;
 
@@ -17,20 +26,6 @@
     lib.concatMap (job: lib.concatMap (static: static.targets) job.static_configs)
     (lib.filter (job: job.job_name == "inari-system") config.services.prometheus.scrapeConfigs);
 in {
-  # {{{ Options
-  options.yomi.alerting.retireLegacyChannels = lib.mkOption {
-    type = lib.types.bool;
-    default = false;
-    description = ''
-      Remove the notification paths that duplicate the alert router: Grafana's
-      mail receivers, Gatus' per-endpoint mail and the n8n
-      execution monitor's own direct ntfy fallback (the watchdog owns that
-      now). Leave this off until the router and the outside heartbeat have
-      been checked on the running system.
-    '';
-  };
-  # }}}
-
   config = {
     warnings = lib.optional (!hasHeartbeat) "Inari has no external monitoring heartbeat. Configure alert_heartbeat_url with an independently hosted check and notification channel; local monitoring cannot report a host or uplink outage.";
 
@@ -92,53 +87,6 @@ in {
         AccuracySec = "15s";
       };
     };
-    # }}}
-
-    # {{{ Legacy channels
-    services.grafana.provision.alerting.contactPoints.settings = lib.mkIf cfg.retireLegacyChannels {
-      contactPoints = lib.mkForce [
-        {
-          orgId = 1;
-          name = "main";
-          receivers = [
-            {
-              uid = "main_ntfy";
-              type = "webhook";
-              settings = {
-                url = "http://127.0.0.1:${toString ports.n8n-alert-router}/grafana";
-                httpMethod = "POST";
-              };
-            }
-          ];
-        }
-      ];
-      deleteContactPoints = lib.mkForce [
-        {
-          orgId = 1;
-          uid = "main_email";
-        }
-        {
-          orgId = 1;
-          uid = "main_discord";
-        }
-        {
-          orgId = 1;
-          uid = "mail_email";
-        }
-      ];
-    };
-    services.grafana.provision.alerting.policies.settings = lib.mkIf cfg.retireLegacyChannels {
-      policies = lib.mkForce [
-        {
-          orgId = 1;
-          receiver = "main";
-          # The router owns repeats and quiet hours; Grafana's own four-hour
-          # repeat would only refresh what the router already suppresses.
-          repeat_interval = "24h";
-        }
-      ];
-    };
-    systemd.services.n8n-execution-monitor.environment.DIRECT_NTFY_FALLBACK = lib.boolToString (!cfg.retireLegacyChannels);
     # }}}
   };
 }

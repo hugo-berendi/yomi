@@ -75,6 +75,8 @@ option.
   `package.nix` or a `builtins.path` whose filter leaves out the Nix files and
   the README, so editing those does not restart the service. Tests for it are
   exposed under `checks` (`checks/default.nix`).
+- Grafana keeps an alert rule that is only removed from the files, and it goes
+  on alerting. Add its uid to `rules.settings.deleteRules` (`zfs/capacity.nix`).
 - n8n workflows are declared in `yomi.n8n.workflows`; read `n8n/README.md`
   before touching one.
 

@@ -12,6 +12,7 @@
   severity,
   service,
   summary,
+  host ? null,
   # A query that returns nothing means "fine" for most rules here.
   noDataState ? "OK",
   # How long the rule stays firing after its condition clears, so a fault that
@@ -52,7 +53,15 @@
       };
     }
   ];
-  execErrState = "Alerting";
-  labels = {inherit severity service;};
+  # The watchdog reports Prometheus itself. "Alerting" would add one alert per
+  # rule to that outage.
+  execErrState = "KeepLast";
+  labels =
+    {inherit severity service;}
+    // (
+      if host == null
+      then {}
+      else {inherit host;}
+    );
   annotations.summary = summary;
 }
