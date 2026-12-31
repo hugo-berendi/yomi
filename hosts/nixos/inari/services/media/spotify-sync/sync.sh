@@ -108,6 +108,29 @@ sync() {
 	printf '%s\n' "$3" >"$stamp"
 }
 
+# {{{ Spotify rate limit
+# Spotify answers 429 with the seconds to wait. Asking again every quarter of
+# an hour got 58 refusals and a failed unit in ten hours on 2026-12-31. Wait it
+# out quietly, and fail only when it lasts longer than any ban should.
+rate_limit=$STATE_DIR/rate-limited-until
+wait_it_out() {
+	echo "Spotify answers 429 until $(date -d "@$(<"$rate_limit")")"
+	(($(<"$rate_limit.since") > EPOCHSECONDS - 3 * 86400)) || exit 1
+	exit 0
+}
+if [[ -e $rate_limit ]] && (($(<"$rate_limit") > EPOCHSECONDS)); then
+	wait_it_out
+fi
+rm -f -- "$rate_limit"
+# shellcheck disable=SC2329 # called by the trap
+on_exit() {
+	local status=$?
+	[[ ! -e $rate_limit ]] || wait_it_out
+	((status != 0)) || rm -f -- "$rate_limit.since"
+}
+trap on_exit EXIT
+# }}}
+
 # {{{ Spotify API
 # Secrets go to curl through stdin, never through its arguments.
 access_token=$(
@@ -120,8 +143,16 @@ access_token=$(
 )
 
 api() {
+	local headers=$STATE_DIR/api-headers status=0
 	printf 'header = "Authorization: Bearer %s"\n' "$access_token" |
-		curl -sSf --max-time 30 -K - "https://api.spotify.com/v1/$1"
+		curl -sSf --max-time 30 -D "$headers" -K - "https://api.spotify.com/v1/$1" || status=$?
+	if ((status != 0)) && grep -Eq '^HTTP/[0-9.]+ 429' "$headers" 2>/dev/null; then
+		local after
+		after=$(tr -d '\r' <"$headers" | sed -nE 's/^retry-after: *([0-9]+)$/\1/Ip' | tail -n 1)
+		printf '%s\n' "$((EPOCHSECONDS + ${after:-3600}))" >"$rate_limit"
+		[[ -e $rate_limit.since ]] || printf '%s\n' "$EPOCHSECONDS" >"$rate_limit.since"
+	fi
+	return "$status"
 }
 
 me=$(api me | jq -r .id)

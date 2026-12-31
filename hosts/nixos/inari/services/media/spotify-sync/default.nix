@@ -32,7 +32,7 @@
 
   sync = pkgs.writeShellApplication {
     name = "spotify-sync";
-    runtimeInputs = [pkgs.sockseek radar pkgs.curl pkgs.jq pkgs.coreutils pkgs.findutils pkgs.gnugrep pkgs.util-linux];
+    runtimeInputs = [pkgs.sockseek radar pkgs.curl pkgs.jq pkgs.coreutils pkgs.findutils pkgs.gnugrep pkgs.gnused pkgs.util-linux];
     text = builtins.readFile ./sync.sh;
   };
 

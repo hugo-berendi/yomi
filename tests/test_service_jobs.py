@@ -29,6 +29,52 @@ def old(path: Path) -> None:
 
 
 class SpotifySyncTests(unittest.TestCase):
+    def test_rate_limit_is_waited_out_and_fails_after_three_days(self):
+        script = SERVICES / "media/spotify-sync/sync.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ("client-id", "client-secret", "refresh-token"):
+                (root / name).write_text("x")
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            calls = root / "calls"
+            fake(
+                bin_dir,
+                "curl",
+                f"""echo call >>{calls}
+case "$*" in *accounts.spotify.com*) echo '{{"access_token":"t"}}'; exit 0 ;; esac
+while (($#)); do [[ $1 != -D ]] || printf 'HTTP/2 429 \\r\nretry-after: 7200\\r\n' >"$2"; shift; done
+exit 22""",
+            )
+
+            def run():
+                return subprocess.run(
+                    ["bash", str(script)],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    env=dict(
+                        os.environ,
+                        PATH=f"{bin_dir}:{os.environ['PATH']}",
+                        STATE_DIR=tmp,
+                        MUSIC_DIR=tmp,
+                        CREDENTIALS_DIRECTORY=tmp,
+                        SOCKSEEK_CONFIG="",
+                    ),
+                ).returncode
+
+            self.assertEqual(run(), 0)
+            until = int((root / "rate-limited-until").read_text())
+            self.assertAlmostEqual(until, time.time() + 7200, delta=30)
+            asked = calls.read_text()
+            self.assertEqual(run(), 0)
+            self.assertEqual(calls.read_text(), asked, "no request while waiting")
+            since = root / "rate-limited-until.since"
+            since.write_text(str(int(time.time()) - 4 * 86400))
+            self.assertEqual(run(), 1, "a limit this long needs a look")
+            (root / "rate-limited-until").write_text("1")
+            self.assertEqual(run(), 1)
+
     def test_only_completed_searches_advance_the_fingerprint(self):
         script = (SERVICES / "media/spotify-sync/sync.sh").read_text()
         setup, marker, _ = script.partition("# {{{ Spotify API")
