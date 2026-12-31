@@ -3,17 +3,30 @@
   lib,
   ...
 }: {
+  yomi.ports = {
+    vrising = 9876;
+    vrising-query = 9877;
+    vrising-backend = 19876;
+    vrising-query-backend = 19877;
+  };
+
   # Game clients connect to Ebisu. RCON gets no grant, so it is reached
   # through SSH: `ssh -L 25575:127.0.0.1:25575 inari.hugo-berendi.de`.
   yomi.expose.udp = lib.mkIf config.services.vrising.enable {
-    vrising.port = config.services.vrising.gamePort;
-    vrising-query.port = config.services.vrising.queryPort;
+    vrising.port = config.yomi.ports.vrising;
+    vrising-query.port = config.yomi.ports.vrising-query;
   };
   # nftables owns inari's firewall, so opening the ports here reaches nothing.
-  services.steamGameServers.vrising.openFirewall = false;
+  services.steamGameServers.vrising = {
+    openFirewall = false;
+    wantedBy = [];
+  };
 
   services.vrising = {
     enable = true;
+    # The wake proxy owns the public ports. The backend ports have no nftables grant.
+    gamePort = config.yomi.ports.vrising-backend;
+    queryPort = config.yomi.ports.vrising-query-backend;
     sopsFile = ../secrets.yaml;
     serverName = "FischGHGesicht";
     worldName = "Yomi";

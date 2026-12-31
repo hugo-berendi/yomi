@@ -38,7 +38,9 @@ in {
         WINDROSE_PLUS_ENABLED = "true";
         WINDROSE_PLUS_VERSION = "1.3.17";
       };
-      autoStart = true;
+      # Leave time for the server to save before Docker sends SIGKILL.
+      extraOptions = ["--stop-timeout=110"];
+      autoStart = false;
     };
 
     # Inari runs nftables with networking.firewall disabled, so allowedTCPPorts

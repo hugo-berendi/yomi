@@ -122,6 +122,14 @@ in
       PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests
       touch "$out"
     '';
+    game-servers = pkgs.runCommand "game-server-tests" {nativeBuildInputs = [pkgs.python3];} ''
+      cd ${testSource [
+        ../tests/test_game_servers.py
+        ../hosts/nixos/inari/services/game-servers
+      ]}
+      PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tests.test_game_servers
+      touch "$out"
+    '';
     service-jobs =
       pkgs.runCommand "inari-service-jobs" {
         nativeBuildInputs = with pkgs; [python3 bash coreutils findutils gnugrep gnused jq util-linux];

@@ -55,7 +55,7 @@ in {
 
   virtualisation.oci-containers.containers.valheim = {
     image = (import ../images.nix).valheim;
-    autoStart = true;
+    autoStart = false;
 
     # Valheim speaks UDP only, and claims the query port right above the game
     # port. There is no reverse proxy in front of this.
